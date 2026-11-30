@@ -63,7 +63,9 @@ describe('ChatProjectBadge 空项目', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Choose a project/ }));
+    const trigger = screen.getByRole('button', { name: /Choose a project/ });
+    expect(trigger.textContent).toBe('');
+    fireEvent.click(trigger);
     expect(screen.getByText('Link to a project')).toBeTruthy();
     expect(screen.getByText('No projects yet')).toBeTruthy();
 
@@ -77,6 +79,45 @@ describe('ChatProjectBadge 空项目', () => {
     await waitFor(() => expect(updateChatProject).toHaveBeenCalledWith('chat-1', 'proj-new'));
     expect(onProjectsChanged).toHaveBeenCalled();
     expect(onChatProjectChanged).toHaveBeenCalled();
+  });
+
+  it('已关联项目时显示项目名，菜单支持 Escape 与外击关闭且不吞相邻按钮点击', () => {
+    const onNeighborClick = vi.fn();
+    render(
+      <div>
+        <ChatProjectBadge
+          chatId="chat-1"
+          project={{
+            id: 'proj-1',
+            name: '杜甫专题',
+            folderPath: '/tmp/dufu',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          }}
+          projects={[]}
+          onProjectsChanged={vi.fn()}
+          onChatProjectChanged={vi.fn()}
+        />
+        <button type="button" onClick={onNeighborClick}>
+          电脑操作员
+        </button>
+      </div>,
+    );
+
+    const badge = screen.getByRole('button', { name: '杜甫专题' });
+    fireEvent.click(badge);
+    expect(screen.getByRole('menu')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(badge);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    const neighbor = screen.getByRole('button', { name: '电脑操作员' });
+    fireEvent.pointerDown(neighbor);
+    fireEvent.click(neighbor);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(onNeighborClick).toHaveBeenCalledTimes(1);
   });
 });
 
