@@ -509,9 +509,12 @@ describe('ChatInput composer meta row', () => {
       />,
     );
 
-    expect(screen.getByTestId('agent-select').textContent).toContain('Assistant');
+    expect(screen.getByTestId('agent-select').textContent).toBe('Assistant');
+    expect(screen.getByTestId('agent-color-dot')).toBeTruthy();
     fireEvent.click(screen.getByTestId('agent-select'));
     expect(screen.getByTestId('agent-option-all-round-assistant').textContent).toContain('Current');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('opens 智能体管理 from the picker footer', () => {
@@ -1146,5 +1149,70 @@ describe('ChatInput Shift+Enter newline & Chinese IME Enter guard (#25)', () => 
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('T-WEB-02 & T-WEB-03: Shift+Tab toggles mode between Agent and Plan, and ModeToggle stays unlocked during streaming', () => {
+    function Harness({ streaming = false }: { streaming?: boolean }) {
+      const [val, setVal] = useState('');
+      const [currentMode, setCurrentMode] = useState<'agent' | 'plan'>('agent');
+      return (
+        <ChatInput
+          value={val}
+          onChange={setVal}
+          onSubmit={vi.fn()}
+          mode={currentMode}
+          onModeChange={setCurrentMode}
+          isStreaming={streaming}
+        />
+      );
+    }
+    const { rerender } = render(<Harness streaming={false} />);
+    const editor = screen.getByTestId('chat-composer');
+    editor.focus();
+    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
+    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+
+    rerender(<Harness streaming={true} />);
+    const planBtn = screen.getByTestId('mode-plan') as HTMLButtonElement;
+    expect(planBtn.disabled).toBe(false);
+    fireEvent.click(planBtn);
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('T-WEB-04: /plan slash suggestion switches mode and clears trigger text without inserting skill chip', async () => {
+    const onModeChange = vi.fn();
+    let latestValue = '/pl';
+    function Harness() {
+      const [val, setVal] = useState('/pl');
+      latestValue = val;
+      return (
+        <ChatInput
+          value={val}
+          onChange={setVal}
+          onSubmit={vi.fn()}
+          mode="agent"
+          onModeChange={onModeChange}
+        />
+      );
+    }
+    render(<Harness />);
+    const editor = screen.getByTestId('chat-composer');
+    editor.focus();
+    editor.textContent = '/pl';
+    fireEvent.input(editor);
+
+    const menu = await screen.findByTestId('slash-menu');
+    expect(menu.textContent).toContain('/plan');
+    const firstOption = menu.querySelector('button');
+    expect(firstOption).not.toBeNull();
+    fireEvent.click(firstOption!);
+
+    expect(onModeChange).toHaveBeenCalledWith('plan');
+    expect(latestValue).toBe('');
   });
 });

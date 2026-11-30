@@ -1,4 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   LuCheck,
   LuChevronDown,
@@ -24,19 +31,49 @@ import { t } from '@/i18n';
  * 与专家选择器并排（项目在前）。
  *
  * 两个导出组件共用同一套按钮 + 上开菜单视觉：
- *   - ChatProjectBadge   — 会话内：显示当前项目（无项目时显示"选择项目"），
+ *   - ChatProjectBadge   — 会话内：显示当前项目（无项目时弱化为文件夹加号图标按钮），
  *                          可关联/移动到其他项目、修改项目目录、移出项目。
  *   - ProjectPickerButton — 落地页（还没有 chat）：受控选择器，选中的
  *                          projectId 在首次发消息建会话时一并传入。
  *
- * 菜单用透明全屏 backdrop 关外击（一次性菜单，比 click-outside 管线简单）。
+ * 菜单用 pointerdown 外击与 Escape 关闭，不铺全屏遮罩，避免吞掉相邻控件的首次点击。
  */
 
 /* ---------------- 共享内部件 ---------------- */
 
+function useMenuDismiss(
+  rootRef: RefObject<HTMLElement | null>,
+  open: boolean,
+  onClose: () => void,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && rootRef.current?.contains(target)) {
+        return;
+      }
+      onClose();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [rootRef, open, onClose]);
+}
+
 function BadgeButton({
   label,
   active,
+  compact = false,
   open,
   busy,
   onClick,
@@ -45,18 +82,45 @@ function BadgeButton({
   label: string;
   /** true = 已关联/已选中项目（实心图标）；false = 未选择（轻态无边框 + Plus 图标）。 */
   active: boolean;
+  /** true = 会话内未关联项目时仅渲染紧凑图标，避免常驻「选择项目」文字噪音。 */
+  compact?: boolean;
   open: boolean;
   busy: boolean;
   onClick: () => void;
   title?: string;
 }) {
+  if (compact) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={busy}
+        title={title}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="project-badge-button"
+        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground/65 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60"
+      >
+        {busy ? (
+          <LuLoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
+        ) : (
+          <LuFolderPlus className="h-3.5 w-3.5 shrink-0" />
+        )}
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={busy}
       title={title}
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
+      aria-haspopup="menu"
+      aria-expanded={open}
+      data-testid="project-badge-button"
+      className={`inline-flex h-6 max-w-full items-center gap-1.5 rounded-full px-2 text-[11px] leading-none transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
         active
           ? 'text-agent-muted-foreground/85'
           : 'text-agent-muted-foreground/65'
@@ -78,22 +142,17 @@ function BadgeButton({
 }
 
 function MenuShell({
-  onClose,
   children,
 }: {
-  onClose: () => void;
   children: ReactNode;
 }) {
   return (
-    <>
-      <div className="fixed inset-0 z-40 cursor-default" onClick={onClose} />
-      <div
-        role="menu"
-        className="absolute bottom-full left-0 z-50 mb-1 w-64 overflow-hidden rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
-      >
-        {children}
-      </div>
-    </>
+    <div
+      role="menu"
+      className="absolute bottom-full left-0 z-50 mb-1 w-64 overflow-hidden rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -174,7 +233,7 @@ export function ChatProjectBadge({
   onChatProjectChanged,
 }: {
   chatId: string;
-  /** 当前会话绑定的项目；null = 无项目会话（徽章变为"选择项目"）。 */
+  /** 当前会话绑定的项目；null = 无项目会话（弱化为文件夹加号图标）。 */
   project: LocalProject | null;
   /** 全部项目（用于关联列表）。 */
   projects: LocalProject[];
@@ -187,6 +246,9 @@ export function ChatProjectBadge({
   const [createOpen, setCreateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpen(false), []);
+  useMenuDismiss(rootRef, open, closeMenu);
 
   const openCreate = () => {
     setOpen(false);
@@ -229,10 +291,11 @@ export function ChatProjectBadge({
     });
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <BadgeButton
         label={project ? project.name : t('Choose a project')}
         active={Boolean(project)}
+        compact={!project}
         open={open}
         busy={busy}
         onClick={() => {
@@ -249,7 +312,7 @@ export function ChatProjectBadge({
       />
 
       {open && (
-        <MenuShell onClose={() => setOpen(false)}>
+        <MenuShell>
           {project ? (
             <>
               <MenuSectionLabel>{t('Current project')}</MenuSectionLabel>
@@ -368,6 +431,9 @@ export function ProjectPickerButton({
 }) {
   const [open, setOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpen(false), []);
+  useMenuDismiss(rootRef, open, closeMenu);
   const selected = value ? (projects.find((p) => p.id === value) ?? null) : null;
 
   const openCreate = () => {
@@ -376,7 +442,7 @@ export function ProjectPickerButton({
   };
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <BadgeButton
         label={selected ? selected.name : t('Choose a project')}
         active={Boolean(selected)}
@@ -393,7 +459,7 @@ export function ProjectPickerButton({
       />
 
       {open && (
-        <MenuShell onClose={() => setOpen(false)}>
+        <MenuShell>
           <MenuSectionLabel onAdd={openCreate}>{t('Project for new chat')}</MenuSectionLabel>
           <button
             type="button"

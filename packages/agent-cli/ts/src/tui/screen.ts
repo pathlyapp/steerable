@@ -1,4 +1,8 @@
-import { truncateOutputMiddle } from '@steerable/agent-protocol';
+import {
+  extractLatestProposedPlan,
+  splitMessageWithProposedPlans,
+  truncateOutputMiddle,
+} from '@steerable/agent-protocol';
 import { Box, CURSOR_MARKER, Text, type Component } from '@earendil-works/pi-tui';
 
 import { cliText } from '../copy.js';
@@ -214,6 +218,28 @@ export function visibleText(lines: string[]): string {
   return lines.map((line) => line.trimEnd()).join('\n');
 }
 
+export function assistantLines(source: string): string[] {
+  const segments = splitMessageWithProposedPlans(source);
+  if (!segments.some((seg) => seg.kind === 'plan')) {
+    return plainMarkdown(source).split('\n');
+  }
+  const out: string[] = [];
+  for (const seg of segments) {
+    if (seg.kind === 'markdown') {
+      const trimmed = seg.content.trim();
+      if (trimmed) out.push(...plainMarkdown(trimmed).split('\n'));
+      continue;
+    }
+    const header = `▍ 计划 · ${seg.plan.title ?? '实施方案'}`;
+    out.push(header);
+    const body = seg.plan.bodyMarkdown || seg.plan.markdown;
+    for (const row of plainMarkdown(body).split('\n')) {
+      out.push(row.length > 0 ? `▍ ${row}` : '▍');
+    }
+  }
+  return out.length > 0 ? out : [''];
+}
+
 function screenLines(screen: TuiScreen): string[] {
   const lines = [`${screen.product} · ${screen.title} · ${screen.modelName}`];
   if (screen.help) {
@@ -226,7 +252,7 @@ function screenLines(screen: TuiScreen): string[] {
       if (line.kind === 'tool') lines.push(...toolBlock(line));
       else if (line.kind === 'reasoning') lines.push(...reasoningBlock(line));
       else if (line.kind === 'user') lines.push(`user ${line.text ?? ''}`);
-      else lines.push(...plainMarkdown(line.text ?? '').split('\n'));
+      else lines.push(...assistantLines(line.text ?? ''));
     }
   }
   if (!screen.help && !screen.chats) lines.push(...childLines(screen.children ?? []));
@@ -269,6 +295,13 @@ export function bannerLines(screen: TuiScreen): string[] {
       lines.push(`Loop · ${screen.loops!.length} 个运行中`);
     }
     for (const todo of screen.todos ?? []) lines.push(todoText(todo));
+    const tail = screen.lines[screen.lines.length - 1];
+    if (tail && tail.kind === 'assistant' && !tail.streaming && tail.text) {
+      const plan = extractLatestProposedPlan(tail.text);
+      if (plan?.complete) {
+        lines.push('计划就绪 · /exec 原地执行 · /exec new 新会话执行');
+      }
+    }
   }
   if (screen.mode === 'plan') lines.push('模式 计划');
   if (screen.permission === 'auto' && screen.approvalPolicy !== 'allow-all') {

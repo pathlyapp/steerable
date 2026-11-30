@@ -1447,6 +1447,52 @@ describe('tui command', () => {
     session.handleInput('\x0f');
     expect(visibleText(session.render(96))).toContain('+const b = 3;');
   });
+
+  it('T-TUI-01 & T-TUI-02: Shift+Tab toggles Plan mode, /plan <goal> submits in Plan mode, renders <proposed_plan> border, and /exec switches to Agent mode', async () => {
+    const bodies: Array<{ mode?: string; message?: string }> = [];
+    const session = new AgentTui(fakeClient({
+      request: async (method, requestPath) => {
+        if (method === 'POST' && requestPath === '/api/v2/chats/new') {
+          return { status: 200, data: { chatId: 'chat-exec-new' } };
+        }
+        return { status: 200, data: { chats: [], model: 'demo-model' } };
+      },
+      async *stream(_path, body) {
+        const req = body as { mode?: string; message?: string };
+        bodies.push(req);
+        if (req.mode === 'plan') {
+          yield {
+            type: 'content',
+            content:
+              '下面是落地方案：\n\n<proposed_plan>\n# 终端迁移方案\n- [ ] 更新解析器\n- [ ] 补齐测试\n</proposed_plan>',
+          } as SSEEvent;
+        } else {
+          yield { type: 'content', content: '已开始按方案执行' } as SSEEvent;
+        }
+      },
+    }), { product: 'Demo', onExit() {} });
+    await session.open();
+
+    // Shift+Tab (\x1b[Z) toggles agent -> plan -> agent
+    session.handleInput('\x1b[Z');
+    expect(visibleText(session.render(96))).toContain('模式 计划');
+    session.handleInput('\x1b[Z');
+    expect(visibleText(session.render(96))).not.toContain('模式 计划');
+
+    // /plan <goal> enters Plan mode and sends <goal> with mode: 'plan'
+    await typeLine(session, '/plan 重构终端渲染器');
+    await waitFor(() => visibleText(session.render(96)).includes('▍ 计划 · 终端迁移方案'));
+    const planScreen = visibleText(session.render(96));
+    expect(planScreen).toContain('▍ - [ ] 更新解析器');
+    expect(planScreen).toContain('计划就绪 · /exec 原地执行 · /exec new 新会话执行');
+    expect(bodies[0]).toMatchObject({ mode: 'plan', message: '重构终端渲染器' });
+
+    // /exec switches back to Agent mode and executes the plan in place
+    await typeLine(session, '/exec');
+    await waitFor(() => visibleText(session.render(96)).includes('已开始按方案执行'));
+    expect(bodies[1]).toEqual({ message: 'Start executing the plan above.' });
+    expect(visibleText(session.render(96))).not.toContain('模式 计划');
+  });
 });
 
 function chatClient(routes: Record<string, unknown>): AgentClient {

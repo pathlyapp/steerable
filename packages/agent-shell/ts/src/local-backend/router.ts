@@ -3965,6 +3965,7 @@ export class LocalBackendRouter {
       subagent: mergeTurnSubagentParam(
         Object.fromEntries(mentionRoster.map((row) => [row.profileName, row.profile])),
         Object.fromEntries(ambientRoster.map((row) => [row.profileName, row.profile])),
+        chatMode,
       ),
       parentAgentId: turnAgents.parent?.id ?? null,
     });
@@ -4791,64 +4792,17 @@ export class LocalBackendRouter {
     return false;
   }
 
-  private buildModePreamble(chatMode: 'agent' | 'plan', latestUserMessage: string): string {
+  private buildModePreamble(chatMode: 'agent' | 'plan', _latestUserMessage: string): string {
     if (chatMode !== 'plan') return '';
 
-    const lines = [
+    return [
       '# 当前模式：PLAN（最高优先级）',
       '',
-      '- 你本轮处于 Plan 模式。先规划，后执行；不要以“我来查看/我来执行”开场。',
-      '- 即使本轮暴露了只读工具，工具调用也只能用于“制定计划所需的上下文调研”，不能用于完成用户目标任务本身。',
-      '- 区分“调研上下文”和“执行任务”：读取项目文件了解代码结构是调研；读取 `/proc/cpuinfo`、查询系统硬件、获取真实运行结果就是在执行“检查电脑配置”任务。',
-      '- 输出目标是一个 `plan` 代码块，让用户确认后再执行。不要在计划阶段实际检查电脑配置、读取伪系统路径或运行命令。',
-    ];
-
-    if (this.isLocalSystemInfoRequest(latestUserMessage)) {
-      lines.push(
-        '- 当前用户请求是本机系统/硬件配置类。读取 CPU/内存/磁盘/系统真实信息属于执行任务，不属于计划调研；Plan 模式下应只生成适合当前宿主系统的执行计划。',
-        '- 如果宿主系统是 Windows，计划步骤必须使用 PowerShell/CIM，例如 `Get-CimInstance Win32_Processor`、`Get-CimInstance Win32_PhysicalMemory`、`Get-CimInstance Win32_DiskDrive`、`Get-CimInstance Win32_OperatingSystem`。',
-      );
-    }
-
-    return lines.join('\n');
-  }
-
-  private isLocalSystemInfoRequest(text: string): boolean {
-    const normalized = text.toLowerCase();
-    const localHints = [
-      '电脑配置',
-      '本机配置',
-      '我的电脑',
-      '系统信息',
-      '硬件配置',
-      '硬件信息',
-      'cpu',
-      '内存',
-      '磁盘',
-      '硬盘',
-      '显卡',
-      'gpu',
-      'computer config',
-      'system info',
-      'hardware',
-    ];
-    const actionHints = [
-      '检查',
-      '查看',
-      '获取',
-      '读取',
-      '配置',
-      '信息',
-      'check',
-      'show',
-      'get',
-      'inspect',
-    ];
-
-    return (
-      localHints.some((hint) => normalized.includes(hint)) &&
-      actionHints.some((hint) => normalized.includes(hint))
-    );
+      '- 你当前处于**对话式规划模式（Plan Mode）**。无论用户语气多急迫（如“帮我改一下 / 直接跑一下”），都将其视为**先制定执行方案**的请求，严禁执行任何修改环境的动作或伪装“已完成”。',
+      '- **阶段 1 — 环境事实先行探查**：仓库结构、文件内容、配置字段等客观事实，先通过只读工具（`local_read_file`、`grep`、`glob`、`view_image`、`explore` 子代理、`web_search`）核实，不要拿能自己查到的问题去反问用户。注意边界：只读探查仅服务于方案制定；若用户请求本身是一次只读查询/系统巡检（如“查看本机硬件配置”），直接获取最终结果等同于执行任务，此时只输出符合当前宿主系统的巡检方案步骤。',
+      '- **阶段 2 — 关键取舍用 `ask_user` 对齐**：对于无法通过探查推导的产品偏好、范围边界或架构取舍，优先调用 `ask_user` 工具提供 2–4 个有实质差异的选项（首项标 `(推荐)`）；在关键分歧未确认前，先完成提问交流，不要仓促输出半成品计划块。',
+      '- **阶段 3 — 唯一、决策完备的 `<proposed_plan>` 定稿块**：当目标与实施路径已明确，将完整定稿方案包裹在独立成行的 `<proposed_plan>` 与 `</proposed_plan>` 标签中（每轮至多输出 1 个定稿块；后续按反馈修订时输出完整替换版，末尾不要追问“是否开始执行”）。',
+    ].join('\n');
   }
 
   private buildRuntimeEnvironmentContext(chatMode: 'agent' | 'plan', workingDirectory: string): string {

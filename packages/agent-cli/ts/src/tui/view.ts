@@ -14,6 +14,7 @@ import {
   type StyledText,
 } from '@opentui/core';
 
+import { splitMessageWithProposedPlans } from '@steerable/agent-protocol';
 import { splitAtCursor } from './editor.js';
 import { childLines } from './children.js';
 import {
@@ -431,24 +432,34 @@ function markdown(renderer: CliRenderer, source: string, id: string, addTopGap =
     flexDirection: 'column',
     ...(addTopGap ? { marginTop: 1 } : {}),
   });
-  let fenced = false;
-  for (const raw of source.replace(/\r\n/g, '\n').split('\n')) {
-    if (raw.trim().startsWith('```')) {
-      fenced = !fenced;
+  for (const seg of splitMessageWithProposedPlans(source)) {
+    if (seg.kind === 'plan') {
+      box.add(text(renderer, warn, t`${bold(`▍ 计划 · ${seg.plan.title ?? '实施方案'}`)}`));
+      const body = seg.plan.bodyMarkdown || seg.plan.markdown;
+      for (const row of plainMarkdown(body).split('\n')) {
+        box.add(text(renderer, warn, row.length > 0 ? `▍ ${row}` : '▍'));
+      }
       continue;
     }
-    if (fenced) {
-      box.add(text(renderer, tool, raw.length > 0 ? raw : ' '));
-      continue;
+    let fenced = false;
+    for (const raw of seg.content.replace(/\r\n/g, '\n').split('\n')) {
+      if (raw.trim().startsWith('```')) {
+        fenced = !fenced;
+        continue;
+      }
+      if (fenced) {
+        box.add(text(renderer, tool, raw.length > 0 ? raw : ' '));
+        continue;
+      }
+      const content = plainMarkdown(raw);
+      if (/^#{1,6}\s+/.test(raw)) box.add(text(renderer, user, t`${bold(content)}`));
+      else if (/^\s*>/.test(raw)) box.add(text(renderer, dim, t`${italic(content.replace(/^\s*>\s?/, ''))}`));
+      else if (/\*\*[^*\n]+\*\*/.test(raw)) box.add(text(renderer, ink, t`${bold(content)}`));
+      else if (/~~[^~\n]+~~/.test(raw)) box.add(text(renderer, ink, t`${strikethrough(content)}`));
+      else if (/\[[^\]\n]+\]\([^)]+\)/.test(raw)) box.add(text(renderer, user, t`${underline(content)}`));
+      else if (/`[^`\n]+`/.test(raw)) box.add(text(renderer, tool, content));
+      else box.add(text(renderer, ink, content.length > 0 ? content : ' '));
     }
-    const content = plainMarkdown(raw);
-    if (/^#{1,6}\s+/.test(raw)) box.add(text(renderer, user, t`${bold(content)}`));
-    else if (/^\s*>/.test(raw)) box.add(text(renderer, dim, t`${italic(content.replace(/^\s*>\s?/, ''))}`));
-    else if (/\*\*[^*\n]+\*\*/.test(raw)) box.add(text(renderer, ink, t`${bold(content)}`));
-    else if (/~~[^~\n]+~~/.test(raw)) box.add(text(renderer, ink, t`${strikethrough(content)}`));
-    else if (/\[[^\]\n]+\]\([^)]+\)/.test(raw)) box.add(text(renderer, user, t`${underline(content)}`));
-    else if (/`[^`\n]+`/.test(raw)) box.add(text(renderer, tool, content));
-    else box.add(text(renderer, ink, content.length > 0 ? content : ' '));
   }
   return box;
 }

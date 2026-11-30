@@ -35,6 +35,7 @@ import {
   saveChatAttachments,
   type AttachmentFile,
 } from '@/lib/attachments';
+import { parseModeSlashCommand } from '@/lib/chat-mode-store';
 
 /**
  * LocalChatPanel — the product chat shell.
@@ -274,6 +275,18 @@ export function LocalChatPanel({
     let trimmed = inputValue.trim();
     if (!trimmed && files.length === 0) return;
 
+    const slashCmd = trimmed ? parseModeSlashCommand(trimmed) : null;
+    let effectiveMode = mode;
+    if (slashCmd) {
+      effectiveMode = slashCmd.targetMode;
+      onModeChange?.(slashCmd.targetMode);
+      if (!slashCmd.remainder && files.length === 0) {
+        setInputValue('');
+        return;
+      }
+      trimmed = slashCmd.remainder;
+    }
+
     // 把上传的文件持久化到会话空间：成功项用落盘路径（稳定、可被 agent
     // 读回），失败项若在 Electron 下有源路径则退回源路径；浏览器模式下没有
     // 任何可用路径的失败项会被剔除并上报，绝不把空路径写进正文。
@@ -313,7 +326,7 @@ export function LocalChatPanel({
     // persisted record reflects that an image was attached.
     const imageAttachments = collectImageAttachments(resolvedFiles);
     const metadata = {
-      ...(mode === 'plan' ? { mode: 'plan' as const } : {}),
+      ...(effectiveMode === 'plan' ? { mode: 'plan' as const } : {}),
       ...(execPolicy === 'full' ? { execPolicy: 'full' as const } : {}),
       ...(selectedAgentId ? { agentId: selectedAgentId } : {}),
       ...(mentionedAgentIds.length > 0 ? { mentionedAgentIds } : {}),
@@ -345,7 +358,17 @@ export function LocalChatPanel({
       setFiles(submittedFiles);
       setMentionReferences(submittedMentions);
     }
-  }, [inputValue, files, mentionReferences, onSubmit, mode, execPolicy, chatId, selectedAgentId]);
+  }, [
+    inputValue,
+    files,
+    mentionReferences,
+    onSubmit,
+    mode,
+    onModeChange,
+    execPolicy,
+    chatId,
+    selectedAgentId,
+  ]);
 
   const sessionTodos = useMemo(
     () =>

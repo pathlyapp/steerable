@@ -7,7 +7,7 @@ import path from 'node:path';
 import { getKeybindings, type Component } from '@earendil-works/pi-tui';
 import { listBusyChatIds, type AgentClient } from '@steerable/agent-client';
 import type { ApprovalDecisionKind } from '@steerable/agent-client';
-import type { SSEEvent } from '@steerable/agent-protocol';
+import { extractLatestProposedPlan, type SSEEvent } from '@steerable/agent-protocol';
 import { saveAttachmentFiles } from '@steerable/agent-shell/attachments';
 
 import { autoAnswer, decisionFor, UNATTENDED_APPROVAL_REASON, type ApprovalSpec } from '../approve.js';
@@ -123,6 +123,7 @@ export class AgentTui implements Component {
   private scroll: 'top' | 'bottom' | null = null;
   private panel: string[] | null = null;
   private mode: 'agent' | 'plan' = 'agent';
+  private readonly modeByChat = new Map<string, 'agent' | 'plan'>();
   private permission: 'ask' | 'auto' | 'read' = 'ask';
   private approvalPolicy: ApprovalSpec = { policy: 'ask', answerAsk: false };
   private readonly pendingAuto = new Map<string, number>();
@@ -370,6 +371,10 @@ export class AgentTui implements Component {
     }
     if (this.composing() && keys.matches(data, 'agent.editor')) {
       void this.editDraftExternal();
+      return;
+    }
+    if (this.composing() && !this.picks && keys.matches(data, 'agent.mode.toggle')) {
+      this.setModeForCurrentChat(this.mode === 'plan' ? 'agent' : 'plan');
       return;
     }
     if (this.ask && keys.matches(data, 'tui.input.submit')) {
@@ -683,11 +688,19 @@ export class AgentTui implements Component {
     this.chats = (this.chats ?? []).map((chat, index) => ({ ...chat, selected: index === this.selected }));
   }
 
+  private setModeForCurrentChat(next: 'agent' | 'plan'): void {
+    this.mode = next;
+    if (this.chatId) this.modeByChat.set(this.chatId, next);
+    this.status = next === 'plan' ? '计划模式' : '对话模式';
+  }
+
   private async openChat(id: string): Promise<void> {
+    if (this.chatId) this.modeByChat.set(this.chatId, this.mode);
     const encoded = encodeURIComponent(id);
     const chat = await this.client.request('GET', `/api/v2/chats/${encoded}`, undefined);
     const messages = await this.client.request('GET', `/api/v2/chats/${encoded}/messages`, undefined);
     this.chatId = id;
+    this.mode = this.modeByChat.get(id) ?? 'agent';
     const title = chat.status === 200 ? (chat.data as { title?: string }).title : '';
     this.title = title || id;
     this.readOnly = (this.options.busyChatIds ?? []).includes(id)
@@ -790,6 +803,44 @@ export class AgentTui implements Component {
     }
   }
 
+  private async enqueueSlashPrompt(text: string): Promise<void> {
+    if (this.readOnly) {
+      this.status = '只读 · 另一个进程正在运行';
+      this.touch();
+      return;
+    }
+    if (this.permission === 'read') {
+      this.status = '权限 只读';
+      this.touch();
+      return;
+    }
+    if (this.missingKeyEnv) {
+      this.lines = [...this.lines, { kind: 'user', text: cliText('tui.noKeyLine') }];
+      this.buffer.text = text;
+      this.buffer.cursor = [...text].length;
+      this.status = `输入 /login 配置，或设置 ${this.missingKeyEnv}`;
+      this.touch();
+      return;
+    }
+    const files = this.attachments.splice(0);
+    this.queue.push({ text, files });
+    if (this.sending || this.backendTurnActive) {
+      this.touch();
+      return;
+    }
+    await this.drainQueue();
+  }
+
+  private findLatestProposedPlan(): string | null {
+    for (let i = this.lines.length - 1; i >= 0; i -= 1) {
+      const line = this.lines[i];
+      if (!line || line.kind !== 'assistant' || line.streaming || !line.text) continue;
+      const parsed = extractLatestProposedPlan(line.text);
+      if (parsed?.complete) return parsed.markdown;
+    }
+    return null;
+  }
+
   private async slash(text: string): Promise<void> {
     const [command, ...rest] = text.slice(1).split(/\s+/);
     if (command === 'help') {
@@ -878,9 +929,56 @@ export class AgentTui implements Component {
       return;
     }
     if (command === 'plan') {
-      this.mode = this.mode === 'plan' ? 'agent' : 'plan';
-      this.status = this.mode === 'plan' ? '计划模式' : '对话模式';
-      this.touch();
+      const sub = rest.join(' ').trim();
+      if (!sub) {
+        this.setModeForCurrentChat(this.mode === 'plan' ? 'agent' : 'plan');
+        this.touch();
+        return;
+      }
+      if (sub.toLowerCase() === 'off') {
+        this.setModeForCurrentChat('agent');
+        this.touch();
+        return;
+      }
+      this.setModeForCurrentChat('plan');
+      await this.enqueueSlashPrompt(sub);
+      return;
+    }
+    if (command === 'agent') {
+      const sub = rest.join(' ').trim();
+      this.setModeForCurrentChat('agent');
+      if (!sub) {
+        this.touch();
+        return;
+      }
+      await this.enqueueSlashPrompt(sub);
+      return;
+    }
+    if (command === 'exec') {
+      const latestPlan = this.findLatestProposedPlan();
+      if (!latestPlan) {
+        this.status = '当前没有可执行的计划';
+        this.touch();
+        return;
+      }
+      const arg = rest[0]?.toLowerCase();
+      if (arg === 'new' || arg === 'fresh') {
+        const created = await this.client.request('POST', '/api/v2/chats/new', this.newChatBody());
+        const chatId = (created.data as { chatId?: string }).chatId;
+        if (!chatId) {
+          this.status = 'failed to create chat';
+          this.touch();
+          return;
+        }
+        this.lines = [];
+        this.readOnly = false;
+        await this.openChat(chatId);
+        this.setModeForCurrentChat('agent');
+        await this.enqueueSlashPrompt(`Implement the following approved plan:\n\n${latestPlan}`);
+        return;
+      }
+      this.setModeForCurrentChat('agent');
+      await this.enqueueSlashPrompt('Start executing the plan above.');
       return;
     }
     if (command === 'goal') {

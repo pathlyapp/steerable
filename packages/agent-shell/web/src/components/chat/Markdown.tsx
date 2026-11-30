@@ -10,7 +10,14 @@ import {
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
-import { LuBlocks, LuMessageSquare, LuPlug } from 'react-icons/lu';
+import {
+  LuBlocks,
+  LuCircle,
+  LuCircleCheck,
+  LuMessageSquare,
+  LuPlug,
+} from 'react-icons/lu';
+import { splitMessageWithProposedPlans } from '@steerable/agent-protocol';
 import { t } from '@/i18n';
 import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
 import {
@@ -446,17 +453,108 @@ export function Markdown({
     renderTextWithMentions(node, agents, chats, skills, mcpTools),
   );
 
+  const cleaned = stripNextStepsTags(children);
+  const mayContainPlan =
+    cleaned.includes('<proposed_plan>') ||
+    cleaned.includes('<PROPOSED_PLAN>') ||
+    /(?:^|\n)\s*(?:`{3,}|~{3,})plan\b/i.test(cleaned);
+
+  if (!mayContainPlan) {
+    return (
+      <ReactMarkdown
+        remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+        rehypePlugins={[rehypeRaw]}
+        components={finalComponents}
+      >
+        {cleaned}
+      </ReactMarkdown>
+    );
+  }
+
+  const segments = splitMessageWithProposedPlans(cleaned);
+  const hasPlanSegment = segments.some((seg) => seg.kind === 'plan');
+  if (!hasPlanSegment) {
+    return (
+      <ReactMarkdown
+        remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+        rehypePlugins={[rehypeRaw]}
+        components={finalComponents}
+      >
+        {cleaned}
+      </ReactMarkdown>
+    );
+  }
+
+  const planBodyComponents: Components = {
+    ...finalComponents,
+    li: (props: ComponentPropsWithoutRef<'li'> & { className?: string }) => {
+      const isTaskItem =
+        typeof props.className === 'string' &&
+        props.className.includes('task-list-item');
+      return (
+        <li
+          {...props}
+          className={
+            isTaskItem
+              ? 'flex list-none items-start gap-2 leading-relaxed -ml-4'
+              : 'leading-relaxed marker:text-amber-500/70'
+          }
+        />
+      );
+    },
+    input: (props: ComponentPropsWithoutRef<'input'>) => {
+      if (props.type === 'checkbox') {
+        return props.checked ? (
+          <LuCircleCheck
+            aria-hidden="true"
+            className="mt-[3px] h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+          />
+        ) : (
+          <LuCircle
+            aria-hidden="true"
+            className="mt-[3px] h-3.5 w-3.5 shrink-0 text-amber-500/65"
+          />
+        );
+      }
+      return <input {...props} />;
+    },
+  };
+
+  let lastPlanIdx = -1;
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i]?.kind === 'plan') lastPlanIdx = i;
+  }
+
   return (
-    <ReactMarkdown
-      // `singleTilde: false` — GFM 删除线只认 `~~text~~`。remark-gfm 默认还把
-      // 单个 `~`（"约~50%"、"5~10 个"、"~/path"）当删除线开闭符，导致普通
-      // 文本被莫名划掉。GitHub 本站也只渲染双波浪线。
-      remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
-      rehypePlugins={[rehypeRaw]}
-      components={finalComponents}
-    >
-      {stripNextStepsTags(children)}
-    </ReactMarkdown>
+    <>
+      {segments.map((seg, idx) =>
+        seg.kind === 'markdown' ? (
+          <ReactMarkdown
+            key={`md-${idx}`}
+            remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+            rehypePlugins={[rehypeRaw]}
+            components={finalComponents}
+          >
+            {seg.content}
+          </ReactMarkdown>
+        ) : (
+          <PlanTodoList
+            key={`plan-${idx}`}
+            plan={seg.plan}
+            isLastPlanInMessage={idx === lastPlanIdx}
+            renderRichMarkdown={(md) => (
+              <ReactMarkdown
+                remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+                rehypePlugins={[rehypeRaw]}
+                components={planBodyComponents}
+              >
+                {md}
+              </ReactMarkdown>
+            )}
+          />
+        ),
+      )}
+    </>
   );
 }
 

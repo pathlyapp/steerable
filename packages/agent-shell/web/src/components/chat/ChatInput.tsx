@@ -210,6 +210,13 @@ type MentionQuery = {
 // 里的工具卡片走同一份数据。
 
 type SlashSuggestion =
+  | {
+      kind: 'command';
+      insertToken: string;
+      label: string;
+      description: string;
+      targetMode: ChatMode;
+    }
   | { kind: 'skill'; insertToken: string; skill: SkillItem }
   | { kind: 'mcp'; insertToken: string; mcp: McpToolItem };
 
@@ -1165,6 +1172,37 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     useEffect(() => {
       if (slashQuery) {
         const query = slashQuery.query;
+        const modeCommandDefs: Array<{
+          insertToken: string;
+          label: string;
+          description: string;
+          targetMode: ChatMode;
+        }> =
+          onModeChange && getWebChatModes().includes('plan')
+            ? [
+                {
+                  insertToken: 'plan',
+                  label: t('Plan mode'),
+                  description: t('Switch to Plan mode or send a planning request'),
+                  targetMode: 'plan',
+                },
+                {
+                  insertToken: 'agent',
+                  label: t('Agent mode'),
+                  description: t('Switch back to Agent mode'),
+                  targetMode: 'agent',
+                },
+              ]
+            : [];
+        const commandMatches: SlashSuggestion[] = modeCommandDefs
+          .filter(
+            (cmd) =>
+              cmd.insertToken.includes(query) ||
+              cmd.label.toLowerCase().includes(query) ||
+              cmd.description.toLowerCase().includes(query),
+          )
+          .map((cmd) => ({ kind: 'command' as const, ...cmd }));
+
         const builtinCommandSkills: SkillItem[] = [
           {
             name: 'compact',
@@ -1196,23 +1234,28 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               (t.description && t.description.toLowerCase().includes(query))
           )
           .map((t) => ({ kind: 'mcp' as const, insertToken: t.token, mcp: t }));
-        const combined = [...skillMatches, ...mcpMatches];
+        const combined = [...commandMatches, ...skillMatches, ...mcpMatches];
         setSuggestions(combined);
         setShowSuggestions(combined.length > 0);
         setSelectedIndex(0);
       } else {
         setShowSuggestions(false);
       }
-    }, [slashQuery, skills, mcpTools]);
+    }, [slashQuery, skills, mcpTools, onModeChange]);
 
     // 渲染行：分组标题 + 候选项（idx 对应扁平 suggestions 的下标，供高亮/键盘导航）
     const suggestionRows = useMemo(() => {
       const rows: Array<
         { type: 'header'; label: string } | { type: 'item'; item: SlashSuggestion; idx: number }
       > = [];
+      const commandGroup = suggestions.filter((s) => s.kind === 'command');
       const skillGroup = suggestions.filter((s) => s.kind === 'skill');
       const mcpGroup = suggestions.filter((s) => s.kind === 'mcp');
       let idx = 0;
+      if (commandGroup.length > 0) {
+        rows.push({ type: 'header', label: t('Chat mode') });
+        for (const c of commandGroup) rows.push({ type: 'item', item: c, idx: idx++ });
+      }
       if (skillGroup.length > 0) {
         rows.push({ type: 'header', label: t('Run a local skill (Skill)') });
         for (const s of skillGroup) rows.push({ type: 'item', item: s, idx: idx++ });
@@ -1236,14 +1279,44 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         }
         setAgentMenuOpen(false);
       };
+      const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          setAgentMenuOpen(false);
+        }
+      };
       window.addEventListener('pointerdown', handlePointerDown);
-      return () => window.removeEventListener('pointerdown', handlePointerDown);
+      window.addEventListener('keydown', handleKeyDown);
+      return () => {
+        window.removeEventListener('pointerdown', handlePointerDown);
+        window.removeEventListener('keydown', handleKeyDown);
+      };
     }, [agentMenuOpen]);
 
     const handleSelectSuggestion = (suggestion: SlashSuggestion) => {
+      const range = slashQuery ?? { start: 0, end: value.length };
+      if (suggestion.kind === 'command') {
+        onModeChange?.(suggestion.targetMode);
+        const before = value.slice(0, range.start);
+        const after = value.slice(range.end).replace(/^\s+/, '');
+        const nextValue = `${before}${after}`;
+        const caret = before.length;
+        pendingCaretOffsetRef.current = caret;
+        onChange(nextValue);
+        setSlashQuery(null);
+        setShowSuggestions(false);
+        setTimeout(() => {
+          const editor = editorRef.current;
+          if (editor) {
+            editor.focus();
+            setCaretOffset(editor, Math.min(caret, getEditableText(editor).length));
+          }
+        }, 50);
+        return;
+      }
+
       const token = `/${suggestion.insertToken} `;
       // 只替换光标处的 "/xxx" token，保留输入框里已有的其它内容。
-      const range = slashQuery ?? { start: 0, end: value.length };
       const nextValue = `${value.slice(0, range.start)}${token}${value.slice(range.end)}`;
       const caret = range.start + token.length;
       pendingCaretOffsetRef.current = caret;
@@ -1934,6 +2007,21 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         }
       }
 
+      if (
+        event.key === 'Tab' &&
+        event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        mode &&
+        onModeChange &&
+        getWebChatModes().length > 1
+      ) {
+        event.preventDefault();
+        onModeChange(mode === 'plan' ? 'agent' : 'plan');
+        return;
+      }
+
       // 空闲时 Enter / ⌘/Ctrl+Enter 发送，Shift+Enter 换行。
       // IME 候选确认的 Enter 已被上面的 composition 守卫拦截，不会误发送。
       const isSendCombo =
@@ -2069,21 +2157,25 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       <div className="chat-input-container @container relative px-2.5 pb-2.5 pt-1">
         {(leadingChrome || selectedAgent || trailingChrome) && (
           <div
-            className="relative mb-1.5 flex min-w-0 items-end gap-1.5"
+            className="relative mb-1 flex min-w-0 items-end gap-1 pl-0.5"
             data-testid="composer-meta-row"
           >
-            {leadingChrome}
-            {selectedAgent && (
-              <AgentSelect
-                refEl={agentMenuRef}
-                agent={selectedAgent}
-                agents={sortedAgents}
-                open={agentMenuOpen}
-                disabled={disabled || isStreaming || !onSelectAgent}
-                onOpenChange={setAgentMenuOpen}
-                onSelect={handleSelectAgent}
-                mentionReferences={mentionReferences}
-              />
+            {(leadingChrome || selectedAgent) && (
+              <div className="flex h-6 min-w-0 items-center gap-1">
+                {leadingChrome}
+                {selectedAgent && (
+                  <AgentSelect
+                    refEl={agentMenuRef}
+                    agent={selectedAgent}
+                    agents={sortedAgents}
+                    open={agentMenuOpen}
+                    disabled={disabled || isStreaming || !onSelectAgent}
+                    onOpenChange={setAgentMenuOpen}
+                    onSelect={handleSelectAgent}
+                    mentionReferences={mentionReferences}
+                  />
+                )}
+              </div>
             )}
             {trailingChrome && (
               <div className="ml-auto flex items-center min-w-0">
@@ -2115,6 +2207,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               >
                 {item.type === 'agent' ? (
                   <span
+                    aria-hidden="true"
                     className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
                     style={{ backgroundColor: item.color || '#7c3aed' }}
                   >
@@ -2171,13 +2264,31 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                       : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground'
                   }`}
                 >
-                  {row.item.kind === 'skill' ? (
+                  {row.item.kind === 'command' ? (
+                    row.item.targetMode === 'plan' ? (
+                      <LuListChecks className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                    ) : (
+                      <LuInfinity className="h-3.5 w-3.5 mt-0.5 shrink-0 text-agent-muted-foreground" />
+                    )
+                  ) : row.item.kind === 'skill' ? (
                     <LuBlocks className="h-3.5 w-3.5 mt-0.5 shrink-0 text-agent-muted-foreground" />
                   ) : (
                     <LuPlug className="h-3.5 w-3.5 mt-0.5 shrink-0 text-agent-muted-foreground" />
                   )}
                   <div className="min-w-0 flex-1">
-                    {row.item.kind === 'skill' ? (
+                    {row.item.kind === 'command' ? (
+                      <>
+                        <div className="text-xs font-medium truncate">
+                          {row.item.label}
+                          <span className="ml-1.5 text-[10px] font-normal text-agent-muted-foreground/70">
+                            /{row.item.insertToken}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-agent-muted-foreground/80 line-clamp-1">
+                          {row.item.description}
+                        </div>
+                      </>
+                    ) : row.item.kind === 'skill' ? (
                       <>
                         <div className="text-xs font-medium truncate">
                           {row.item.skill.displayName ? (
@@ -2325,7 +2436,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               {mode && onModeChange && getWebChatModes().length > 1 && (
                 <ModeToggle
                   mode={mode}
-                  disabled={disabled || isStreaming}
+                  disabled={Boolean(disabled)}
                   onChange={onModeChange}
                 />
               )}
@@ -2472,17 +2583,17 @@ function ModeToggle({
         aria-checked={mode === 'agent'}
         disabled={disabled}
         onClick={() => onChange('agent')}
-        title={t('Agent mode: carry out the task directly')}
+        title={t('Agent mode: carry out the task directly (Shift+Tab)')}
         data-testid="mode-agent"
         className={[
           'inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
           mode === 'agent'
-            ? 'bg-agent-foreground/10 text-agent-foreground'
+            ? 'bg-agent-foreground/10 text-agent-foreground font-medium'
             : 'text-agent-muted-foreground hover:text-agent-foreground',
         ].join(' ')}
       >
         <LuInfinity className="h-3 w-3" />
-        <span className="@max-sm:hidden">Agent</span>
+        <span className="@max-sm:hidden">{t('Agent')}</span>
       </button>
       <button
         type="button"
@@ -2490,17 +2601,17 @@ function ModeToggle({
         aria-checked={mode === 'plan'}
         disabled={disabled}
         onClick={() => onChange('plan')}
-        title={t('Plan mode: make a plan first, read only and no execution')}
+        title={t('Plan mode: explore read-only and make a plan first (Shift+Tab)')}
         data-testid="mode-plan"
         className={[
           'inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
           mode === 'plan'
-            ? 'bg-amber-400/20 text-amber-600 dark:text-amber-400'
+            ? 'bg-amber-400/20 text-amber-700 dark:text-amber-300 font-medium'
             : 'text-agent-muted-foreground hover:text-agent-foreground',
         ].join(' ')}
       >
         <LuListChecks className="h-3 w-3" />
-        <span className="@max-sm:hidden">Plan</span>
+        <span className="@max-sm:hidden">{t('Plan')}</span>
       </button>
     </div>
   );
@@ -2555,18 +2666,25 @@ function AgentSelect({
         type="button"
         onClick={() => onOpenChange(!open)}
         disabled={disabled}
-        className="inline-flex max-w-[140px] items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] text-agent-muted-foreground/80 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]"
+        className="inline-flex h-6 max-w-[140px] items-center gap-1.5 rounded-full px-2 text-[11px] leading-none text-agent-muted-foreground/85 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]"
         title={buttonTitle}
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid="agent-select"
       >
-        <AgentDot agent={agent} />
+        <span
+          aria-hidden="true"
+          data-testid="agent-color-dot"
+          className="h-2 w-2 shrink-0 rounded-full"
+          style={{ backgroundColor: agent.color || '#7c3aed' }}
+        />
         <span className="truncate font-medium">
           {agentLabel(agent)}
           {mentionedAgentCount > 0 ? ` +${mentionedAgentCount}` : ''}
         </span>
-        <LuChevronDown className="h-3 w-3 shrink-0 text-agent-muted-foreground" />
+        <LuChevronDown
+          className={`h-3 w-3 shrink-0 text-agent-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`}
+        />
       </button>
 
       {open && (
@@ -2648,7 +2766,8 @@ function AgentSelect({
 function AgentDot({ agent }: { agent: LocalChatAgent }) {
   return (
     <span
-      className="inline-flex shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
+      aria-hidden="true"
+      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
       style={{
         width: 14,
         height: 14,
