@@ -143,7 +143,7 @@ class HostApprover:
                 "deny_once", f"host approval unavailable: {exc}"
             )
         kind = payload.get("kind") if isinstance(payload, dict) else None
-        if kind not in APPROVAL_KINDS:
+        if not isinstance(kind, str) or kind not in APPROVAL_KINDS:
             logger.warning("host returned invalid approval decision: %r", payload)
             return ApprovalDecision(
                 "deny_once", f"host returned an invalid approval decision: {kind!r}"

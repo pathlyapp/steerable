@@ -535,12 +535,14 @@ class JsonApprovalStore:
             return {
                 str(category): cast(ApprovalKind, kind)
                 for category, kind in bucket.items()
-                if kind in _DURABLE_KINDS
+                if isinstance(kind, str) and kind in _DURABLE_KINDS
             }
         return {
             str(category): cast(ApprovalKind, kind)
             for category, kind in raw.items()
-            if kind in _DURABLE_KINDS
+            if category != "_by_policy"
+            and isinstance(kind, str)
+            and kind in _DURABLE_KINDS
         }
 
     def put(self, category: str, kind: ApprovalKind) -> None:
@@ -559,9 +561,13 @@ class JsonApprovalStore:
             bucket[category] = kind
             payload_to_write: dict[str, Any] = full
         else:
-            decisions = self.load()
+            full = self._read_raw_dict()
+            decisions: dict[str, Any] = dict(self.load())
             decisions[category] = kind
-            payload_to_write = dict(decisions)
+            by_policy = full.get("_by_policy")
+            if isinstance(by_policy, dict):
+                decisions["_by_policy"] = by_policy
+            payload_to_write = decisions
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self._path.parent, suffix=".tmp")
         try:
