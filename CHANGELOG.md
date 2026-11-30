@@ -4,6 +4,18 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.3](https://github.com/pathlyapp/steerable/compare/v0.14.2...v0.14.3) - 2026-11-30
+
+### Added
+
+- **shell,cli,protocol:** Reshape turn transcripts and concrete tool previews.
+- **shell,runtime:** Move the default DeepSeek model to deepseek-flash.
+
+### Fixed
+
+- **runtime:** Reject malformed tool arguments before they run.
+- **approval:** Enhance validation for decision types and improve error handling in approval policy loading.
+
 ## [0.14.2](https://github.com/pathlyapp/steerable/compare/v0.14.1...v0.14.2) - 2026-11-28
 
 ### Added
