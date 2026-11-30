@@ -40,6 +40,7 @@ from steerable_agent_harness.policy import ToolMode, decide_tool_mode
 from steerable_agent_protocol.generated import ToolCall, ToolResult
 
 from .errors import ApprovalAborted, PolicyDeniedError
+from .llm.tool_call_args import format_invalid_tool_arguments_error
 from .sandboxed import DEFAULT_SHELL_TOOLS
 
 if TYPE_CHECKING:
@@ -700,6 +701,12 @@ def declared_resolver(
 
 
 def _validate_tool_schema(request: ApprovalRequest) -> RejectedBeforeEffectError | None:
+    invalid_args = format_invalid_tool_arguments_error(
+        request.tool_name, request.arguments
+    )
+    if invalid_args is not None:
+        code, message = invalid_args
+        return _reject_before_effect(code, message, retryable=True)
     schema = request.input_schema
     if not isinstance(schema, dict):
         return None
