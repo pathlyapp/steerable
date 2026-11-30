@@ -24,6 +24,7 @@ declare module '@earendil-works/pi-tui' {
     'agent.queue.pull': true;
     'agent.copy.reply': true;
     'agent.editor': true;
+    'agent.mode.toggle': true;
   }
 }
 
@@ -45,6 +46,7 @@ export const AGENT_KEYBINDINGS = {
   'agent.queue.pull': { defaultKeys: 'alt+up', description: 'Pull the latest queued line back into the composer' },
   'agent.copy.reply': { defaultKeys: 'alt+c', description: 'Copy the latest assistant reply' },
   'agent.editor': { defaultKeys: 'alt+e', description: 'Edit the draft in an external editor' },
+  'agent.mode.toggle': { defaultKeys: 'shift+tab', description: 'Toggle Plan mode' },
 } as const satisfies KeybindingDefinitions;
 
 const DEFINITIONS: KeybindingDefinitions = { ...TUI_KEYBINDINGS, ...AGENT_KEYBINDINGS };
@@ -54,7 +56,12 @@ export function installAgentKeybindings(user: KeybindingsConfig = {}): void {
 }
 
 export function ensureAgentKeybindings(): void {
-  if (getKeybindings().getKeys('agent.interrupt').length === 0) installAgentKeybindings();
+  if (
+    getKeybindings().getKeys('agent.interrupt').length === 0 ||
+    getKeybindings().getKeys('agent.mode.toggle').length === 0
+  ) {
+    installAgentKeybindings();
+  }
 }
 
 export function keyLabel(id: Keybinding): string {

@@ -14,6 +14,7 @@ import {
 import type { ChatMessage } from '@steerable/agent-protocol';
 import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
 import { t } from '@/i18n';
+import { CurrentMessageIdContext } from '@/lib/chat-mode-store';
 import { Markdown } from './Markdown';
 import { ExecutedActionsCard, type ExecutedAction } from './ExecutedActionsCard';
 import type { ChildInfo } from './OrchestrationChildrenCard';
@@ -550,6 +551,7 @@ export function AssistantMessage({
     continued ? <ContinuedHereLine>{card}</ContinuedHereLine> : card;
 
   return (
+    <CurrentMessageIdContext.Provider value={message.id}>
     <motion.div
       className="group/message"
       data-message-role="assistant"
@@ -560,8 +562,12 @@ export function AssistantMessage({
     >
       <div className="mx-auto w-full max-w-[var(--chat-input-box-width)] px-1">
         {(showTurnAgentBadges || isPlanMode) && (
-          <div className="mb-1 flex min-h-4 items-center justify-between gap-2">
-            {showTurnAgentBadges ? (
+          <div
+            className={`mb-1 flex min-h-4 items-center gap-2 ${
+              showTurnAgentBadges ? 'justify-between' : 'justify-start'
+            }`}
+          >
+            {showTurnAgentBadges && (
               <div
                 data-testid="turn-agent-badges"
                 className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
@@ -575,13 +581,11 @@ export function AssistantMessage({
                   />
                 ))}
               </div>
-            ) : (
-              <div />
             )}
             {isPlanMode && (
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 dark:border-amber-800/50 bg-amber-100/70 dark:bg-amber-900/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300 select-none">
-                <LuListChecks className="h-3.5 w-3.5" />
-                <span>{t('Plan mode (Plan)')}</span>
+                <LuListChecks className="h-3 w-3" />
+                <span>{t('Plan mode')}</span>
               </span>
             )}
           </div>
@@ -810,6 +814,7 @@ export function AssistantMessage({
         )}
       </div>
     </motion.div>
+    </CurrentMessageIdContext.Provider>
   );
 }
 

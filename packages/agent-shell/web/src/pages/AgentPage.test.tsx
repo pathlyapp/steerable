@@ -20,6 +20,7 @@ import type { SSEEvent } from '@steerable/agent-protocol';
 import type { AgentOutletContext } from '@/layouts/AgentLayout';
 import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
 import { resetProjectsStoreForTests } from '@/hooks/useProjects';
+import { clearChatModeStoreForTests } from '@/lib/chat-mode-store';
 
 const electronState = { active: true };
 const bridgeRequest = vi.fn();
@@ -286,8 +287,10 @@ function pressEnter() {
 
 beforeEach(() => {
   resetProjectsStoreForTests();
+  clearChatModeStoreForTests();
   vi.clearAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
   electronState.active = true;
   suggestedRepliesHandler = null;
   packEventHandlers.clear();
@@ -817,20 +820,54 @@ describe('AgentPage 中断恢复卡（W7-1）', () => {
 });
 
 describe('AgentPage plan 模式操作条', () => {
-  it('plan 回合结束后展示「开始执行计划」，点击切回 agent 并自动发执行指令', async () => {
+  const SAMPLE_PROPOSED_PLAN = [
+    '我已经梳理完代码结构，下面是实施方案：',
+    '',
+    '<proposed_plan>',
+    '# 登录模块重构方案',
+    '',
+    '- [ ] 抽离认证中间件',
+    '- [ ] 补充集成测试',
+    '',
+    '```ts',
+    'export function verifyToken(token: string): boolean {',
+    '  return token.length > 0;',
+    '}',
+    '```',
+    '</proposed_plan>',
+  ].join('\n');
+
+  it('T-WEB-06: Plan 模式纯提问澄清回复不误显操作条；仅含 <proposed_plan> 时展示操作栏并支持原地执行', async () => {
+    let callCount = 0;
+    streamMock.mockImplementation(
+      async (_input: unknown, onEvent: (event: SSEEvent) => void) => {
+        callCount += 1;
+        if (callCount === 1) {
+          emitTextReply(onEvent, '在给出方案前想确认一下：是否需要兼容旧版 Session Cookie？');
+        } else if (callCount === 2) {
+          emitTextReply(onEvent, SAMPLE_PROPOSED_PLAN);
+        } else {
+          emitTextReply(onEvent, '已开始执行方案');
+        }
+      },
+    );
+
     renderPage('/agent/chat-1', makeCtx());
     await screen.findByRole('textbox');
     fireEvent.click(screen.getByTestId('mode-plan'));
     await typeComposer('先出个计划');
     pressEnter();
 
-    await waitFor(() =>
-      expect(streamMock).toHaveBeenCalledWith(
-        expect.objectContaining({ metadata: expect.objectContaining({ mode: 'plan' }) }),
-        expect.any(Function),
-      ),
-    );
+    await screen.findByText(/是否需要兼容旧版 Session Cookie/);
+    expect(screen.queryByTestId('plan-execute')).toBeNull();
+
+    await typeComposer('不需要兼容旧版 Cookie');
+    pressEnter();
+
     const execute = await screen.findByTestId('plan-execute');
+    expect(screen.getByTestId('plan-execute-fresh')).toBeTruthy();
+    expect(screen.getByTestId('plan-copy')).toBeTruthy();
+
     fireEvent.click(execute);
     await waitFor(() =>
       expect(streamMock).toHaveBeenCalledWith(
@@ -839,9 +876,59 @@ describe('AgentPage plan 模式操作条', () => {
       ),
     );
     await waitFor(() => expect(screen.queryByTestId('plan-execute')).toBeNull());
+    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
   });
 
-  it('「忽略」收起操作条且不再发送', async () => {
+  it('T-WEB-07: 点击「新对话执行」创建干净会话并以 Agent 模式发送已审批计划正文', async () => {
+    streamMock.mockImplementation(
+      async (_input: unknown, onEvent: (event: SSEEvent) => void) => {
+        emitTextReply(onEvent, SAMPLE_PROPOSED_PLAN);
+      },
+    );
+    const ctx = makeCtx({
+      chats: [
+        CHAT,
+        {
+          ...CHAT,
+          id: 'chat-new',
+          title: '新执行对话',
+        },
+      ],
+    });
+    renderPage('/agent/chat-1', ctx);
+    await screen.findByRole('textbox');
+    fireEvent.click(screen.getByTestId('mode-plan'));
+    await typeComposer('先出个计划');
+    pressEnter();
+
+    const freshBtn = await screen.findByTestId('plan-execute-fresh');
+    streamMock.mockClear();
+    fireEvent.click(freshBtn);
+
+    await waitFor(() => expect(ctx.createChat).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/agent/chat-new'));
+    await waitFor(() =>
+      expect(streamMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: expect.stringContaining('Implement the following approved plan:'),
+        }),
+        expect.any(Function),
+      ),
+    );
+    const sentInput = streamMock.mock.calls[0]?.[0] as {
+      content: string;
+      metadata?: Record<string, unknown>;
+    };
+    expect(sentInput.content).toContain('# 登录模块重构方案');
+    expect(sentInput.metadata?.mode).toBeUndefined();
+  });
+
+  it('「继续打磨」收起操作条且保持在 Plan 模式、不自动发送消息', async () => {
+    streamMock.mockImplementation(
+      async (_input: unknown, onEvent: (event: SSEEvent) => void) => {
+        emitTextReply(onEvent, SAMPLE_PROPOSED_PLAN);
+      },
+    );
     renderPage('/agent/chat-1', makeCtx());
     await screen.findByRole('textbox');
     fireEvent.click(screen.getByTestId('mode-plan'));
@@ -852,6 +939,87 @@ describe('AgentPage plan 模式操作条', () => {
     fireEvent.click(screen.getByTestId('plan-dismiss'));
     await waitFor(() => expect(screen.queryByTestId('plan-execute')).toBeNull());
     expect(streamMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('T-WEB-01 & T-WEB-06: 会话级模式隔离不跨会话污染，且刷新重开含 <proposed_plan> 的历史会话仍恢复操作栏', async () => {
+    const ctx = makeCtx({
+      chats: [
+        CHAT,
+        {
+          ...CHAT,
+          id: 'chat-2',
+          title: '第二个对话',
+        },
+      ],
+    });
+    const first = renderPage('/agent/chat-1', ctx);
+    await screen.findByRole('textbox');
+    fireEvent.click(screen.getByTestId('mode-plan'));
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
+    first.unmount();
+
+    // 新对话落地页默认回到 Agent 模式，不被 chat-1 的 Plan 污染
+    const home = renderPage('/agent', ctx);
+    await screen.findByRole('textbox');
+    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    home.unmount();
+
+    // 另一个历史会话 chat-2 同样保持 Agent 模式
+    const second = renderPage('/agent/chat-2', ctx);
+    await screen.findByRole('textbox');
+    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    second.unmount();
+
+    // 切回 chat-1（且模拟历史水合返回已落库的 <proposed_plan>）：恢复 Plan 模式与可执行操作栏
+    bridgeRequest.mockImplementation((input: { method: string; path: string }) => {
+      if (input.path.includes('/chats/chat-1/messages')) {
+        return Promise.resolve({
+          messages: [
+            {
+              id: 'm2',
+              chatId: 'chat-1',
+              role: 'assistant',
+              content: SAMPLE_PROPOSED_PLAN,
+              createdAt: '2026-09-01T08:01:00.000Z',
+            },
+            {
+              id: 'm1',
+              chatId: 'chat-1',
+              role: 'user',
+              content: '先出个计划',
+              messageMetadata: JSON.stringify({ mode: 'plan' }),
+              createdAt: '2026-09-01T08:00:00.000Z',
+            },
+          ],
+          interrupted: false,
+        });
+      }
+      return defaultBridgeRequest(input);
+    });
+    renderPage('/agent/chat-1', ctx);
+    expect(await screen.findByTestId('plan-execute')).toBeTruthy();
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('T-WEB-04: 输入 /plan <任务> 自动切入 Plan 模式并剥离斜杠前缀下发本轮规划请求', async () => {
+    renderPage('/agent/chat-1', makeCtx());
+    await screen.findByRole('textbox');
+    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+
+    await typeComposer('/plan 梳理数据库迁移步骤');
+    pressEnter();
+
+    await waitFor(() =>
+      expect(streamMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: '梳理数据库迁移步骤',
+          metadata: expect.objectContaining({ mode: 'plan' }),
+        }),
+        expect.any(Function),
+      ),
+    );
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
   });
 });
 

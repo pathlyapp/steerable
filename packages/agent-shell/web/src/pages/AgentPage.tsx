@@ -51,7 +51,6 @@ import {
 import { useChatTasks } from "@/components/chat/useChatTasks";
 import { useGoalAndLoops } from "@/components/chat/useGoalAndLoops";
 import { GoalLoopStatusBar } from "@/components/chat/GoalLoopStatusBar";
-import { LuListChecks, LuArrowRight } from "react-icons/lu";
 import { LocalLlmSettingsModal } from "@/components/LocalLlmSettingsModal";
 import {
   ChatProjectBadge,
@@ -60,10 +59,19 @@ import {
 import { ProjectTrustBanner } from "@/components/chat/ProjectTrustBanner";
 import {
   compactChat,
+  getChatContextStatus,
   getChatLiveStream,
   type ChatLiveStream,
   type LocalChatMessage,
 } from "@/lib/local-api";
+import {
+  dismissPlanMessage,
+  parseModeSlashCommand,
+  PlanActionContext,
+  readChatModeForSession,
+  resolveActionablePlan,
+  writeChatModeForSession,
+} from "@/lib/chat-mode-store";
 import { useProjects } from "@/hooks/useProjects";
 import type { AgentOutletContext } from "@/layouts/AgentLayout";
 import {
@@ -107,13 +115,6 @@ function chronological(messages: ChatMessage[] | undefined): ChatMessage[] {
 
 type ChatMessageWithMetadata = ChatMessage & LocalChatMessage;
 
-const CHAT_MODE_STORAGE_KEY = "agent-chat-mode";
-
-function readStoredMode(): ChatMode {
-  if (typeof localStorage === "undefined") return clampWebChatMode("agent");
-  return clampWebChatMode(localStorage.getItem(CHAT_MODE_STORAGE_KEY));
-}
-
 interface ComposerTurnSettings {
   execPolicy: ExecPolicy;
   mode: ChatMode;
@@ -124,6 +125,8 @@ interface ComposerTurnSettings {
 /**
  * 排队和插队失败后的新回合不经过输入框的正常提交，这里在真正开流时
  * 补上当前输入框的命令沙箱、模式、模型和编排开关。
+ * 若输入本轮显式携带了 `metadata.mode`（例如 `/plan <任务>` 或新对话落地页继承），
+ * 优先尊重输入本轮的显式模式，否则回退到当前输入框的 `settings.mode`。
  */
 function applyComposerTurnSettings<T extends { metadata?: Record<string, unknown> }>(
   input: T,
@@ -131,7 +134,12 @@ function applyComposerTurnSettings<T extends { metadata?: Record<string, unknown
 ): T {
   const metadata: Record<string, unknown> = { ...(input.metadata ?? {}) };
   metadata.execPolicy = settings.execPolicy;
-  if (settings.mode === "plan") metadata.mode = "plan";
+  const explicitMode = input.metadata?.mode;
+  const effectiveMode =
+    explicitMode === "plan" || explicitMode === "agent"
+      ? explicitMode
+      : settings.mode;
+  if (effectiveMode === "plan") metadata.mode = "plan";
   else delete metadata.mode;
   if (settings.modelOverride) metadata.model = settings.modelOverride;
   if (settings.effortOverride) metadata.reasoningEffort = settings.effortOverride;
@@ -443,6 +451,7 @@ function AgentChatLoader({
 
   return (
     <AgentChatView
+      key={chatId}
       chatId={chatId}
       initialMessages={initialMessages}
       initialExecutedActions={initialExecutedActions}
@@ -506,10 +515,14 @@ function AgentChatView({
   const chatProject = chat?.projectId
     ? (projects.find((p) => p.id === chat.projectId) ?? null)
     : null;
+  const initialSessionMode = useMemo(
+    () => readChatModeForSession(chatId, initialMessages),
+    [chatId, initialMessages],
+  );
   // 插队 / 排队在开流或注入时读这里，而不是排队那一刻的闭包。
   const composerSettingsRef = useRef<ComposerTurnSettings>({
     execPolicy: readStoredExecPolicy(),
-    mode: readStoredMode(),
+    mode: initialSessionMode,
     modelOverride: null,
     effortOverride: null,
   });
@@ -661,13 +674,12 @@ function AgentChatView({
   // the DB-id keyed copy for history after refresh.
   const pendingActionsRef = useRef<ExecutedAction[]>([]);
 
-  // ── Plan 模式（类 Cursor "先出计划"）────────────────────────────────────
-  // mode 持久化到 localStorage，跨对话/刷新保留用户偏好。planReady 控制"开始
-  // 执行计划"操作条：当一轮 plan 模式回复结束后置为 true。
-  const [mode, setMode] = useState<ChatMode>(readStoredMode);
+  // ── Plan 模式（对标 Codex：会话级状态隔离 + 结构化 <proposed_plan> 识别）──
+  // mode 按 chatId 隔离存储在 sessionStorage（不跨会话串台，刷新后按会话消息恢复）。
+  const [mode, setMode] = useState<ChatMode>(initialSessionMode);
   const [execPolicy, setExecPolicy] = useState<ExecPolicy>(readStoredExecPolicy);
-  const [planReady, setPlanReady] = useState(false);
-  const planTurnRef = useRef(false);
+  const [dismissedPlanVersion, setDismissedPlanVersion] = useState(0);
+  const [planContextPercent, setPlanContextPercent] = useState<number | null>(null);
   const wasStreamingRef = useRef(false);
   const [suggestedReplies, setSuggestedReplies] =
     useState<SuggestedRepliesState | null>(initialSuggestedReplies);
@@ -675,13 +687,18 @@ function AgentChatView({
     initialSuggestedReplies?.messageId ?? null,
   );
 
-  const handleModeChange = useCallback((next: ChatMode) => {
-    const clamped = clampWebChatMode(next);
-    setMode(clamped);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(CHAT_MODE_STORAGE_KEY, clamped);
-    }
-  }, []);
+  const handleModeChange = useCallback(
+    (next: ChatMode) => {
+      const clamped = clampWebChatMode(next);
+      composerSettingsRef.current = {
+        ...composerSettingsRef.current,
+        mode: clamped,
+      };
+      setMode(clamped);
+      writeChatModeForSession(chatId, clamped);
+    },
+    [chatId],
+  );
 
   const handleExecPolicyChange = useCallback((next: ExecPolicy) => {
     setExecPolicy(next);
@@ -990,15 +1007,10 @@ function AgentChatView({
   // turn_active 标记已随回复落库清除，重新加载不会再报）。
   const [interrupted, setInterrupted] = useState(initialInterrupted);
 
-  // 监听 streaming 结束沿：若刚结束的这一轮是 plan 模式，展示"开始执行计划"操作条。
-  // 同时冻结本轮墙钟，写进 durationByMessageId（占位 id + 落库 id），折叠条
-  // 才能在刷新前显示「工作了 …」。
+  // 监听 streaming 结束沿：冻结本轮墙钟，写进 durationByMessageId（占位 id + 落库 id），
+  // 折叠条才能在刷新前显示「工作了 …」。
   useEffect(() => {
     if (wasStreamingRef.current && !isStreaming) {
-      if (planTurnRef.current) {
-        setPlanReady(true);
-        planTurnRef.current = false;
-      }
       const started = turnStartedAtRef.current;
       if (started != null) {
         const elapsed = Math.max(0, Date.now() - started);
@@ -1100,9 +1112,6 @@ function AgentChatView({
       pendingDurationMessageIdRef.current = null;
       currentLlmSpeedRef.current = null;
       setCurrentLlmSpeed(undefined);
-      // 新一轮开始：记录本轮是否为 plan 模式，并隐藏上一份计划的操作条。
-      planTurnRef.current = input.metadata?.mode === "plan";
-      setPlanReady(false);
       // 手动发起新一轮即取代中断态——用户已经继续往前走了。
       setInterrupted(false);
       setSuggestedReplies(null);
@@ -1308,8 +1317,6 @@ function AgentChatView({
     pendingDurationMessageIdRef.current = null;
     currentLlmSpeedRef.current = null;
     setCurrentLlmSpeed(undefined);
-    planTurnRef.current = mode === "plan";
-    setPlanReady(false);
     const metadata = {
       ...(mode === "plan" ? { mode: "plan" as const } : {}),
       ...(execPolicy === "full" ? { execPolicy: "full" as const } : {}),
@@ -1464,18 +1471,75 @@ function AgentChatView({
         : null;
     if (pendingModel) setModelOverride(pendingModel);
     if (pendingEffort) setEffortOverride(pendingEffort);
+    if (pending.metadata?.mode === "plan") {
+      handleModeChange("plan");
+    }
     void handleSubmit({
       content: pending.content,
       metadata: pending.metadata,
     });
-  }, [chatId, handleSubmit]);
+  }, [chatId, handleSubmit, handleModeChange]);
 
-  // "开始执行计划"：切回 agent 模式并自动发送执行指令，恢复全量工具。
+  // 当前会话执行计划：切回 Agent 模式并在原会话下发确认执行指令（完整复用探索上下文）。
   const handleExecutePlan = useCallback(() => {
     handleModeChange("agent");
-    setPlanReady(false);
     void handleSubmit({ content: t("Start executing the plan above.") });
   }, [handleModeChange, handleSubmit]);
+
+  // 新对话执行计划（对标 Codex Clear context & implement）：
+  // 继承当前项目与所选 Agent 创建全新会话，设为 Agent 模式，仅携带审批通过的计划正文开始执行。
+  const handleExecutePlanInFreshChat = useCallback(
+    async (planMarkdown: string) => {
+      try {
+        const newId = await ctx.createChat({
+          ...(chat?.projectId && showProjectsChrome
+            ? { projectId: chat.projectId }
+            : {}),
+          ...(ctx.selectedAgentId ? { agentId: ctx.selectedAgentId } : {}),
+        });
+        if (!newId) {
+          setNewChatError(t("Failed to create the chat. Please try again."));
+          return;
+        }
+        writeChatModeForSession(newId, "agent");
+        const metadata = {
+          ...(execPolicy === "full" ? { execPolicy: "full" as const } : {}),
+          ...(ctx.selectedAgentId ? { agentId: ctx.selectedAgentId } : {}),
+          ...(modelOverride ? { model: modelOverride } : {}),
+          ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
+        };
+        setPendingFirstMessage({
+          chatId: newId,
+          content: `${t("Implement the following approved plan:")}\n\n${planMarkdown}`,
+          metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+        });
+        navigate(`/agent/${newId}`);
+      } catch (err) {
+        setNewChatError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [
+      ctx,
+      chat?.projectId,
+      showProjectsChrome,
+      execPolicy,
+      modelOverride,
+      effortOverride,
+      navigate,
+    ],
+  );
+
+  // 继续打磨计划：收起当前计划消息的操作栏（保持在 Plan 模式），聚焦输入框继续补充约束。
+  const handleDismissPlan = useCallback(
+    (messageId: string) => {
+      dismissPlanMessage(chatId, messageId);
+      setDismissedPlanVersion((v) => v + 1);
+      requestAnimationFrame(() => {
+        (document.querySelector('[data-testid="chat-input"]') as HTMLElement | null)?.focus();
+      });
+    },
+    [chatId],
+  );
 
   // 分享当前对话：截取整个聊天面板区域（含 header + 消息 + 输入框），
   // 由主进程 capturePage 后写入系统剪贴板，用户可直接粘贴到任何地方。
@@ -1603,7 +1667,71 @@ function AgentChatView({
     );
   };
 
+  const actionablePlan = useMemo(() => {
+    void dismissedPlanVersion;
+    return resolveActionablePlan({
+      chatId,
+      messages: effectiveMessages,
+      isStreaming: effectiveIsStreaming,
+      interrupted,
+      contextUsedPercent: planContextPercent,
+    });
+  }, [
+    chatId,
+    effectiveMessages,
+    effectiveIsStreaming,
+    interrupted,
+    planContextPercent,
+    dismissedPlanVersion,
+  ]);
+
+  useEffect(() => {
+    if (!actionablePlan || !hasHostBridge()) {
+      setPlanContextPercent(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const status = await getChatContextStatus(chatId);
+        if (cancelled || !status) return;
+        const maxTokens = status.maxContextTokens || 131_072;
+        const pct = Math.max(
+          0,
+          Math.min(100, Math.round((status.estimatedTokens / maxTokens) * 100)),
+        );
+        setPlanContextPercent(pct);
+      } catch {
+        if (!cancelled) setPlanContextPercent(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [actionablePlan?.messageId, chatId]);
+
+  const planActionContextValue = useMemo(
+    () =>
+      actionablePlan
+        ? {
+            actionable: actionablePlan,
+            onExecuteInPlace: handleExecutePlan,
+            onExecuteInFreshChat: (planMd: string) => {
+              void handleExecutePlanInFreshChat(planMd);
+            },
+            onDismiss: handleDismissPlan,
+          }
+        : null,
+    [
+      actionablePlan,
+      handleExecutePlan,
+      handleExecutePlanInFreshChat,
+      handleDismissPlan,
+    ],
+  );
+
   return (
+    <PlanActionContext.Provider value={planActionContextValue}>
     <div className="flex h-full w-full flex-col">
       {hydrationError && (
         <div className="border-b border-agent-border bg-agent-muted/60 px-2.5 py-1 text-xs text-agent-destructive">
@@ -1767,35 +1895,6 @@ function AgentChatView({
               onTrustChanged={fetchProjects}
             />
             ) : null}
-            {planReady && !isStreaming ? (
-            <div className="mx-2.5 mb-1 flex items-center justify-between gap-2 rounded-agent-md border border-amber-400/50 bg-amber-400/10 px-2.5 py-1.5 text-xs">
-              <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
-                <LuListChecks className="h-4 w-4 shrink-0" />
-                <span>
-                  {t("The plan is ready. Once it looks right, switch to Agent mode to execute it.")}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPlanReady(false)}
-                  className="rounded-full px-2 py-1 text-agent-muted-foreground transition-colors hover:text-agent-foreground"
-                  data-testid="plan-dismiss"
-                >
-                  {t("Dismiss")}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExecutePlan}
-                  className="inline-flex items-center gap-1 rounded-full bg-agent-foreground px-3 py-1 font-medium text-agent-canvas transition hover:opacity-90"
-                  data-testid="plan-execute"
-                >
-                  {t("Execute plan")}
-                  <LuArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            ) : null}
           </>
         }
       />
@@ -1808,6 +1907,7 @@ function AgentChatView({
       {/* W4-1 审批弹窗挂在 AgentLayout（回合不因页面切换而暂停，
           模态必须跨路由可渲染）。 */}
     </div>
+    </PlanActionContext.Provider>
   );
 }
 
@@ -1832,7 +1932,7 @@ function EmptyChatGate() {
   const [mentionReferences, setMentionReferences] = useState<
     MentionReference[]
   >([]);
-  const [mode, setMode] = useState<ChatMode>(readStoredMode);
+  const [mode, setMode] = useState<ChatMode>(() => clampWebChatMode("agent"));
   const [execPolicy, setExecPolicy] = useState<ExecPolicy>(readStoredExecPolicy);
   const [modelOverride, setModelOverride] = useState<string | null>(null);
   const [effortOverride, setEffortOverride] = useState<string | null>(null);
@@ -1863,11 +1963,7 @@ function EmptyChatGate() {
     null;
 
   const handleModeChange = useCallback((next: ChatMode) => {
-    const clamped = clampWebChatMode(next);
-    setMode(clamped);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(CHAT_MODE_STORAGE_KEY, clamped);
-    }
+    setMode(clampWebChatMode(next));
   }, []);
 
   const handleExecPolicyChange = useCallback((next: ExecPolicy) => {
@@ -1885,8 +1981,18 @@ function EmptyChatGate() {
   const submitPrompt = useCallback(
     async (rawText: string, overrideMode?: ChatMode) => {
       if (isCreating) return;
-      const trimmed = rawText.trim();
-      const effectiveMode = overrideMode ?? mode;
+      let trimmed = rawText.trim();
+      let effectiveMode = overrideMode ?? mode;
+      const slashCmd = !overrideMode && trimmed ? parseModeSlashCommand(trimmed) : null;
+      if (slashCmd) {
+        effectiveMode = clampWebChatMode(slashCmd.targetMode);
+        setMode(effectiveMode);
+        if (!slashCmd.remainder && files.length === 0) {
+          setInputValue("");
+          return;
+        }
+        trimmed = slashCmd.remainder;
+      }
       if (!trimmed && files.length === 0) return;
       trackBehavior('composer_send', {
         empty: false,
@@ -1943,6 +2049,7 @@ function EmptyChatGate() {
           ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}),
         };
 
+        writeChatModeForSession(id, effectiveMode);
         setPendingFirstMessage({
           chatId: id,
           content,

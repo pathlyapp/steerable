@@ -491,13 +491,41 @@ export interface TurnSubagentParam {
  * @param ambientProfiles 常驻可委派画像；与提及画像同名时以提及为准。
  * @returns 下发给 sidecar 的 `subagent` 参数。
  */
+export function builtinSubagentProfilesForMode(
+  chatMode: 'agent' | 'plan' = 'agent',
+): Record<string, BuiltinSubagentProfile> {
+  if (chatMode !== 'plan') return BUILTIN_SUBAGENT_PROFILES;
+  return {
+    explore: BUILTIN_SUBAGENT_PROFILES.explore,
+    research: {
+      ...BUILTIN_SUBAGENT_PROFILES.research,
+      toolFilter: READ_ONLY_TOOLS,
+      description:
+        '深度调研（只读）。多轮 web 搜索/抓取并交叉验证，返回带来源 URL 的结论供主代理整合进计划。',
+      systemPrompt: [
+        '你是只读调研代理，任务是对一个问题做深度调研并给出可核验的结论。',
+        '纪律：',
+        '1) 每个事实性主张都必须来自真实抓取结果，并附来源 URL；',
+        '2) 至少两个独立来源交叉验证关键结论，来源冲突时并列呈现；',
+        '3) 当前处于规划模式，禁止写入或修改任何文件——直接将结论返回给父代理；',
+        '4) 查不到就明说，禁止编造来源或数据。',
+      ].join('\n'),
+    },
+  };
+}
+
 export function mergeTurnSubagentParam(
   mentionProfiles: Record<string, BuiltinSubagentProfile>,
   ambientProfiles: Record<string, BuiltinSubagentProfile> = {},
+  chatMode: 'agent' | 'plan' = 'agent',
 ): TurnSubagentParam {
   const mentionNames = Object.keys(mentionProfiles);
   return {
-    profiles: { ...BUILTIN_SUBAGENT_PROFILES, ...ambientProfiles, ...mentionProfiles },
+    profiles: {
+      ...builtinSubagentProfilesForMode(chatMode),
+      ...ambientProfiles,
+      ...mentionProfiles,
+    },
     ...(mentionNames.length > 4 ? { maxParallel: mentionNames.length } : {}),
     ...(mentionNames.length > 0 ? { requiredProfiles: mentionNames } : {}),
   };
