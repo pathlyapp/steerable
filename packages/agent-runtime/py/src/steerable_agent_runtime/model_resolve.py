@@ -195,6 +195,12 @@ _SDK_DEFAULT_BASE_URLS: dict[str, str] = {
     "xai": "https://api.x.ai/v1",
 }
 
+#: First-party default model ids that lag in models.dev snapshots (DeepSeek's
+#: live ``GET /models`` serves ``deepseek-flash`` as its default model).
+_PROVIDER_PRIMARY_MODELS: dict[str, tuple[str, ...]] = {
+    "deepseek": ("deepseek-flash",),
+}
+
 
 def _wire_kind(provider_id: str, api: str | None, formats: set[str]) -> str:
     mapped = _WIRE_KIND_BY_PROVIDER.get(provider_id)
@@ -237,13 +243,15 @@ def describe_catalog_providers() -> list[dict[str, Any]]:
         if not models:
             continue
         formats = formats_by_provider.get(provider_id, set())
+        primary = _PROVIDER_PRIMARY_MODELS.get(provider_id, ())
+        ordered_models = [*primary, *(m for m in sorted(models) if m not in primary)]
         described.append(
             {
                 "id": provider_id,
                 "apiBaseUrl": api or _SDK_DEFAULT_BASE_URLS.get(provider_id),
                 "envVars": list(env_vars),
                 "wireKind": _wire_kind(provider_id, api, formats),
-                "models": sorted(models),
+                "models": ordered_models,
             }
         )
     return described

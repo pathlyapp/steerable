@@ -324,7 +324,7 @@ def resolve_llm_config(repo_root: Path) -> tuple[str, str, str] | None:
         default_model = "gpt-4o-mini"
     elif deepseek_key:
         default_url = get_var("DEEPSEEK_BASE_URL") or "https://api.deepseek.com/v1"
-        default_model = "deepseek-chat"
+        default_model = "deepseek-flash"
     else:
         default_url = "https://api.openai.com/v1"
         default_model = "gpt-4o-mini"

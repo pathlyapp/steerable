@@ -61,7 +61,7 @@ await runtime.start();
 const session = await runtime.createSession({ chatId: 'chat-1', userId: 'me' });
 const turn = await runtime.chatStream({
   provider: 'openai_compat',
-  model: 'deepseek-chat',
+  model: 'deepseek-flash',
   baseUrl: process.env.LLM_BASE_URL,
   apiKey: process.env.LLM_API_KEY,
   messages: [{ role: 'user', content: 'hello' }],
@@ -121,7 +121,7 @@ import { useChatStream, useAgentSession } from '@steerable/agent-ui';
 const sessionTransport = createSessionTransport(runtime);
 const chatTransport = createChatStreamTransport(runtime, {
   sessionId: () => currentSessionId,
-  params: { provider: 'openai_compat', model: 'deepseek-chat' },
+  params: { provider: 'openai_compat', model: 'deepseek-flash' },
 });
 ```
 

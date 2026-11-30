@@ -66,6 +66,9 @@ describe('mergeVendorOptions', () => {
       'ollama',
       'custom',
     ]);
+    const deepseekFallback = FALLBACK_VENDORS.find((v) => v.id === 'deepseek')!;
+    expect(deepseekFallback.models[0]).toBe('deepseek-flash');
+    expect(deepseekFallback.models).not.toContain('deepseek-chat');
   });
 });
 

@@ -104,13 +104,25 @@ export const DEFAULT_SYSTEM_PROMPT =
 export const OPENAI_COMPAT_DEFAULTS: LlmSettings = {
   provider: 'openai-compat',
   vendorId: 'deepseek',
-  model: 'deepseek-chat',
+  model: 'deepseek-flash',
   baseUrl: 'https://api.deepseek.com',
   // temperature 缺省 = 自动：命中厂商预制（llm.presets）时用厂商文档最优
   // 值，未命中则不下发。设置页可切手动。
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   maxTotalTokens: 60000,
 };
+
+// DeepSeek 官方 API 已下线的旧出厂默认模型，启动时静默迁到当前官方默认模型。
+export const RETIRED_DEEPSEEK_DEFAULT_MODEL = 'deepseek-chat';
+
+/** 已存设置是否仍停留在 DeepSeek 官方端点已下线的旧默认模型。 */
+export function llmSettingsCarryRetiredDeepSeekModel(s: LlmSettings): boolean {
+  return (
+    s.provider === 'openai-compat' &&
+    s.model === RETIRED_DEEPSEEK_DEFAULT_MODEL &&
+    hostnameOf(s.baseUrl ?? OPENAI_COMPAT_DEFAULTS.baseUrl) === 'api.deepseek.com'
+  );
+}
 
 // 0.0.35 及之前打包进客户端的内置 DeepSeek key 已作废。只保留不可逆
 // SHA-256 指纹用于清理老安装；公开源码和新客户端不再携带原始凭据。
