@@ -15,8 +15,7 @@ export type ClassifiedShellAction =
   | { kind: 'search'; query: string | null; path: string | null; rawCommand: string }
   | { kind: 'run'; command: string; rawCommand: string };
 
-const SHELL_WRAPPER_RE =
-  /^(?:\/usr\/bin\/env\s+)?(?:\/bin\/|\/usr\/bin\/)?(?:zsh|bash|sh|dash|ksh)\s+-[a-zA-Z]*c\s+([\s\S]+)$/;
+const SHELL_NAMES = new Set(['zsh', 'bash', 'sh', 'dash', 'ksh']);
 
 const CONTROL_KEYWORDS = new Set([
   'for',
@@ -58,12 +57,71 @@ function collapseOneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+function isAsciiWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v';
+}
+
+function skipWhitespace(text: string, index: number): number {
+  let i = index;
+  while (i < text.length && isAsciiWhitespace(text[i]!)) i += 1;
+  return i;
+}
+
+function isAsciiLetter(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+/**
+ * Strip a leading `/usr/bin/env`, `/bin/`, or `/usr/bin/` prefix.
+ * Returns the remainder, or null when the prefix is absent.
+ */
+function stripShellPrefix(text: string, prefix: string): string | null {
+  if (!text.startsWith(prefix)) return null;
+  return text.slice(prefix.length);
+}
+
+/**
+ * Read `sh -c <script>` without a backtracking regular expression.
+ * The script is caller-controlled and can be long.
+ */
+function splitShellInvocation(text: string): string | null {
+  let rest = text;
+  const afterEnv = stripShellPrefix(rest, '/usr/bin/env');
+  if (afterEnv !== null) {
+    const next = skipWhitespace(afterEnv, 0);
+    if (next === 0) return null;
+    rest = afterEnv.slice(next);
+  }
+  const afterUsrBin = stripShellPrefix(rest, '/usr/bin/');
+  if (afterUsrBin !== null) rest = afterUsrBin;
+  else {
+    const afterBin = stripShellPrefix(rest, '/bin/');
+    if (afterBin !== null) rest = afterBin;
+  }
+
+  let nameEnd = 0;
+  while (nameEnd < rest.length && !isAsciiWhitespace(rest[nameEnd]!)) nameEnd += 1;
+  if (nameEnd === 0 || nameEnd === rest.length) return null;
+  if (!SHELL_NAMES.has(rest.slice(0, nameEnd))) return null;
+
+  let i = skipWhitespace(rest, nameEnd);
+  if (rest[i] !== '-') return null;
+  let flagEnd = i + 1;
+  while (flagEnd < rest.length && isAsciiLetter(rest[flagEnd]!)) flagEnd += 1;
+  if (flagEnd === i + 1 || rest[flagEnd - 1] !== 'c') return null;
+  if (flagEnd < rest.length && !isAsciiWhitespace(rest[flagEnd]!)) return null;
+  i = skipWhitespace(rest, flagEnd);
+  if (i >= rest.length) return null;
+  return rest.slice(i);
+}
+
 /** Strip outer `/bin/zsh -lc '...'` or `bash -c "..."` wrapper if present. */
 export function unwrapShellWrapper(rawCommand: string): string {
   const trimmed = rawCommand.trim();
-  const match = SHELL_WRAPPER_RE.exec(trimmed);
-  if (!match || !match[1]) return trimmed;
-  const arg = match[1].trim();
+  const script = splitShellInvocation(trimmed);
+  if (!script) return trimmed;
+  const arg = script.trim();
   if (arg.length >= 2 && arg.startsWith("'") && arg.endsWith("'")) {
     return arg.slice(1, -1).replace(/'\\''/g, "'");
   }
