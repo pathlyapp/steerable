@@ -6,15 +6,15 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ### Added
 
-- **protocol,shell,shell-web,cli:** Align Plan mode with Codex conversational planning.
+- **protocol, shell, shell-web, cli:** Conversational Plan mode aligned with Codex: shared `<proposed_plan>` and ```` ```plan ```` parser in `@steerable/agent-protocol` (preserving nested code fences), 3-phase `Explore -> ask_user -> <proposed_plan>` planning skill, session-scoped mode state (new chats default to Agent), `Shift+Tab` and `/plan` shortcuts, localized mode pills, rich plan cards with 3-way execution handoff (execute in place, execute in a fresh chat, or keep refining), and TUI parity (`/plan <goal>`, amber plan border, `/exec`).
 
 ### Changed
 
-- **engine:** Adopt Rust artifacts 1.0.13.
+- **engine, shell:** Adopt Rust engine artifacts `1.0.13` — Plan mode strips and rejects `todo_write`, `run_code`, `run_js`, and `wait_js` (including delegated subagents), omits write-capable `coder` subagent profiles, and skips `TodoTurnHooks` so unfinished prior todos cannot deadlock read-only planning turns.
 
 ### Fixed
 
-- **shell-web:** Compact empty project badge and close project menu without swallowing clicks.
+- **shell-web:** Render unlinked project badges inside chats as a compact folder-plus icon button, and dismiss project/agent menus via `pointerdown` and `Escape` without swallowing neighbor button clicks.
 
 ## [0.14.3](https://github.com/pathlyapp/steerable/compare/v0.14.2...v0.14.3) - 2026-11-30
 
