@@ -4,6 +4,20 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.4](https://github.com/pathlyapp/steerable/compare/v0.14.3...v0.14.4) - 2026-11-30
+
+### Added
+
+- **protocol,shell,shell-web,cli:** Align Plan mode with Codex conversational planning.
+
+### Changed
+
+- **engine:** Adopt Rust artifacts 1.0.13.
+
+### Fixed
+
+- **shell-web:** Compact empty project badge and close project menu without swallowing clicks.
+
 ## [0.14.3](https://github.com/pathlyapp/steerable/compare/v0.14.2...v0.14.3) - 2026-11-30
 
 ### Added
