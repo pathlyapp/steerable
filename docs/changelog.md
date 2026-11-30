@@ -6,13 +6,18 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ### Added
 
-- **shell,cli,protocol:** Reshape turn transcripts and concrete tool previews.
-- **shell,runtime:** Move the default DeepSeek model to deepseek-flash.
+- **protocol, shell, cli:** Shared shell-command classifier and tool-transcript helpers in `@steerable/agent-protocol` (`ls` / `cat` / `rg` become list, read, and search verbs; truncated JSON envelopes unwrap; diffs, skills, and head-and-tail output previews are computed once for the web shell and the CLI).
+- **shell, ui, cli:** Turn transcripts collapse a single-agent reply to the elapsed time, group successful exploration onto one summary line, and render an unframed process stream. Routine success durations and sandbox badges stay hidden; slow calls, failures, unsandboxed runs, and approval prompts stay visible. Images, diffs (`+N -M`), skills, web results, and todos render as the thing they changed, and long command output keeps both the head and the tail.
+- **shell:** `view_image` payloads are snapshotted under the chat attachments directory so thumbnails still load after the agent deletes the temporary file. The context meter reads persisted turn usage instead of treating cumulative prompt tokens as the window size.
+
+### Changed
+
+- **shell, runtime, cli:** The default DeepSeek model is `deepseek-flash`. Saved settings that still name the retired `deepseek-chat` model on `api.deepseek.com` migrate on startup and keep the user's key.
 
 ### Fixed
 
-- **runtime:** Reject malformed tool arguments before they run.
-- **approval:** Enhance validation for decision types and improve error handling in approval policy loading.
+- **runtime:** Tool calls whose arguments are not an object are rejected as retryable before approval or dispatch.
+- **approval:** Stored approval decisions and policy rules ignore non-string decision values, a corrupt policy file fails closed to the interactive approver, and writing a session decision preserves the `_by_policy` bucket.
 
 ## [0.14.2](https://github.com/pathlyapp/steerable/compare/v0.14.1...v0.14.2) - 2026-11-28
 
