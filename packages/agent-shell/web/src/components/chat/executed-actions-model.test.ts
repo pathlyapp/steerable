@@ -17,6 +17,22 @@ import {
   extractMentionedAgentIds,
   inspectableTaskFromAction,
   inspectTaskTitle,
+  extractWebActionSummary,
+  parseTerminalExecution,
+  resolveActionCard,
+  shouldShowSandboxBadge,
+  shouldShowTurnAgentBadges,
+  shouldShowInlineSandboxPill,
+  deriveActionStatusInfo,
+  parseImageAction,
+  parseWebSearchAction,
+  parseWebFetchAction,
+  parseTodoWriteAction,
+  askInlineSummary,
+  parseMemoryAction,
+  filterRedundantPresentFiles,
+  mergeConsecutiveReadRows,
+  segmentTimelineToolRows,
 } from './executed-actions-model';
 
 // W5-2 工具卡中文摘要的纯映射层测试：web_search 出查询词与结果计数，
@@ -512,5 +528,301 @@ describe('inspectableTaskFromAction', () => {
     expect(inspectTaskTitle({ id: 'a', chatId: 'c', title: '过程' })).toBe('过程');
     expect(inspectTaskTitle({ id: 'a', chatId: 'c', task: '写日程' })).toBe('写日程');
     expect(inspectTaskTitle({ id: 'a', chatId: 'c' })).toBe('Background task');
+  });
+});
+
+describe('resolveActionCard / extractWebActionSummary / shouldShowSandboxBadge / parseTerminalExecution', () => {
+  it('resolves known built-in card families without guessing unknown prefixes', () => {
+    expect(resolveActionCard({ tool: 'local_exec_shell' })).toBe('terminal');
+    expect(resolveActionCard({ tool: 'local_read_file' })).toBe('read');
+    expect(resolveActionCard({ tool: 'local_edit_file' })).toBe('diff');
+    expect(resolveActionCard({ tool: 'grep' })).toBe('search');
+    expect(resolveActionCard({ tool: 'web_search' })).toBe('web');
+    expect(resolveActionCard({ tool: 'agent_spawn' })).toBe('generic');
+    expect(resolveActionCard({ tool: 'local_custom_mcp_tool' })).toBe('generic');
+  });
+
+  it('keeps long single-line commands up to 240 chars and attaches line ranges on file reads', () => {
+    const longCommand = `for d in /workspace/alpha /workspace/beta /workspace/gamma; do ls -la "$d" 2>&1 | head -40; done`;
+    const extracted = extractWebActionSummary({
+      tool: 'local_exec_shell',
+      view: { card: 'terminal', title: longCommand.slice(0, 59) + '…', declared: true },
+      arguments: { command: longCommand },
+    });
+    expect(extracted.summary).toBe(longCommand);
+    expect(extracted.tooltip).toBe(longCommand);
+
+    const readSummary = extractWebActionSummary({
+      tool: 'local_read_file',
+      view: { card: 'read', title: 'src/index.ts', declared: true },
+      arguments: { path: 'src/index.ts', startLine: 10, endLine: 45 },
+    });
+    expect(readSummary.summary).toBe('src/index.ts:L10-45');
+  });
+
+  it('collapses consecutive identical full/partial sandbox markers while surfacing every unsandboxed row', () => {
+    const rows = [
+      { sandbox: { backend: 'seatbelt', enforcement: 'partial' } },
+      { sandbox: { backend: 'seatbelt', enforcement: 'partial' } },
+      { sandbox: { backend: 'none', enforcement: 'none' } },
+      { sandbox: { backend: 'none', enforcement: 'none' } },
+      { sandbox: { backend: 'seatbelt', enforcement: 'full' } },
+    ];
+    expect(rows.map((_, i) => shouldShowSandboxBadge(rows, i))).toEqual([
+      true,
+      false,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('parses terminal output without leaking _sandbox or success envelope keys', () => {
+    const view = parseTerminalExecution({
+      arguments: { command: 'ls -la', cwd: '/workspace/demo' },
+      result: {
+        success: true,
+        _sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+        exitCode: 0,
+        output: 'README.md\npackage.json',
+      },
+    });
+    expect(view).toEqual({
+      settled: true,
+      command: 'ls -la',
+      language: null,
+      cwd: '/workspace/demo',
+      stdout: 'README.md\npackage.json',
+      stderr: '',
+      error: null,
+      exitCode: 0,
+      timedOut: false,
+    });
+
+    const truncatedPreview =
+      '{"success": true, "data": {"_sandbox": {"enforcement": "partial", "backend": "seatbelt"}, "exitCode": 0, "stdout": "total 32\\ndrwx------  4 staff  128 May 15 docs\\n-rw-r--r--  1 staff…';
+    const previewView = parseTerminalExecution({
+      arguments: { command: 'ls -la' },
+      result: truncatedPreview,
+    });
+    expect(previewView.stdout).toBe(
+      'total 32\ndrwx------  4 staff  128 May 15 docs\n-rw-r--r--  1 staff…',
+    );
+    expect(previewView.exitCode).toBe(0);
+  });
+});
+
+describe('十三期 R1/R2/R3/R6 model helpers', () => {
+  it('T-TURN-01 shouldShowTurnAgentBadges hides redundant single-agent header unless mentioned or multi-agent', () => {
+    expect(
+      shouldShowTurnAgentBadges({
+        participants: [{ key: 'operator' }],
+        currentAgent: { id: 'operator' },
+        mentionedAgentIds: [],
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldShowTurnAgentBadges({
+        participants: [{ key: 'operator' }, { key: 'researcher' }],
+        currentAgent: { id: 'operator' },
+        mentionedAgentIds: [],
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldShowTurnAgentBadges({
+        participants: [{ key: 'operator' }],
+        currentAgent: { id: 'operator' },
+        mentionedAgentIds: ['operator'],
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldShowTurnAgentBadges({
+        participants: [{ key: 'historical-agent' }],
+        currentAgent: { id: 'operator' },
+        mentionedAgentIds: [],
+      }),
+    ).toBe(true);
+  });
+
+  it('T-GRP-01 & T-GRP-02 merges consecutive plain reads, folds ≥2 routine calls, and exempts high-value items', () => {
+    const routineFour: ExecutedActionLike[] = [
+      { tool: 'local_exec_shell', arguments: { command: 'ls -la' }, result: { success: true } },
+      {
+        tool: 'local_exec_shell',
+        arguments: { command: 'for d in a b; do ls "$d"; done' },
+        result: { success: true },
+      },
+      {
+        tool: 'local_exec_shell',
+        arguments: { command: 'ls -la ~/Desktop ~/Documents 2>&1 | head -60' },
+        result: { success: true },
+      },
+      {
+        tool: 'local_exec_shell',
+        arguments: { command: 'echo "== Documents"; ls -la ~/Documents' },
+        result: { success: true },
+      },
+    ];
+    const segs = segmentTimelineToolRows(routineFour);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]).toMatchObject({
+      kind: 'fold-group',
+      summary: 'Explored files · ran 2 commands',
+      rawCount: 4,
+    });
+
+    const mixedWithHighValue: ExecutedActionLike[] = [
+      { tool: 'local_read_file', arguments: { path: 'a.ts' }, result: { success: true } },
+      { tool: 'local_read_file', arguments: { path: 'b.ts' }, result: { success: true } },
+      { tool: 'local_read_file', arguments: { path: 'c.ts' }, result: { success: true } },
+      { tool: 'view_image', arguments: { path: 'chart.png' }, result: { success: true } },
+      {
+        tool: 'local_read_file',
+        arguments: { path: '/skills/ppt-master/SKILL.md' },
+        result: { success: true },
+      },
+      {
+        tool: 'local_edit_file',
+        arguments: { path: 'a.ts', edits: [{ oldText: '1', newText: '2' }] },
+        result: { success: true },
+      },
+    ];
+    const mergedRows = mergeConsecutiveReadRows(mixedWithHighValue);
+    expect(mergedRows[0]).toMatchObject({
+      kind: 'merged-read',
+      files: ['a.ts', 'b.ts', 'c.ts'],
+    });
+    const mixedSegs = segmentTimelineToolRows(mixedWithHighValue);
+    expect(mixedSegs.map((s) => s.kind)).toEqual(['fold-group', 'item', 'item', 'item']);
+    expect(mixedSegs[0]).toMatchObject({ kind: 'fold-group', summary: 'Explored files' });
+
+    const approvedRoutine: ExecutedActionLike[] = [
+      {
+        tool: 'local_exec_shell',
+        arguments: { command: 'ls -la /tmp/project; python3 -c "import pptx"' },
+        approval: { kind: 'allow_once' },
+        result: { success: true },
+      },
+      {
+        tool: 'local_exec_shell',
+        arguments: { command: 'python3 build.py' },
+        approval: { kind: 'allow_for_session', cached: true },
+        result: { success: true },
+      },
+    ];
+    expect(segmentTimelineToolRows(approvedRoutine)).toMatchObject([
+      { kind: 'fold-group', summary: 'Ran 2 commands', rawCount: 2 },
+    ]);
+  });
+
+  it('T-CMD-03 & R3 treats rg exit 1 as benign succeeded and gates inline sandbox pill to unsandboxed only', () => {
+    const noMatch = deriveActionStatusInfo({
+      tool: 'local_exec_shell',
+      arguments: { command: 'rg missing_symbol src/' },
+      result: { success: false, data: { stdout: '', stderr: '', exitCode: 1 } },
+    });
+    expect(noMatch.status).toBe('succeeded');
+    expect(noMatch.benignNoMatch).toBe(true);
+
+    expect(shouldShowInlineSandboxPill({ sandbox: { enforcement: 'partial' } })).toBe(false);
+    expect(shouldShowInlineSandboxPill({ sandbox: { enforcement: 'full' } })).toBe(false);
+    expect(shouldShowInlineSandboxPill({ sandbox: { enforcement: 'none' } })).toBe(true);
+  });
+
+  it('T-RICH-01..06 parses image, web, todo, ask_user secret mask, memory, and filters redundant present_files', () => {
+    expect(
+      parseImageAction({
+        tool: 'view_image',
+        arguments: { path: '/tmp/营业执照.png', region: { x: 10, y: 20, w: 300, h: 200 } },
+        result: { success: true, data: { originalWidth: 1200, originalHeight: 800 } },
+      }),
+    ).toMatchObject({
+      displayName: '营业执照.png',
+      width: 1200,
+      height: 800,
+      region: { x: 10, y: 20, w: 300, h: 200 },
+    });
+
+    expect(
+      parseWebSearchAction({
+        tool: 'web_search',
+        arguments: { query: '专项附加扣除' },
+        result: {
+          success: true,
+          data: {
+            result_count: 2,
+            results: [
+              { title: '国务院通知', url: 'https://www.gov.cn/a.htm', snippet: '提高标准' },
+            ],
+          },
+        },
+      }),
+    ).toMatchObject({
+      query: '专项附加扣除',
+      resultCount: 2,
+      results: [{ title: '国务院通知', host: 'gov.cn', snippet: '提高标准' }],
+    });
+
+    expect(
+      parseWebFetchAction({
+        tool: 'web_fetch',
+        arguments: { url: 'https://www.gov.cn/a.htm' },
+        result: { success: true, data: { title: '国务院通知全文', status: 200, content: '正文' } },
+      }),
+    ).toMatchObject({
+      displayTarget: '国务院通知全文 (gov.cn)',
+      status: 200,
+      excerpt: '正文',
+    });
+
+    expect(
+      parseTodoWriteAction({
+        tool: 'todo_write',
+        arguments: {
+          todos: [
+            { id: '1', content: '扫描目录', status: 'completed' },
+            { id: '2', content: '整理表格', status: 'in_progress' },
+            { id: '3', content: '导出报告', status: 'pending' },
+          ],
+        },
+      }),
+    ).toMatchObject({
+      completedCount: 1,
+      totalCount: 3,
+      activeContent: '整理表格',
+    });
+
+    expect(
+      askInlineSummary({
+        tool: 'ask_user',
+        result: {
+          questions: [{ id: 'apiKey', text: '请输入密钥', secret: true }],
+          answers: { apiKey: 'sk-123456' },
+        },
+      }),
+    ).toBe('请输入密钥 → ••••••');
+
+    expect(
+      parseMemoryAction({
+        tool: 'memory_propose',
+        arguments: { content: '默认使用 16:9 蓝白配色', scope: 'user' },
+      }),
+    ).toMatchObject({
+      kind: 'save',
+      summary: '默认使用 16:9 蓝白配色',
+      scope: 'user',
+    });
+
+    const filtered = filterRedundantPresentFiles(
+      [
+        { tool: 'local_exec_shell', arguments: { command: 'python gen.py' }, result: { success: true } },
+        { tool: 'present_files', arguments: { files: ['/proj/汇报.pptx'] }, result: { success: true } },
+      ],
+      new Set(['/proj/汇报.pptx']),
+    );
+    expect(filtered.map((a) => a.tool)).toEqual(['local_exec_shell']);
   });
 });

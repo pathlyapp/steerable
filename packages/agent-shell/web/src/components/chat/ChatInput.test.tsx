@@ -165,6 +165,26 @@ describe('ChatInput 待发队列可见性（W6-2）', () => {
     renderInput({ isStreaming: true, pendingFollowUps: [] });
     expect(screen.queryByText(/Queued \(/)).toBeNull();
   });
+
+  it('空闲态隐藏 Enter/Shift+Enter 按键教程，仅流式期间展示排队/停止提示', () => {
+    const { rerender } = render(
+      <ChatInput value="" onChange={vi.fn()} onSubmit={vi.fn()} isStreaming={false} />,
+    );
+    expect(screen.queryByText('New line')).toBeNull();
+    expect(screen.queryByText('Queue')).toBeNull();
+
+    rerender(
+      <ChatInput
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        isStreaming
+        onFollowUp={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Queue')).toBeTruthy();
+    expect(screen.getByText('Stop')).toBeTruthy();
+  });
 });
 
 describe('ChatInput 停止交互（W6-2）', () => {

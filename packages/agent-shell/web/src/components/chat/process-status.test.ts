@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TurnBlock } from './turn-timeline';
 import {
   activeToolNames,
+  completedHistoryLabel,
   estimateTextTokens,
   estimateTurnTokens,
   estimateReasoningDurationMs,
@@ -76,22 +77,37 @@ describe('processStatusLabel', () => {
     ).toBe('Working');
   });
 
-  it('summarizes thinking rounds, tool calls, and duration after the turn ends', () => {
+  it('T-TURN-02 renders concise Worked for {elapsed} after the turn ends and appends failed count only when turnFailed is true', () => {
     expect(
       processStatusLabel({
         process: [reasoning('先读配置'), tool('web_fetch', false), reasoning('再写')],
         isStreaming: false,
         elapsedMs: 83_000,
       }),
-    ).toBe('Worked 1m 23s · Thought 2 times · 1 tool calls');
+    ).toBe('Worked for 1m 23s');
+    const processWithFailedProbe: TurnBlock[] = [
+      reasoning('先读配置'),
+      {
+        type: 'tools',
+        actions: [{ tool: 'local_exec_shell', arguments: { command: 'which soffice' }, result: { success: false, error: 'exit 1' } }],
+      },
+    ];
+    // Self-healed probe error on a succeeded turn stays hidden on the top-level summary
     expect(
       processStatusLabel({
-        process: [reasoning('先读配置'), tool('web_fetch', false), reasoning('再写')],
+        process: processWithFailedProbe,
         isStreaming: false,
-        elapsedMs: 83_000,
-        hideThinking: true,
+        elapsedMs: 14_000,
       }),
-    ).toBe('Worked 1m 23s · 1 tool calls');
+    ).toBe('Worked for 14s');
+    expect(
+      processStatusLabel({
+        process: processWithFailedProbe,
+        isStreaming: false,
+        elapsedMs: 14_000,
+        turnFailed: true,
+      }),
+    ).toBe('Worked for 14s · 1 failed');
   });
 
   it('omits empty counts and sub-second work time', () => {
@@ -102,6 +118,28 @@ describe('processStatusLabel', () => {
         elapsedMs: 400,
       }),
     ).toBe('1 tool calls');
+  });
+
+  it('summarizes completed historical steps and only appends failed count when showFailedCount is set', () => {
+    expect(completedHistoryLabel([tool('web_fetch', false)])).toBe('Completed 1 step');
+    const historyWithFailedTool: TurnBlock[] = [
+      reasoning('想'),
+      tool('local_read_file', false),
+      {
+        type: 'tools',
+        actions: [
+          {
+            tool: 'local_exec_shell',
+            arguments: { command: 'npm test' },
+            result: { success: false, error: 'exit 1' },
+          },
+        ],
+      },
+    ];
+    expect(completedHistoryLabel(historyWithFailedTool)).toBe('Completed 2 steps');
+    expect(completedHistoryLabel(historyWithFailedTool, { showFailedCount: true })).toBe(
+      'Completed 2 steps · 1 failed',
+    );
   });
 });
 

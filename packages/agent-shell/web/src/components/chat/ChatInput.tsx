@@ -2366,59 +2366,41 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             {/* shrink-0：发送键是固定尺寸圆钮，窄容器下不允许被压扁；
                 收缩量由左侧可截断的选择器吸收。 */}
             <div className="flex shrink-0 items-center gap-2">
-              {/* 快捷键提示：空间不足时优先隐藏（测量逻辑见上方 effect） */}
-              <div
-                ref={hintRef}
-                className={`${hintsSuppressed ? 'hidden' : 'block'} text-[11px] text-agent-muted-foreground/80`}
-              >
-                {isStreaming ? (
-                  <>
-                    {onFollowUp && (
-                      <span className="ml-2">
-                        <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
-                          Enter
-                        </kbd>
-                        <span className="ml-1">{t('Queue')}</span>
-                      </span>
-                    )}
-                    {onSteer && (
-                      <span className="ml-2">
-                        <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
-                          {MOD_KEY_LABEL}
-                        </kbd>
-                        <span className="mx-0.5">+</span>
-                        <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
-                          Enter
-                        </kbd>
-                        <span className="ml-1">{t('Interject')}</span>
-                      </span>
-                    )}
+              {/* 快捷键提示：空闲态隐藏常规 Enter/Shift+Enter 教程以降噪；
+                  仅在流式期间提示低频高价值的排队/插队/停止，空间不足时优先收起 */}
+              {isStreaming && (
+                <div
+                  ref={hintRef}
+                  className={`${hintsSuppressed ? 'hidden' : 'block'} text-[11px] text-agent-muted-foreground/80`}
+                >
+                  {onFollowUp && (
                     <span className="ml-2">
                       <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
-                        Esc
+                        Enter
                       </kbd>
-                      <span className="ml-1">{t('Stop')}</span>
+                      <span className="ml-1">{t('Queue')}</span>
                     </span>
-                  </>
-                ) : (
-                  <>
-                    <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
-                      Enter
-                    </kbd>
-                    <span className="ml-1">{t('Send')}</span>
+                  )}
+                  {onSteer && (
                     <span className="ml-2">
                       <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
-                        Shift
+                        {MOD_KEY_LABEL}
                       </kbd>
                       <span className="mx-0.5">+</span>
                       <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
                         Enter
                       </kbd>
-                      <span className="ml-1">{t('New line')}</span>
+                      <span className="ml-1">{t('Interject')}</span>
                     </span>
-                  </>
-                )}
-              </div>
+                  )}
+                  <span className="ml-2">
+                    <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
+                      Esc
+                    </kbd>
+                    <span className="ml-1">{t('Stop')}</span>
+                  </span>
+                </div>
+              )}
               <button
                 ref={sendButtonRef}
                 type="button"

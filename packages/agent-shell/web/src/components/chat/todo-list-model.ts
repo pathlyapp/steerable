@@ -142,6 +142,21 @@ function actionsFromTimeline(blocks: TurnBlock[] | undefined): ExecutedAction[] 
 }
 
 /**
+ * Composer meta-row visibility: keep active or incomplete task lists visible,
+ * and keep newly completed lists visible while the turn is still streaming;
+ * once the turn settles (`!isStreaming`), hide an all-completed list so stale
+ * finished checklists do not linger above the next prompt.
+ */
+export function shouldShowComposerTodos(
+  todos: SessionTodo[] | null | undefined,
+  isStreaming: boolean,
+): todos is SessionTodo[] {
+  if (!todos || todos.length === 0) return false;
+  if (isStreaming) return true;
+  return todos.some((todo) => todo.status !== 'completed');
+}
+
+/**
  * Newest `todo_write` list for the open chat. Live turn first, then
  * historical actions / timelines walking messages newest-first.
  */

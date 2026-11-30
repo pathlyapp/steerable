@@ -122,7 +122,10 @@ export function ModelPicker({
             if (next && status !== 'live' && !loading) void refresh();
           }}
           disabled={disabled}
-          className="inline-flex h-6 min-w-0 max-w-[160px] items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-1.5 text-[12px] leading-[1.45] text-agent-foreground transition-colors hover:bg-agent-foreground/5 disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]"
+          className={[
+            'inline-flex h-6 min-w-0 max-w-[160px] items-center gap-1 rounded-full border border-transparent bg-transparent px-2 text-[12px] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]',
+            model != null ? 'font-medium text-agent-foreground' : 'text-agent-muted-foreground',
+          ].join(' ')}
           title={
             status === 'offline'
               ? catalog?.error
@@ -261,7 +264,7 @@ export function ModelPicker({
               setModelMenuOpen(false);
             }}
             disabled={disabled}
-            className="inline-flex h-6 items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-1.5 text-[12px] leading-[1.45] text-agent-foreground transition-colors hover:bg-agent-foreground/5 disabled:cursor-not-allowed disabled:opacity-70"
+            className="inline-flex h-6 items-center gap-1 rounded-full border border-transparent bg-transparent px-1.5 text-[12px] leading-[1.45] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70"
             title={t('Reasoning level (sent with every request; an error appears if the model does not support it)')}
             aria-haspopup="menu"
             aria-expanded={effortMenuOpen}

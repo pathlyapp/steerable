@@ -1,3 +1,4 @@
+import { truncateOutputMiddle } from '@steerable/agent-protocol';
 import { Box, CURSOR_MARKER, Text, type Component } from '@earendil-works/pi-tui';
 
 import { cliText } from '../copy.js';
@@ -10,7 +11,11 @@ export interface TranscriptLine {
   kind: 'user' | 'assistant' | 'tool' | 'tree' | 'reasoning';
   text?: string;
   name?: string;
+  /** Friendly localized verb for display while keeping `name` as the canonical tool identifier. */
+  label?: string;
   args?: string;
+  /** Compact trailing summary such as `+18 -5` or `42 行`. */
+  meta?: string;
   status?: string;
   /** This row was answered by the unattended policy, so the status keeps the auto mark. */
   auto?: boolean;
@@ -85,15 +90,40 @@ export function renderScreen(screen: TuiScreen, width: number): string[] {
 }
 
 export function toolText(line: TranscriptLine): string {
-  return `▸ ${line.name}  ${line.args}  ${line.status ?? ''}`.trimEnd();
+  const headName = line.label ?? line.name ?? 'tool';
+  const prefix = headName.startsWith('✦ ')
+    ? headName
+    : `▸ ${headName}`;
+  return [prefix, line.args, line.meta, line.status]
+    .filter((part): part is string => Boolean(part && part.length > 0))
+    .join('  ')
+    .trimEnd();
 }
 
 export function toolBlock(line: TranscriptLine): string[] {
   const head = toolText(line);
   if (!line.open) return [head];
   const rows: string[] = [];
-  if (line.diff) rows.push(...line.diff.split('\n').slice(0, 12).map((row) => `  ${row}`));
-  if (line.output) rows.push(...line.output.split('\n').slice(0, 8).map((row) => `  ${row}`));
+  if (line.diff) {
+    const diffSliced = truncateOutputMiddle(line.diff, { headLines: 8, tailLines: 6, minTotalLines: 16 });
+    rows.push(...diffSliced.head.split('\n').map((row) => `  │ ${row}`));
+    if (diffSliced.truncated) {
+      rows.push(`    … 已省略中间 ${diffSliced.omittedLines} 行 …`);
+      rows.push(...diffSliced.tail.split('\n').map((row) => `  │ ${row}`));
+    }
+  }
+  if (line.output) {
+    const outSliced = truncateOutputMiddle(line.output, { headLines: 4, tailLines: 4, minTotalLines: 10 });
+    const headRows = outSliced.head.split('\n');
+    if (!outSliced.truncated) {
+      rows.push(...headRows.map((row, idx, arr) => `  ${idx === arr.length - 1 ? '└' : '│'} ${row}`));
+    } else {
+      const tailRows = outSliced.tail.split('\n');
+      rows.push(...headRows.map((row) => `  │ ${row}`));
+      rows.push(`    … 已省略中间 ${outSliced.omittedLines} 行 …`);
+      rows.push(...tailRows.map((row, idx, arr) => `  ${idx === arr.length - 1 ? '└' : '│'} ${row}`));
+    }
+  }
   return rows.length > 0 ? [head, ...rows] : [head];
 }
 

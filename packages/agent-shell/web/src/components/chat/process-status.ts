@@ -6,6 +6,7 @@
 
 import { t } from '@/i18n';
 import { formatElapsedCompact } from './elapsed';
+import { deriveActionStatusInfo } from './executed-actions-model';
 import {
   countProcessReasoning,
   countProcessTools,
@@ -70,25 +71,92 @@ function formatElapsedPart(
   return formatElapsedCompact(elapsedMs);
 }
 
-/** Work disclosure: live is only 「工作中」; finished is a counts + duration summary. */
+function countFailedProcessTools(process: ReadonlyArray<ProcessTimelineBlock<unknown>>): number {
+  let failed = 0;
+  for (const block of process) {
+    if (block.type !== 'tools') continue;
+    for (const raw of block.actions) {
+      if (!raw || typeof raw !== 'object') continue;
+      const candidate = raw as { tool?: unknown; arguments?: unknown; result?: unknown };
+      if (typeof candidate.tool !== 'string') continue;
+      if (candidate.result === undefined || candidate.result === null) continue;
+      const info = deriveActionStatusInfo({
+        tool: candidate.tool,
+        arguments: candidate.arguments,
+        result: candidate.result,
+      });
+      if (info.status === 'failed') failed += 1;
+    }
+  }
+  return failed;
+}
+
+function blockPhase(block: ProcessTimelineBlock<unknown>): number {
+  if (block.type === 'reasoning') return 0;
+  if (block.type === 'text') return 1;
+  return 2;
+}
+
+function countHistoryStages(process: ReadonlyArray<ProcessTimelineBlock<unknown>>): number {
+  if (process.length === 0) return 0;
+  let stages = 1;
+  for (let i = 1; i < process.length; i += 1) {
+    if (blockPhase(process[i]!) <= blockPhase(process[i - 1]!)) {
+      stages += 1;
+    }
+  }
+  return stages;
+}
+
+/**
+ * L0 turn disclosure header (Codex `FinalMessageSeparator` / `TurnRow::Prompt` style):
+ * - Streaming: compact `Working`
+ * - Finished (`elapsed >= 1s`): concise `Worked for {elapsed}` (appending `· N failed` only when the turn failed)
+ * - Finished (`< 1s` or untimed): fallback to concise process counts
+ */
 export function processStatusLabel(input: {
   process: ReadonlyArray<ProcessTimelineBlock<unknown>>;
   isStreaming: boolean;
   elapsedMs?: number;
   hideThinking?: boolean;
+  turnFailed?: boolean;
 }): string {
-  const { process, isStreaming, elapsedMs, hideThinking } = input;
+  const { process, isStreaming, elapsedMs, hideThinking, turnFailed } = input;
   if (isStreaming) return t('Working');
+
+  const elapsed = formatElapsedPart(false, elapsedMs);
+  const failedCount = turnFailed ? countFailedProcessTools(process) : 0;
+  if (elapsed) {
+    const base = t('Worked for {elapsed}', { elapsed });
+    return failedCount > 0 ? `${base} · ${t('{count} failed', { count: failedCount })}` : base;
+  }
 
   const parts: string[] = [];
   const thinks = hideThinking ? 0 : countProcessReasoning(process);
   const tools = countProcessTools(process);
-  const elapsed = formatElapsedPart(false, elapsedMs);
-  if (elapsed) parts.push(t('Worked {elapsed}', { elapsed }));
   if (thinks > 0) parts.push(t('Thought {count} times', { count: thinks }));
   if (tools > 0) parts.push(t('{count} tool calls', { count: tools }));
+  if (failedCount > 0) parts.push(t('{count} failed', { count: failedCount }));
   if (parts.length === 0) return t('Run process');
   return parts.join(' · ');
+}
+
+/**
+ * Single-line summary for folded prior process steps so only the latest stage
+ * (`thinking` / `output` / latest single tool) remains directly visible.
+ */
+export function completedHistoryLabel(
+  process: ReadonlyArray<ProcessTimelineBlock<unknown>>,
+  options?: { showFailedCount?: boolean },
+): string {
+  const tools = countProcessTools(process);
+  const failedCount = options?.showFailedCount ? countFailedProcessTools(process) : 0;
+  const steps = tools > 0 ? tools : countHistoryStages(process);
+  const base =
+    steps === 1
+      ? t('Completed 1 step')
+      : t('Completed {count} steps', { count: steps });
+  return failedCount > 0 ? `${base} · ${t('{count} failed', { count: failedCount })}` : base;
 }
 
 /** Per-round 思考 fold: live time, or frozen duration after that round ends. */

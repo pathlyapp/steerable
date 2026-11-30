@@ -25,7 +25,7 @@ import type { LlmSpeedSnapshot } from './process-status';
 import { ComposerStatusStack } from './composer-status-stack';
 import { t } from '@/i18n';
 import { SessionTodoList } from './SessionTodoList';
-import { resolveLatestSessionTodos } from './todo-list-model';
+import { resolveLatestSessionTodos, shouldShowComposerTodos } from './todo-list-model';
 import { SessionOrchestrationFlow } from './SessionOrchestrationFlow';
 import { resolveLatestSessionOrchestrationFlow } from './orchestration-flow-model';
 import {
@@ -465,7 +465,8 @@ export function LocalChatPanel({
         toolbarExtras={inputToolbarExtras}
         leadingChrome={inputLeadingChrome}
         trailingChrome={
-          sessionOrchestrationFlow || sessionTodos ? (
+          sessionOrchestrationFlow ||
+          shouldShowComposerTodos(sessionTodos, isStreaming) ? (
             <ComposerStatusStack>
               {sessionOrchestrationFlow ? (
                 <SessionOrchestrationFlow
@@ -474,7 +475,9 @@ export function LocalChatPanel({
                   onInspectTask={onInspectTask}
                 />
               ) : null}
-              {sessionTodos ? <SessionTodoList todos={sessionTodos} /> : null}
+              {shouldShowComposerTodos(sessionTodos, isStreaming) ? (
+                <SessionTodoList todos={sessionTodos} />
+              ) : null}
             </ComposerStatusStack>
           ) : undefined
         }

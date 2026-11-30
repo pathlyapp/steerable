@@ -128,7 +128,11 @@ import {
 } from '../product-config.js';
 import { dropCurrentUserMessage } from './history-helper.js';
 import { parseImageAttachments, processImageAttachments } from '../image-attachment.js';
-import { chatAttachmentsDirPath, isValidChatAttachmentsKey } from '../attachments.js';
+import {
+  chatAttachmentsDirPath,
+  findViewedImageSnapshot,
+  isValidChatAttachmentsKey,
+} from '../attachments.js';
 import { canonicalFencePath, canonicalPathInside } from '../fence-path.js';
 import { listProjectRuleFiles, loadProjectRuleFiles } from '../project-rules.js';
 import {
@@ -274,6 +278,74 @@ function turnFilePathsFromMetadata(raw: unknown): string[] {
     if (typeof filePath === 'string' && filePath) paths.push(filePath);
   }
   return paths;
+}
+
+const IMAGE_OR_ARTIFACT_ACTION_TOOLS = new Set([
+  'view_image',
+  'capture_display',
+  'present_files',
+  'local_write_file',
+  'write_file',
+  'local_edit_file',
+  'edit_file',
+]);
+
+function extractActionReferencedPaths(actions: unknown): string[] {
+  if (!Array.isArray(actions)) return [];
+  const paths: string[] = [];
+  for (const raw of actions) {
+    if (!raw || typeof raw !== 'object') continue;
+    const row = raw as {
+      tool?: unknown;
+      arguments?: unknown;
+      result?: unknown;
+      success?: unknown;
+    };
+    if (typeof row.tool !== 'string' || !IMAGE_OR_ARTIFACT_ACTION_TOOLS.has(row.tool)) continue;
+    if (row.success === false) continue;
+
+    if (row.arguments && typeof row.arguments === 'object') {
+      const args = row.arguments as Record<string, unknown>;
+      if (typeof args.path === 'string' && args.path.trim()) paths.push(args.path.trim());
+      if (typeof args.file === 'string' && args.file.trim()) paths.push(args.file.trim());
+    }
+
+    let resultObj: Record<string, unknown> | null = null;
+    if (typeof row.result === 'string' && row.result.trimStart().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(row.result) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          resultObj = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Ignore truncated JSON envelopes.
+      }
+    } else if (row.result && typeof row.result === 'object' && !Array.isArray(row.result)) {
+      resultObj = row.result as Record<string, unknown>;
+    }
+    if (resultObj?.success === false) continue;
+    const dataObj =
+      resultObj?.data && typeof resultObj.data === 'object' && !Array.isArray(resultObj.data)
+        ? (resultObj.data as Record<string, unknown>)
+        : resultObj;
+    if (dataObj) {
+      for (const key of ['sourcePath', 'path', 'filePath']) {
+        const candidate = dataObj[key];
+        if (typeof candidate === 'string' && candidate.trim()) paths.push(candidate.trim());
+      }
+    }
+  }
+  return paths;
+}
+
+function actionPathsFromMetadata(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as { executedActions?: unknown };
+    return extractActionReferencedPaths(parsed?.executedActions);
+  } catch {
+    return [];
+  }
 }
 
 const DOWNLOAD_MIME_BY_EXT: Record<string, string> = {
@@ -1978,16 +2050,22 @@ export class LocalBackendRouter {
         if (msg.role !== 'assistant' || !msg.messageMetadata) continue;
         try {
           const meta = JSON.parse(msg.messageMetadata) as {
+            usage?: {
+              promptTokens?: number;
+              cachedPromptTokens?: number;
+              cacheCreationTokens?: number;
+            };
             turnUsage?: {
               promptTokens?: number;
               cachedPromptTokens?: number;
               cacheCreationTokens?: number;
             };
           };
-          if (meta?.turnUsage) {
-            lastPromptTokens = Number(meta.turnUsage.promptTokens ?? 0);
-            lastCachedTokens = Number(meta.turnUsage.cachedPromptTokens ?? 0);
-            lastCacheCreationTokens = Number(meta.turnUsage.cacheCreationTokens ?? 0);
+          const persistedUsage = meta?.usage ?? meta?.turnUsage;
+          if (persistedUsage) {
+            lastPromptTokens = Number(persistedUsage.promptTokens ?? 0);
+            lastCachedTokens = Number(persistedUsage.cachedPromptTokens ?? 0);
+            lastCacheCreationTokens = Number(persistedUsage.cacheCreationTokens ?? 0);
             break;
           }
         } catch {
@@ -2010,9 +2088,11 @@ export class LocalBackendRouter {
         data: {
           chatId,
           recordId: activeRecordId,
+          // `lastPromptTokens` is cumulative across all tool-loop rounds in a turn,
+          // never the single-window transcript size; fall back to `fallbackTokens` only.
           estimatedTokens: rpcStatus?.recordExists
             ? rpcStatus.estimatedTokens
-            : Math.max(lastPromptTokens, fallbackTokens),
+            : fallbackTokens,
           maxContextTokens: rpcStatus?.maxContextTokens ?? 131_072,
           estimatedBytes: rpcStatus?.recordExists ? rpcStatus.estimatedBytes : fallbackBytes,
           maxRequestBytes: rpcStatus?.maxRequestBytes ?? maxRequestBytes,
@@ -4041,17 +4121,57 @@ export class LocalBackendRouter {
       return { status: 400, data: { detail: '需要文件的绝对路径' } };
     }
 
-    let realPath: string;
-    let fileStat: Awaited<ReturnType<typeof stat>>;
+    let realPath: string | null = null;
+    let fileStat: Awaited<ReturnType<typeof stat>> | null = null;
     try {
-      realPath = await realpath(target);
-      fileStat = await stat(realPath);
+      const resolvedReal = await realpath(target);
+      const st = await stat(resolvedReal);
+      if (st.isFile()) {
+        realPath = resolvedReal;
+        fileStat = st;
+      }
     } catch {
-      return { status: 404, data: { detail: '找不到这个文件' } };
+      realPath = null;
+      fileStat = null;
     }
-    if (!fileStat.isFile()) {
-      return { status: 404, data: { detail: '找不到这个文件' } };
+
+    if (!realPath || !fileStat) {
+      const snapshot = await findViewedImageSnapshot(chatId, target);
+      if (!snapshot) {
+        return { status: 404, data: { detail: '找不到这个文件' } };
+      }
+      try {
+        const snapshotReal = await realpath(snapshot);
+        const snapshotStat = await stat(snapshotReal);
+        if (
+          !snapshotStat.isFile() ||
+          !isPathInsideRoot(chatAttachmentsDirPath(chatId), snapshotReal)
+        ) {
+          return { status: 404, data: { detail: '找不到这个文件' } };
+        }
+        if (snapshotStat.size > MAX_LOCAL_DOWNLOAD_BYTES) {
+          return {
+            status: 413,
+            data: {
+              detail: `文件太大，无法直接下载（上限 ${Math.round(MAX_LOCAL_DOWNLOAD_BYTES / 1024 / 1024)}MB）`,
+            },
+          };
+        }
+        const buffer = await readFile(snapshotReal);
+        return {
+          status: 200,
+          data: {
+            fileName: path.basename(target),
+            mime: downloadMimeForPath(snapshotReal),
+            size: buffer.length,
+            base64: buffer.toString('base64'),
+          },
+        };
+      } catch {
+        return { status: 404, data: { detail: '找不到这个文件' } };
+      }
     }
+
     if (fileStat.size > MAX_LOCAL_DOWNLOAD_BYTES) {
       return {
         status: 413,
@@ -4080,22 +4200,46 @@ export class LocalBackendRouter {
       }
       allowed = roots.some((root) => isPathInsideRoot(root, realPath));
     } else {
-      const messages = await this.store.listMessages(chatId, 1000);
-      for (const message of messages) {
-        for (const listed of turnFilePathsFromMetadata(message.messageMetadata)) {
-          if (wanted.has(canonicalFencePath(path.resolve(listed)))) {
-            allowed = true;
-            break;
-          }
-        }
-        if (allowed) break;
+      try {
+        const project = await this.resolveChatProject(chatId);
+        const workspaceRoot = project
+          ? project.folderPath
+          : await this.resolveChatWorkspaceRoot(chatId);
+        const chatRoots = [
+          workspaceRoot,
+          ...(project?.sourceFolders ?? []),
+          chatAttachmentsDirPath(chatId),
+          ...collectPackExecWritableRoots(chatId),
+        ];
+        allowed = chatRoots.some((root) => isPathInsideRoot(root, realPath));
+      } catch {
+        allowed = false;
       }
       if (!allowed) {
-        try {
-          const workspaceRoot = await this.resolveChatWorkspaceRoot(chatId);
-          allowed = isPathInsideRoot(workspaceRoot, realPath);
-        } catch {
-          allowed = false;
+        const live = getLiveStream(chatId);
+        if (live?.executedActions) {
+          for (const listed of extractActionReferencedPaths(live.executedActions)) {
+            if (path.isAbsolute(listed) && wanted.has(canonicalFencePath(path.resolve(listed)))) {
+              allowed = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!allowed) {
+        const messages = await this.store.listMessages(chatId, 1000);
+        for (const message of messages) {
+          const candidates = [
+            ...turnFilePathsFromMetadata(message.messageMetadata),
+            ...actionPathsFromMetadata(message.messageMetadata),
+          ];
+          for (const listed of candidates) {
+            if (path.isAbsolute(listed) && wanted.has(canonicalFencePath(path.resolve(listed)))) {
+              allowed = true;
+              break;
+            }
+          }
+          if (allowed) break;
         }
       }
     }

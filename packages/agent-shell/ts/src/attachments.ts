@@ -19,12 +19,14 @@
  *   - `data`：浏览器（BS 模式）里 File 没有路径，renderer 读成 base64 传上
  *     来，服务端解码后落盘。
  */
-import { existsSync, mkdirSync } from 'node:fs';
-import { copyFile, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getUserDataDir } from './runtime.js';
 
 export const ATTACHMENTS_DIR_NAME = 'attachments';
+export const VIEWED_IMAGES_SUBDIR = '.viewed';
 
 /** 单个附件上限（base64 解码前字节数）；多文件总和还受 HTTP body 上限约束。 */
 export const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
@@ -186,4 +188,73 @@ export async function saveAttachmentFiles(
     }
   }
   return { files: out };
+}
+
+function normalizeSnapshotSourceKey(rawPath: string): string {
+  try {
+    return realpathSync(rawPath);
+  } catch {
+    try {
+      const parent = realpathSync(path.dirname(rawPath));
+      return path.join(parent, path.basename(rawPath));
+    } catch {
+      return path.resolve(rawPath);
+    }
+  }
+}
+
+function viewedSnapshotDigests(rawPath: string): string[] {
+  const canonical = normalizeSnapshotSourceKey(rawPath);
+  const resolved = path.resolve(rawPath);
+  const keys = canonical === resolved ? [canonical] : [canonical, resolved];
+  return keys.map((key) => createHash('sha256').update(key).digest('hex').slice(0, 24));
+}
+
+/**
+ * Persist a normalized `view_image` / `_image` payload under
+ * `<userDataDir>/attachments/<chatId>/.viewed/` so chat thumbnails survive
+ * even if the agent deletes temporary preview files later in the turn.
+ */
+export async function saveViewedImageSnapshot(
+  chatId: string,
+  sourcePath: string,
+  image: { b64: string; media_type: string },
+): Promise<string | null> {
+  if (!isValidChatAttachmentsKey(chatId)) return null;
+  const trimmedSource = sourcePath.trim();
+  const b64 = image.b64.trim();
+  if (!trimmedSource || !b64) return null;
+  const bytes = Buffer.from(b64, 'base64');
+  if (bytes.length === 0 || bytes.length > ATTACHMENT_MAX_BYTES) return null;
+
+  const ext = image.media_type === 'image/jpeg' ? '.jpg' : '.png';
+  const viewedDir = path.join(chatAttachmentsDirPath(chatId), VIEWED_IMAGES_SUBDIR);
+  await mkdir(viewedDir, { recursive: true });
+  const digest = viewedSnapshotDigests(trimmedSource)[0]!;
+  const destPath = path.join(viewedDir, `${digest}${ext}`);
+  await writeFile(destPath, bytes);
+  return destPath;
+}
+
+/**
+ * Look up a previously snapshotted `view_image` payload for `sourcePath`
+ * when the original file on disk was cleaned up after inspection.
+ */
+export async function findViewedImageSnapshot(
+  chatId: string,
+  sourcePath: string,
+): Promise<string | null> {
+  if (!isValidChatAttachmentsKey(chatId)) return null;
+  const trimmedSource = sourcePath.trim();
+  if (!trimmedSource) return null;
+  const viewedDir = path.join(chatAttachmentsDirPath(chatId), VIEWED_IMAGES_SUBDIR);
+  if (!existsSync(viewedDir)) return null;
+
+  for (const digest of viewedSnapshotDigests(trimmedSource)) {
+    for (const ext of ['.png', '.jpg']) {
+      const candidate = path.join(viewedDir, `${digest}${ext}`);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
 }

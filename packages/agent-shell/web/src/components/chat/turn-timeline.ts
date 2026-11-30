@@ -205,10 +205,18 @@ export function parseTurnBlocks(raw: unknown): TurnBlock[] | null {
  * Trailing text is the final conclusion — but only after the turn finishes.
  * While streaming, every text block stays in the process as a post-think
  * response so the next reasoning burst cannot restyle it as thinking.
+ *
+ * When a finished turn ends with terminal housekeeping tool calls (`todo_write`
+ * marking all items done, or `present_files`) emitted alongside the final text,
+ * promote that concluding text block to `answer` while keeping the housekeeping
+ * tools inside `process`.
  */
 export function splitTurnProcess<TTool = ExecutedAction>(
   blocks: ReadonlyArray<ProcessTimelineBlock<TTool>>,
-  options?: { finalize?: boolean },
+  options?: {
+    finalize?: boolean;
+    isTrailingHousekeepingTool?: (action: TTool) => boolean;
+  },
 ): {
   process: ProcessTimelineBlock<TTool>[];
   answer: Extract<ProcessTimelineBlock<TTool>, { type: 'text' }>[];
@@ -218,10 +226,49 @@ export function splitTurnProcess<TTool = ExecutedAction>(
     return { process: [...blocks], answer: [] };
   }
   let split = blocks.length;
-  while (split > 0 && blocks[split - 1].type === 'text') split -= 1;
+  while (split > 0 && blocks[split - 1]!.type === 'text') split -= 1;
+  if (split < blocks.length) {
+    return {
+      process: blocks.slice(0, split),
+      answer: blocks.slice(split) as Extract<ProcessTimelineBlock<TTool>, { type: 'text' }>[],
+    };
+  }
+
+  const isHousekeeping = options?.isTrailingHousekeepingTool;
+  if (isHousekeeping) {
+    let housekeepingStart = blocks.length;
+    while (housekeepingStart > 0) {
+      const candidate = blocks[housekeepingStart - 1]!;
+      if (
+        candidate.type === 'tools' &&
+        candidate.actions.length > 0 &&
+        candidate.actions.every(isHousekeeping)
+      ) {
+        housekeepingStart -= 1;
+      } else {
+        break;
+      }
+    }
+    if (housekeepingStart < blocks.length) {
+      let answerStart = housekeepingStart;
+      while (answerStart > 0 && blocks[answerStart - 1]!.type === 'text') {
+        answerStart -= 1;
+      }
+      const trailingAnswer = blocks.slice(answerStart, housekeepingStart) as Array<
+        Extract<ProcessTimelineBlock<TTool>, { type: 'text' }>
+      >;
+      if (trailingAnswer.some((block) => block.content.trim().length > 0)) {
+        return {
+          process: [...blocks.slice(0, answerStart), ...blocks.slice(housekeepingStart)],
+          answer: trailingAnswer,
+        };
+      }
+    }
+  }
+
   return {
-    process: blocks.slice(0, split),
-    answer: blocks.slice(split) as Extract<ProcessTimelineBlock<TTool>, { type: 'text' }>[],
+    process: [...blocks],
+    answer: [],
   };
 }
 

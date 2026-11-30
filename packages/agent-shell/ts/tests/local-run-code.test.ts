@@ -90,6 +90,37 @@ describe('LocalExecutor.runCode', () => {
     expect(npm.success).toBe(false);
     expect(npm.error).toContain('非法 npm 包名');
   });
+
+  it.skipIf(!hasPython)('pipPackages 安装超时时返回明确包安装超时说明（不误报 GUI 启动超时）', async () => {
+    const executor = new LocalExecutor();
+    const seenCommands: string[] = [];
+    executor.setShellBackend({
+      run: async (spec) => {
+        const joined = [spec.file, ...spec.args].join(' ');
+        seenCommands.push(joined);
+        if (joined.includes(' venv ')) {
+          return { stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false };
+        }
+        return {
+          stdout: '',
+          stderr: '',
+          exitCode: -1,
+          timedOut: true,
+          truncated: false,
+        };
+      },
+    });
+    const res = await executor.runCode({
+      language: 'python',
+      code: 'import pptx',
+      pipPackages: ['python-pptx'],
+    });
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('Python 依赖安装超时');
+    expect(res.error).toContain('python-pptx');
+    expect(res.error).not.toContain('GUI app');
+    expect(seenCommands.length).toBeGreaterThan(0);
+  });
 });
 
 describe('ToolRouter / local_run_snippet', () => {

@@ -176,6 +176,54 @@ const RESEARCHER: LocalChatAgent = {
 };
 
 describe('AssistantMessage 顶栏智能体', () => {
+  it('T-TURN-01 单智能体默认会话隐藏重复的 turn-agent-badges，避免每轮顶栏刷屏', () => {
+    render(
+      <AssistantMessage
+        message={{ ...MESSAGE, agentId: PARENT.id }}
+        isStreaming={false}
+        agents={[PARENT, RESEARCHER]}
+        currentAgent={PARENT}
+        previousUser={{ content: '本地有什么文件' }}
+      />,
+    );
+    expect(screen.queryByTestId('turn-agent-badges')).toBeNull();
+  });
+
+  it('T-RICH-06 已完成回合存在 TurnFilesCard 交付物时，自动静默过程流中重复的 present_files 行', () => {
+    render(
+      <AssistantMessage
+        message={{ ...MESSAGE, agentId: PARENT.id }}
+        isStreaming={false}
+        agents={[PARENT]}
+        currentAgent={PARENT}
+        durationMs={5_000}
+        timeline={[
+          {
+            type: 'tools',
+            actions: [
+              {
+                tool: 'local_exec_shell',
+                arguments: { command: 'python make_ppt.py' },
+                result: { success: true },
+              },
+              {
+                tool: 'present_files',
+                arguments: { files: ['/proj/季度汇报.pptx'] },
+                result: { success: true },
+              },
+            ],
+          },
+          { type: 'text', content: '已生成汇报。' },
+        ]}
+        turnFiles={[{ path: '/proj/季度汇报.pptx', kind: 'created', size: 4096 }]}
+      />,
+    );
+    expect(screen.getByText('季度汇报.pptx')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('turn-process-toggle'));
+    expect(screen.getByText('python make_ppt.py')).toBeTruthy();
+    expect(screen.queryByText('present_files')).toBeNull();
+  });
+
   it('委派多人时顶栏同时显示父代理和子代理', () => {
     render(
       <AssistantMessage

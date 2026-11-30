@@ -8,9 +8,42 @@
  * result_count / status / bytes / truncated 这些小字段原样保留。
  */
 
+import {
+  classifyShellCommand,
+  extractFileChangePreview,
+  extractSkillInvocation,
+  isBenignSearchNoMatch,
+  parseJsonValue,
+  parseTerminalExecution,
+  parseToolEnvelope,
+  truncateOutputMiddle,
+  type ClassifiedShellAction,
+  type FileChangePreview,
+  type TerminalExecutionView,
+  type ToolEnvelope,
+  type TruncatedOutput,
+} from '@steerable/agent-protocol';
 import { t } from '@/i18n';
 import { agentLabel } from '@/i18n/agent-label';
 import { findAgentForProfile } from './orchestration-children-model';
+
+export {
+  classifyShellCommand,
+  extractFileChangePreview,
+  extractSkillInvocation,
+  isBenignSearchNoMatch,
+  parseJsonValue,
+  parseTerminalExecution,
+  parseToolEnvelope,
+  truncateOutputMiddle,
+  type ClassifiedShellAction,
+  type FileChangePreview,
+  type TerminalExecutionView,
+  type ToolEnvelope,
+  type TruncatedOutput,
+};
+
+export const SLOW_TOOL_THRESHOLD_MS = 5_000;
 
 interface WebToolResultData {
   result_count?: unknown;
@@ -122,8 +155,216 @@ export interface ExecutedActionLike {
   result?: unknown;
   sandbox?: { backend?: string; enforcement: string };
   approval?: { kind?: string; cached?: boolean; auto?: boolean };
-  view?: { title?: string; declared?: boolean };
+  view?: {
+    card?: ActionCardKind;
+    kind?: string;
+    title?: string;
+    declared?: boolean;
+  };
   durationMs?: number;
+}
+
+export type ActionCardKind = 'generic' | 'terminal' | 'diff' | 'search' | 'read' | 'web';
+
+const KNOWN_TOOL_CARDS: Readonly<Record<string, ActionCardKind>> = {
+  local_exec_shell: 'terminal',
+  pwsh: 'terminal',
+  bash: 'terminal',
+  bash_session: 'terminal',
+  write_stdin: 'terminal',
+  local_run_snippet: 'terminal',
+  local_run_script: 'terminal',
+  local_read_file: 'read',
+  read_file: 'read',
+  view_image: 'read',
+  capture_display: 'read',
+  local_list_scripts: 'read',
+  worktree_list: 'read',
+  memory_read: 'read',
+  local_write_file: 'diff',
+  write_file: 'diff',
+  local_edit_file: 'diff',
+  edit_file: 'diff',
+  apply_patch: 'diff',
+  grep: 'search',
+  glob: 'search',
+  tool_search: 'search',
+  memory_search: 'search',
+  web_search: 'web',
+  web_fetch: 'web',
+};
+
+/** Resolve visual card family from host declaration or known built-in tool table (never prefix-guessed). */
+export function resolveActionCard(action: {
+  tool: string;
+  view?: { card?: ActionCardKind; declared?: boolean };
+}): ActionCardKind {
+  if (action.view?.declared && action.view.card) return action.view.card;
+  return KNOWN_TOOL_CARDS[action.tool] ?? 'generic';
+}
+
+export const MAX_WEB_SUMMARY_CHARS = 240;
+const MAX_SUMMARY_TOOLTIP_CHARS = 500;
+
+function normalizeSingleLine(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
+function clipSingleLine(raw: string, max = MAX_WEB_SUMMARY_CHARS): string {
+  const clean = normalizeSingleLine(raw);
+  if (!clean) return '';
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function formatReadRangeSuffix(obj: Record<string, unknown>): string {
+  const start = typeof obj.startLine === 'number' && Number.isFinite(obj.startLine) ? obj.startLine : null;
+  const end = typeof obj.endLine === 'number' && Number.isFinite(obj.endLine) ? obj.endLine : null;
+  if (start !== null && end !== null) return `:L${start}-${end}`;
+  if (start !== null) return `:L${start}`;
+  return '';
+}
+
+export function summarizeArgumentsWide(
+  args: unknown,
+  max = MAX_WEB_SUMMARY_CHARS,
+): { summary: string | null; tooltip?: string } {
+  if (args === null || args === undefined) return { summary: null };
+  if (typeof args === 'string') {
+    const summary = clipSingleLine(args, max);
+    const tooltip = clipSingleLine(args, MAX_SUMMARY_TOOLTIP_CHARS);
+    return summary ? { summary, tooltip } : { summary: null };
+  }
+  if (typeof args !== 'object') {
+    const text = String(args);
+    return { summary: clipSingleLine(text, max) || null };
+  }
+  const obj = args as Record<string, unknown>;
+  for (const key of ['command', 'cmd', 'url', 'query', 'path', 'file', 'target', 'message']) {
+    const v = obj[key];
+    if (typeof v === 'string' && v.trim().length > 0) {
+      const raw =
+        key === 'path' || key === 'file' || key === 'target'
+          ? `${v.trim()}${formatReadRangeSuffix(obj)}`
+          : v;
+      return {
+        summary: clipSingleLine(raw, max),
+        tooltip: clipSingleLine(raw, MAX_SUMMARY_TOOLTIP_CHARS),
+      };
+    }
+  }
+  return { summary: null };
+}
+
+/**
+ * Extract single-line summary and hover tooltip for web tool rows.
+ * Keeps CLI's 60-char `view.title` untouched while letting wide web rows fill
+ * available width before CSS `truncate` adds an ellipsis.
+ */
+export function extractWebActionSummary(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+  view?: { card?: ActionCardKind; title?: string; declared?: boolean };
+}): { summary: string | null; tooltip?: string } {
+  const asked = askRowSummary(action);
+  if (asked) return { summary: asked, tooltip: clipSingleLine(asked, MAX_SUMMARY_TOOLTIP_CHARS) };
+
+  const egress = egressRowSummary(action);
+  if (egress) return { summary: egress, tooltip: egress };
+
+  if (action.tool === 'delegate_subagent') {
+    const sub = summarizeDelegateSubagent(action.arguments);
+    const { task } = parseDelegateSubagent(action.arguments);
+    return {
+      summary: sub,
+      tooltip: task ? clipSingleLine(task, MAX_SUMMARY_TOOLTIP_CHARS) : undefined,
+    };
+  }
+  if (isTaskFamilyTool(action.tool)) {
+    const summary = summarizeTaskAction(action.tool, action.arguments, action.result);
+    return { summary, tooltip: summary ?? undefined };
+  }
+  const runCode = summarizeRunCodeAction(action.tool, action.arguments, action.result);
+  if (runCode) return { summary: runCode, tooltip: runCode };
+
+  const web = summarizeWebAction(action.tool, action.arguments, action.result);
+  if (web) return { summary: web, tooltip: web };
+
+  const obj = asObject(action.arguments);
+  if (action.view?.declared) {
+    const card = action.view.card;
+    if (card === 'terminal' && obj) {
+      const raw =
+        stringField(obj, 'command') ??
+        stringField(obj, 'cmd') ??
+        stringField(obj, 'code') ??
+        stringField(obj, 'chars') ??
+        stringField(obj, 'scriptId');
+      if (raw) {
+        return {
+          summary: clipSingleLine(raw),
+          tooltip: clipSingleLine(raw, MAX_SUMMARY_TOOLTIP_CHARS),
+        };
+      }
+    }
+    if ((card === 'read' || card === 'diff') && obj) {
+      const rawPath =
+        stringField(obj, 'path') ?? stringField(obj, 'file') ?? stringField(obj, 'target');
+      if (rawPath) {
+        const withRange = `${rawPath}${formatReadRangeSuffix(obj)}`;
+        return {
+          summary: clipSingleLine(withRange),
+          tooltip: clipSingleLine(withRange, MAX_SUMMARY_TOOLTIP_CHARS),
+        };
+      }
+    }
+    if (card === 'search' && obj) {
+      const rawPattern = stringField(obj, 'pattern') ?? stringField(obj, 'query');
+      if (rawPattern) {
+        return {
+          summary: clipSingleLine(rawPattern),
+          tooltip: clipSingleLine(rawPattern, MAX_SUMMARY_TOOLTIP_CHARS),
+        };
+      }
+    }
+    const declaredTitle = action.view.title?.trim() || null;
+    return { summary: declaredTitle, tooltip: declaredTitle ?? undefined };
+  }
+
+  return summarizeArgumentsWide(action.arguments);
+}
+
+/**
+ * Collapse consecutive identical `full` / `partial` sandbox pills within a
+ * contiguous tool block so repeated shell commands do not spam the same tag.
+ * Unsandboxed (`enforcement === 'none'` or unknown) is surfaced on every row.
+ */
+export function shouldShowSandboxBadge(
+  actions: ReadonlyArray<{ sandbox?: { backend?: string; enforcement: string } }>,
+  index: number,
+): boolean {
+  const current = actions[index]?.sandbox;
+  if (!current) return false;
+  if (current.enforcement !== 'full' && current.enforcement !== 'partial') {
+    return true;
+  }
+  if (index <= 0) return true;
+  const prev = actions[index - 1]?.sandbox;
+  if (!prev) return true;
+  return prev.enforcement !== current.enforcement || prev.backend !== current.backend;
+}
+
+/**
+ * Inline sandbox pill policy inside the compact turn timeline:
+ * routine `'full'` / `'partial'` sandbox posture moves into the expanded
+ * terminal `cwd` subtitle; only unsandboxed (`enforcement === 'none'` or
+ * unrecognized) calls highlight inline.
+ */
+export function shouldShowInlineSandboxPill(action: {
+  sandbox?: { backend?: string; enforcement: string };
+}): boolean {
+  if (!action.sandbox) return false;
+  return action.sandbox.enforcement !== 'full' && action.sandbox.enforcement !== 'partial';
 }
 
 export interface DelegateSubagentView {
@@ -320,66 +561,6 @@ function stringField(obj: Record<string, unknown> | null, key: string): string |
   if (!obj) return null;
   const value = obj[key];
   return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
-
-const ENVELOPE_KEYS = new Set([
-  'success',
-  'error',
-  'message',
-  'data',
-  'needsFollowup',
-  'terminal',
-  'nextAction',
-]);
-
-/** Sidecar `ToolResult` plus JSON 字符串；`fields` 是 data 与顶层业务字段的合并。 */
-export interface ToolEnvelope {
-  success: boolean | null;
-  error: string | null;
-  message: string | null;
-  fields: Record<string, unknown>;
-}
-
-function parseJsonValue(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return value;
-  }
-}
-
-export function parseToolEnvelope(result: unknown): ToolEnvelope {
-  const parsed = parseJsonValue(result);
-  const obj = asObject(parsed);
-  if (!obj) {
-    return {
-      success: null,
-      error: null,
-      message: typeof parsed === 'string' && parsed.trim() ? parsed.trim() : null,
-      fields: {},
-    };
-  }
-  const data = asObject(obj.data);
-  const fields: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (!ENVELOPE_KEYS.has(key) && value !== undefined) fields[key] = value;
-  }
-  if (data) {
-    for (const [key, value] of Object.entries(data)) {
-      if (key === 'durationMs' || value === undefined) continue;
-      fields[key] = value;
-    }
-  }
-  const dataText = typeof obj.data === 'string' && obj.data.trim() ? obj.data.trim() : null;
-  return {
-    success: typeof obj.success === 'boolean' ? obj.success : null,
-    error: stringField(obj, 'error'),
-    message: stringField(obj, 'message') ?? dataText,
-    fields,
-  };
 }
 
 const DELEGATE_STATUS_LABELS: Record<string, string> = {
@@ -761,4 +942,865 @@ function answerText(value: unknown): string {
     .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     .map((item) => item.trim())
     .join(', ');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R1 / R2 / R3 / R6: Turn Header Dedup, Rich Tool Previews & Tool Group Folding
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Omit per-turn agent badge header in ordinary single-agent chats when the
+ * sole participant is already the active `currentAgent` and the user did not
+ * explicitly `@mention` an agent.
+ */
+export function shouldShowTurnAgentBadges(input: {
+  participants: ReadonlyArray<{ key: string }>;
+  currentAgent: { id: string } | null;
+  mentionedAgentIds: readonly string[];
+}): boolean {
+  const { participants, currentAgent, mentionedAgentIds } = input;
+  if (participants.length === 0) return false;
+  if (participants.length > 1) return true;
+  if (mentionedAgentIds.length > 0) return true;
+  if (!currentAgent) return true;
+  return participants[0]?.key !== currentAgent.id;
+}
+
+export interface ActionStatusInfo {
+  status: 'running' | 'succeeded' | 'failed';
+  benignNoMatch: boolean;
+  classifiedShell: ClassifiedShellAction | null;
+  terminal: TerminalExecutionView | null;
+}
+
+export function isShellActionTool(tool: string): boolean {
+  return tool === 'local_exec_shell' || tool === 'bash' || tool === 'pwsh' || tool === 'bash_session';
+}
+
+export function isActionRunning(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): boolean {
+  return action.result === undefined || action.result === null;
+}
+
+/**
+ * Interactive tool call waiting on human input (`ask_user`); must remain
+ * directly visible even if parallel sibling tools exist in the same round.
+ */
+export function isInteractiveRunningAction(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): boolean {
+  return action.tool === 'ask_user' && isActionRunning(action);
+}
+
+export function deriveActionStatusInfo(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): ActionStatusInfo {
+  const isShell = isShellActionTool(action.tool);
+  const args = asObject(action.arguments);
+  const rawCmd = isShell ? (stringField(args, 'command') ?? stringField(args, 'cmd')) : null;
+  const classifiedShell = rawCmd ? classifyShellCommand(rawCmd) : null;
+
+  if (action.result === undefined || action.result === null) {
+    return {
+      status: 'running',
+      benignNoMatch: false,
+      classifiedShell,
+      terminal: null,
+    };
+  }
+
+  const terminal =
+    isShell || action.tool === 'local_run_snippet' || action.tool === 'local_run_script'
+      ? parseTerminalExecution(action)
+      : null;
+
+  if (terminal && isBenignSearchNoMatch(classifiedShell, terminal)) {
+    return {
+      status: 'succeeded',
+      benignNoMatch: true,
+      classifiedShell,
+      terminal,
+    };
+  }
+
+  if (terminal && terminal.exitCode !== null && terminal.exitCode !== 0) {
+    return {
+      status: 'failed',
+      benignNoMatch: false,
+      classifiedShell,
+      terminal,
+    };
+  }
+
+  const env = parseToolEnvelope(action.result);
+  if (env.success === false || env.error) {
+    return {
+      status: 'failed',
+      benignNoMatch: false,
+      classifiedShell,
+      terminal,
+    };
+  }
+  if (env.success === true) {
+    return {
+      status: 'succeeded',
+      benignNoMatch: false,
+      classifiedShell,
+      terminal,
+    };
+  }
+  if (typeof action.result === 'object' && action.result !== null && 'error' in action.result) {
+    return {
+      status: 'failed',
+      benignNoMatch: false,
+      classifiedShell,
+      terminal,
+    };
+  }
+  return {
+    status: 'succeeded',
+    benignNoMatch: false,
+    classifiedShell,
+    terminal,
+  };
+}
+
+export interface ImageCropRegion {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ImageActionPreview {
+  isCapture: boolean;
+  settled: boolean;
+  path: string | null;
+  displayName: string;
+  inlineDataUrl: string | null;
+  width: number | null;
+  height: number | null;
+  region: ImageCropRegion | null;
+}
+
+function fileBaseName(rawPath: string): string {
+  const clean = rawPath.replace(/[\\/]+$/, '');
+  const idx = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+  return idx >= 0 ? clean.slice(idx + 1) : clean;
+}
+
+function parseCropRegion(raw: unknown): ImageCropRegion | null {
+  const obj = asObject(raw);
+  if (!obj) return null;
+  const x = typeof obj.x === 'number' && Number.isFinite(obj.x) ? obj.x : null;
+  const y = typeof obj.y === 'number' && Number.isFinite(obj.y) ? obj.y : null;
+  const w =
+    typeof obj.w === 'number' && Number.isFinite(obj.w)
+      ? obj.w
+      : typeof obj.width === 'number' && Number.isFinite(obj.width)
+        ? obj.width
+        : null;
+  const h =
+    typeof obj.h === 'number' && Number.isFinite(obj.h)
+      ? obj.h
+      : typeof obj.height === 'number' && Number.isFinite(obj.height)
+        ? obj.height
+        : null;
+  if (x === null || y === null || w === null || h === null || w <= 0 || h <= 0) return null;
+  return { x, y, w, h };
+}
+
+function extractInlineImageDataUrl(result: unknown, fields: Record<string, unknown>): string | null {
+  const directUrl = stringField(fields, 'dataUrl') ?? stringField(fields, 'imageUrl');
+  if (directUrl && directUrl.startsWith('data:image/')) return directUrl;
+  const mime = stringField(fields, 'mimeType') ?? stringField(fields, 'mime');
+  const b64 = stringField(fields, 'base64') ?? stringField(fields, 'imageBase64');
+  if (mime && mime.startsWith('image/') && b64) {
+    return `data:${mime};base64,${b64}`;
+  }
+  const contentArr = Array.isArray(fields.content)
+    ? fields.content
+    : Array.isArray(asObject(parseJsonValue(result))?.content)
+      ? (asObject(parseJsonValue(result))?.content as unknown[])
+      : null;
+  if (contentArr) {
+    for (const part of contentArr) {
+      const p = asObject(part);
+      if (!p) continue;
+      if (p.type === 'image' && typeof p.data === 'string') {
+        const partMime = stringField(p, 'mimeType') ?? 'image/png';
+        return `data:${partMime};base64,${p.data}`;
+      }
+    }
+  }
+  return null;
+}
+
+export function parseImageAction(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): ImageActionPreview | null {
+  const args = asObject(action.arguments);
+  const env = parseToolEnvelope(action.result);
+  const inlineDataUrl = extractInlineImageDataUrl(action.result, env.fields);
+  const isImageTool = action.tool === 'view_image' || action.tool === 'capture_display';
+  if (!isImageTool && !inlineDataUrl) return null;
+
+  const isCapture = action.tool === 'capture_display' || (!isImageTool && Boolean(inlineDataUrl));
+  const settled = action.result !== undefined && action.result !== null;
+  const argPath = stringField(args, 'path') ?? stringField(args, 'file');
+  const resolvedSourcePath =
+    stringField(env.fields, 'sourcePath') ??
+    stringField(env.fields, 'path') ??
+    stringField(env.fields, 'filePath');
+  const rawPath = resolvedSourcePath ?? argPath;
+  const displaySource = argPath ?? resolvedSourcePath;
+  const displayName = displaySource
+    ? fileBaseName(displaySource)
+    : isCapture
+      ? t('Screen')
+      : t('Image');
+  const width =
+    typeof env.fields.originalWidth === 'number'
+      ? env.fields.originalWidth
+      : typeof env.fields.width === 'number'
+        ? env.fields.width
+        : null;
+  const height =
+    typeof env.fields.originalHeight === 'number'
+      ? env.fields.originalHeight
+      : typeof env.fields.height === 'number'
+        ? env.fields.height
+        : null;
+  const region = parseCropRegion(args?.region ?? args?.crop);
+
+  return {
+    isCapture,
+    settled,
+    path: rawPath,
+    displayName,
+    inlineDataUrl,
+    width,
+    height,
+    region,
+  };
+}
+
+export interface WebSearchResultItem {
+  title: string;
+  url: string;
+  host: string;
+  snippet: string | null;
+}
+
+export interface WebSearchActionView {
+  query: string;
+  resultCount: number | null;
+  results: WebSearchResultItem[];
+}
+
+function hostFromUrl(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function parseWebSearchAction(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): WebSearchActionView | null {
+  if (action.tool !== 'web_search') return null;
+  const args = asObject(action.arguments);
+  const query = stringField(args, 'query') ?? stringField(args, 'q') ?? '';
+  const env = parseToolEnvelope(action.result);
+  const rawList = Array.isArray(env.fields.results)
+    ? env.fields.results
+    : Array.isArray(env.fields.items)
+      ? env.fields.items
+      : Array.isArray(env.fields.sources)
+        ? env.fields.sources
+        : [];
+  const results: WebSearchResultItem[] = [];
+  for (const row of rawList) {
+    const obj = asObject(row);
+    if (!obj) continue;
+    const url = stringField(obj, 'url') ?? stringField(obj, 'link');
+    if (!url) continue;
+    const title = stringField(obj, 'title') ?? shortUrl(url) ?? url;
+    const snippet =
+      stringField(obj, 'snippet') ??
+      stringField(obj, 'description') ??
+      stringField(obj, 'summary');
+    results.push({
+      title,
+      url,
+      host: hostFromUrl(url),
+      snippet,
+    });
+  }
+  const explicitCount =
+    typeof env.fields.result_count === 'number'
+      ? env.fields.result_count
+      : typeof env.fields.resultCount === 'number'
+        ? env.fields.resultCount
+        : results.length > 0
+          ? results.length
+          : null;
+  return {
+    query,
+    resultCount: explicitCount,
+    results,
+  };
+}
+
+export interface WebFetchActionView {
+  url: string | null;
+  host: string | null;
+  displayTarget: string;
+  title: string | null;
+  status: number | null;
+  sizeLabel: string | null;
+  excerpt: string | null;
+}
+
+export function parseWebFetchAction(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): WebFetchActionView | null {
+  if (action.tool !== 'web_fetch') return null;
+  const args = asObject(action.arguments);
+  const env = parseToolEnvelope(action.result);
+  const url = stringField(args, 'url') ?? stringField(env.fields, 'url');
+  const host = url ? hostFromUrl(url) : null;
+  const title = stringField(env.fields, 'title');
+  const displayTarget = title
+    ? host
+      ? `${clipSingleLine(title, 90)} (${host})`
+      : clipSingleLine(title, 100)
+    : shortUrl(url) ?? t('unknown address');
+  const status = typeof env.fields.status === 'number' ? env.fields.status : null;
+  const sizeLabel = formatBytes(env.fields.bytes);
+  const excerpt =
+    stringField(env.fields, 'content') ??
+    stringField(env.fields, 'markdown') ??
+    stringField(env.fields, 'text') ??
+    (typeof action.result === 'string' && !action.result.trimStart().startsWith('{')
+      ? action.result
+      : env.message);
+
+  return {
+    url,
+    host,
+    displayTarget,
+    title,
+    status,
+    sizeLabel,
+    excerpt,
+  };
+}
+
+export interface TodoItemView {
+  id: string;
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+}
+
+export interface TodoWriteActionView {
+  items: TodoItemView[];
+  completedCount: number;
+  totalCount: number;
+  activeContent: string | null;
+}
+
+export function parseTodoWriteAction(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): TodoWriteActionView | null {
+  if (action.tool !== 'todo_write' && action.tool !== 'update_plan') return null;
+  const args = asObject(action.arguments);
+  const env = parseToolEnvelope(action.result);
+  const rawTodos = Array.isArray(args?.todos)
+    ? args.todos
+    : Array.isArray(args?.plan)
+      ? args.plan
+      : Array.isArray(env.fields.todos)
+        ? env.fields.todos
+        : null;
+  if (!rawTodos) return null;
+  const items: TodoItemView[] = [];
+  rawTodos.forEach((raw, idx) => {
+    const row = asObject(raw);
+    if (!row) return;
+    const content = stringField(row, 'content') ?? stringField(row, 'step') ?? stringField(row, 'title');
+    if (!content) return;
+    const rawStatus = stringField(row, 'status') ?? 'pending';
+    const status: TodoItemView['status'] =
+      rawStatus === 'completed' || rawStatus === 'done'
+        ? 'completed'
+        : rawStatus === 'in_progress' || rawStatus === 'active'
+          ? 'in_progress'
+          : rawStatus === 'cancelled'
+            ? 'cancelled'
+            : 'pending';
+    items.push({
+      id: stringField(row, 'id') ?? `todo-${idx}`,
+      content,
+      status,
+    });
+  });
+  if (items.length === 0) return null;
+  const completedCount = items.filter((item) => item.status === 'completed').length;
+  const activeContent = items.find((item) => item.status === 'in_progress')?.content ?? null;
+  return {
+    items,
+    completedCount,
+    totalCount: items.length,
+    activeContent,
+  };
+}
+
+/** Concise `Question → Answer` summary for human-answered `ask_user` rows, masking secret answers. */
+export function askInlineSummary(action: {
+  tool?: string;
+  arguments?: unknown;
+  result?: unknown;
+}): string {
+  if (action.tool !== 'ask_user') return '';
+  const unwrapped = unwrapAsk(action.result);
+  if (!unwrapped || unwrapped.unattended === true) return askRowSummary(action);
+  for (const q of unwrapped.questions) {
+    const row = asObject(q);
+    if (!row) continue;
+    const text = stringField(row, 'text');
+    if (!text) continue;
+    const id = stringField(row, 'id');
+    const isSecret = row.secret === true || row.isSecret === true || (id ? /secret|password|token|key/i.test(id) : false);
+    const rawAnswer = id ? answerText(unwrapped.answers[id]) : '';
+    if (!rawAnswer) return clipSingleLine(text, 120);
+    const shownAnswer = isSecret ? '••••••' : clipSingleLine(rawAnswer, 80);
+    return `${clipSingleLine(text, 80)} → ${shownAnswer}`;
+  }
+  return askRowSummary(action);
+}
+
+export interface MemoryActionView {
+  kind: 'search' | 'read' | 'save';
+  summary: string;
+  scope: string | null;
+  detail: string | null;
+}
+
+export function parseMemoryAction(action: {
+  tool: string;
+  arguments?: unknown;
+  result?: unknown;
+}): MemoryActionView | null {
+  if (!action.tool.startsWith('memory_')) return null;
+  const args = asObject(action.arguments);
+  const env = parseToolEnvelope(action.result);
+  const scope = stringField(args, 'scope') ?? stringField(env.fields, 'scope');
+
+  if (action.tool === 'memory_search') {
+    const query = stringField(args, 'query') ?? stringField(args, 'q') ?? t('All memories');
+    return {
+      kind: 'search',
+      summary: clipSingleLine(query, 120),
+      scope,
+      detail: env.message,
+    };
+  }
+  if (action.tool === 'memory_read' || action.tool === 'memory_get' || action.tool === 'memory_list') {
+    const target =
+      stringField(args, 'key') ??
+      stringField(args, 'topic') ??
+      stringField(args, 'path') ??
+      stringField(args, 'id') ??
+      scope ??
+      t('Workspace memory');
+    return {
+      kind: 'read',
+      summary: clipSingleLine(target, 120),
+      scope,
+      detail: stringField(env.fields, 'content') ?? env.message,
+    };
+  }
+  const content =
+    stringField(args, 'content') ??
+    stringField(args, 'fact') ??
+    stringField(args, 'memory') ??
+    stringField(args, 'summary') ??
+    stringField(args, 'key') ??
+    env.message ??
+    '';
+  return {
+    kind: 'save',
+    summary: clipSingleLine(content, 120),
+    scope,
+    detail: content || null,
+  };
+}
+
+function extractPresentFilePaths(args: unknown): string[] {
+  const obj = asObject(args);
+  if (!obj) return [];
+  const rawList = Array.isArray(obj.files)
+    ? obj.files
+    : Array.isArray(obj.paths)
+      ? obj.paths
+      : typeof obj.path === 'string'
+        ? [obj.path]
+        : [];
+  const out: string[] = [];
+  for (const item of rawList) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push(item.trim());
+    } else {
+      const row = asObject(item);
+      const p = stringField(row, 'path') ?? stringField(row, 'file');
+      if (p) out.push(p);
+    }
+  }
+  return out;
+}
+
+/**
+ * Filter out settled, succeeded `present_files` actions once the turn has
+ * finished and `TurnFilesCard` already presents those deliverables below the answer.
+ */
+export function filterRedundantPresentFiles<T extends ExecutedActionLike>(
+  actions: readonly T[],
+  deliveredFilePaths?: ReadonlySet<string> | null,
+): T[] {
+  if (!deliveredFilePaths || deliveredFilePaths.size === 0) return [...actions];
+  const deliveredBaseNames = new Set(Array.from(deliveredFilePaths, (p) => fileBaseName(p)));
+  return actions.filter((action) => {
+    if (action.tool !== 'present_files') return true;
+    const statusInfo = deriveActionStatusInfo(action);
+    if (statusInfo.status !== 'succeeded') return true;
+    const requested = extractPresentFilePaths(action.arguments);
+    if (requested.length === 0) return false;
+    return !requested.every(
+      (p) => deliveredFilePaths.has(p) || deliveredBaseNames.has(fileBaseName(p)),
+    );
+  });
+}
+
+export type DisplayActionRow<T extends ExecutedActionLike = ExecutedActionLike> =
+  | { kind: 'single'; action: T; originalIndex: number }
+  | { kind: 'merged-read'; actions: T[]; files: string[]; firstIndex: number };
+
+export type TimelineToolSegment<T extends ExecutedActionLike = ExecutedActionLike> =
+  | { kind: 'item'; row: DisplayActionRow<T> }
+  | {
+      kind: 'fold-group';
+      summary: string;
+      isSearchOnly: boolean;
+      rows: DisplayActionRow<T>[];
+      rawCount: number;
+    };
+
+function plainReadFilesOf(action: ExecutedActionLike): string[] | null {
+  const statusInfo = deriveActionStatusInfo(action);
+  if (statusInfo.status !== 'succeeded') return null;
+  if (shouldShowInlineSandboxPill(action) || Boolean(action.approval)) return null;
+  if (extractSkillInvocation(action) !== null) return null;
+  if (parseImageAction(action) !== null) return null;
+
+  if (action.tool === 'local_read_file' || action.tool === 'read_file') {
+    const args = asObject(action.arguments);
+    const rawPath = stringField(args, 'path') ?? stringField(args, 'file') ?? stringField(args, 'target');
+    if (!rawPath) return null;
+    return [`${rawPath}${formatReadRangeSuffix(args ?? {})}`];
+  }
+  if (statusInfo.classifiedShell?.kind === 'read') {
+    return statusInfo.classifiedShell.files;
+  }
+  return null;
+}
+
+/** Merge consecutive succeeded plain-file reads into a single `Read a, b, c` row. */
+export function mergeConsecutiveReadRows<T extends ExecutedActionLike>(
+  actions: readonly T[],
+): DisplayActionRow<T>[] {
+  const rows: DisplayActionRow<T>[] = [];
+  let i = 0;
+  while (i < actions.length) {
+    const current = actions[i]!;
+    const firstFiles = plainReadFilesOf(current);
+    if (!firstFiles) {
+      rows.push({ kind: 'single', action: current, originalIndex: i });
+      i += 1;
+      continue;
+    }
+    const batchActions: T[] = [current];
+    const batchFiles: string[] = [...firstFiles];
+    let j = i + 1;
+    while (j < actions.length) {
+      const next = actions[j]!;
+      const nextFiles = plainReadFilesOf(next);
+      if (!nextFiles) break;
+      batchActions.push(next);
+      for (const f of nextFiles) {
+        if (!batchFiles.includes(f)) batchFiles.push(f);
+      }
+      j += 1;
+    }
+    if (batchActions.length >= 2) {
+      rows.push({
+        kind: 'merged-read',
+        actions: batchActions,
+        files: batchFiles,
+        firstIndex: i,
+      });
+    } else {
+      rows.push({ kind: 'single', action: current, originalIndex: i });
+    }
+    i = j;
+  }
+  return rows;
+}
+
+export type FoldableRoundActionKind = 'explore' | 'search' | 'run' | 'image';
+
+/**
+ * True when an action is a settled, terminal housekeeping step (`present_files`,
+ * or `todo_write` / `update_plan` with all items completed/cancelled) that
+ * models frequently emit alongside the final conclusion in the closing round.
+ */
+export function isTerminalHousekeepingAction(action: ExecutedActionLike): boolean {
+  if (deriveActionStatusInfo(action).status !== 'succeeded') return false;
+  if (action.tool === 'present_files') return true;
+  if (action.tool === 'todo_write' || action.tool === 'update_plan') {
+    const todo = parseTodoWriteAction(action);
+    return (
+      todo !== null &&
+      todo.items.every((item) => item.status === 'completed' || item.status === 'cancelled')
+    );
+  }
+  return false;
+}
+
+function isDeniedApproval(approval: ExecutedActionLike['approval']): boolean {
+  if (!approval?.kind) return false;
+  return approval.kind === 'deny' || approval.kind === 'declined' || approval.kind === 'reject';
+}
+
+/**
+ * Classify a settled tool action for cross-round timeline folding.
+ * Returns `null` for high-value, failed, running, unsandboxed, or declined actions
+ * so they remain directly visible at top level.
+ */
+export function classifyFoldableRoundAction(
+  action: ExecutedActionLike,
+): FoldableRoundActionKind | null {
+  const statusInfo = deriveActionStatusInfo(action);
+  if (statusInfo.status !== 'succeeded') return null;
+  if (shouldShowInlineSandboxPill(action) || isDeniedApproval(action.approval)) return null;
+  if (action.tool === 'run_code') return null;
+  if (action.tool === 'delegate_subagent' || isTaskFamilyTool(action.tool)) return null;
+  if (action.tool === 'ask_user') return null;
+  if (extractSkillInvocation(action) !== null) return null;
+  if (extractFileChangePreview(action) !== null) return null;
+  if (parseTodoWriteAction(action) !== null) return null;
+  if (parseMemoryAction(action) !== null) return null;
+  if (action.tool === 'web_search' || action.tool === 'web_fetch') return null;
+  if (parseImageAction(action) !== null) {
+    return action.tool === 'view_image' ? 'image' : null;
+  }
+
+  if (statusInfo.classifiedShell) {
+    if (statusInfo.classifiedShell.kind === 'search') return 'search';
+    if (statusInfo.classifiedShell.kind === 'list' || statusInfo.classifiedShell.kind === 'read') {
+      return 'explore';
+    }
+    return 'run';
+  }
+  const card = resolveActionCard(action);
+  if (card === 'search') return 'search';
+  if (card === 'read') return 'explore';
+  return 'run';
+}
+
+export function summarizeFoldedRoundKinds(
+  kinds: readonly FoldableRoundActionKind[],
+): { summary: string; isSearchOnly: boolean } {
+  if (kinds.length > 0 && kinds.every((kind) => kind === 'image')) {
+    return {
+      summary: t('Viewed {count} images', { count: kinds.length }),
+      isSearchOnly: false,
+    };
+  }
+  let exploreCount = 0;
+  let searchCount = 0;
+  let runCount = 0;
+  for (const kind of kinds) {
+    if (kind === 'search') {
+      exploreCount += 1;
+      searchCount += 1;
+    } else if (kind === 'explore') {
+      exploreCount += 1;
+    } else if (kind === 'run') {
+      runCount += 1;
+    }
+  }
+  const isSearchOnly = exploreCount > 0 && searchCount === exploreCount && runCount === 0;
+  if (exploreCount > 0 && runCount === 0) {
+    return { summary: t('Explored files'), isSearchOnly };
+  }
+  if (runCount > 0 && exploreCount === 0) {
+    return {
+      summary:
+        runCount === 1
+          ? t('Ran 1 command')
+          : t('Ran {count} commands', { count: runCount }),
+      isSearchOnly: false,
+    };
+  }
+  return {
+    summary:
+      runCount === 1
+        ? t('Explored files · ran 1 command')
+        : t('Explored files · ran {count} commands', { count: runCount }),
+    isSearchOnly: false,
+  };
+}
+
+function classifyRoutineBucket(action: ExecutedActionLike): 'explore' | 'run' | 'high-value' {
+  const foldable = classifyFoldableRoundAction(action);
+  if (foldable === 'explore' || foldable === 'search') return 'explore';
+  if (foldable === 'run') return 'run';
+  return 'high-value';
+}
+
+export function summarizeRoutineToolRows<T extends ExecutedActionLike>(
+  rows: readonly DisplayActionRow<T>[],
+): { summary: string; isSearchOnly: boolean; rawCount: number } {
+  let exploreCount = 0;
+  let searchCount = 0;
+  let runCount = 0;
+  let rawCount = 0;
+
+  const inspectOne = (action: T) => {
+    rawCount += 1;
+    const statusInfo = deriveActionStatusInfo(action);
+    if (statusInfo.classifiedShell) {
+      if (statusInfo.classifiedShell.kind === 'search') {
+        exploreCount += 1;
+        searchCount += 1;
+        return;
+      }
+      if (statusInfo.classifiedShell.kind === 'list' || statusInfo.classifiedShell.kind === 'read') {
+        exploreCount += 1;
+        return;
+      }
+      runCount += 1;
+      return;
+    }
+    const card = resolveActionCard(action);
+    if (card === 'search') {
+      exploreCount += 1;
+      searchCount += 1;
+    } else if (card === 'read') {
+      exploreCount += 1;
+    } else {
+      runCount += 1;
+    }
+  };
+
+  for (const row of rows) {
+    if (row.kind === 'merged-read') {
+      for (const act of row.actions) inspectOne(act);
+    } else {
+      inspectOne(row.action);
+    }
+  }
+
+  const isSearchOnly = exploreCount > 0 && searchCount === exploreCount && runCount === 0;
+  if (exploreCount > 0 && runCount === 0) {
+    return { summary: t('Explored files'), isSearchOnly, rawCount };
+  }
+  if (runCount > 0 && exploreCount === 0) {
+    return {
+      summary:
+        runCount === 1
+          ? t('Ran 1 command')
+          : t('Ran {count} commands', { count: runCount }),
+      isSearchOnly: false,
+      rawCount,
+    };
+  }
+  return {
+    summary:
+      runCount === 1
+        ? t('Explored files · ran 1 command')
+        : t('Explored files · ran {count} commands', { count: runCount }),
+    isSearchOnly: false,
+    rawCount,
+  };
+}
+
+/**
+ * Segment a timeline `tools` block into second-level collapsible `fold-group`s
+ * (for ≥ 2 contiguous routine explore/run calls) while keeping high-value
+ * artifacts (`view_image`, `skill`, `diff`, `todo_write`, `web_*`, `delegate_subagent`,
+ * unsandboxed, running, or failed rows) directly visible at L1.
+ */
+export function segmentTimelineToolRows<T extends ExecutedActionLike>(
+  actions: readonly T[],
+): TimelineToolSegment<T>[] {
+  const merged = mergeConsecutiveReadRows(actions);
+  const segments: TimelineToolSegment<T>[] = [];
+  let routineBuffer: DisplayActionRow<T>[] = [];
+  let routineRawCount = 0;
+
+  const flushRoutine = () => {
+    if (routineBuffer.length === 0) return;
+    if (routineRawCount >= 2) {
+      const { summary, isSearchOnly, rawCount } = summarizeRoutineToolRows(routineBuffer);
+      segments.push({
+        kind: 'fold-group',
+        summary,
+        isSearchOnly,
+        rows: routineBuffer,
+        rawCount,
+      });
+    } else {
+      for (const row of routineBuffer) {
+        segments.push({ kind: 'item', row });
+      }
+    }
+    routineBuffer = [];
+    routineRawCount = 0;
+  };
+
+  for (const row of merged) {
+    if (row.kind === 'merged-read') {
+      routineBuffer.push(row);
+      routineRawCount += row.actions.length;
+      continue;
+    }
+    const bucket = classifyRoutineBucket(row.action);
+    if (bucket === 'high-value') {
+      flushRoutine();
+      segments.push({ kind: 'item', row });
+    } else {
+      routineBuffer.push(row);
+      routineRawCount += 1;
+    }
+  }
+  flushRoutine();
+  return segments;
 }

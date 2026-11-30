@@ -61,3 +61,50 @@ export const Failed: Story = {
     },
   },
 };
+
+export const CompactListRow: Story = {
+  args: {
+    label: 'Terminal',
+    compactStatus: true,
+    summaryClassName: 'font-mono text-[11px] text-[var(--agent-foreground,#111827)]',
+    payload: {
+      id: 'tool-exec-3',
+      name: 'local_exec_shell',
+      status: 'succeeded',
+      summary: 'ls -la packages/agent-ui/ts/src/cards',
+      args: { command: 'ls -la packages/agent-ui/ts/src/cards' },
+      output: 'ToolExecutionCard.tsx\nActionSegmentCard.tsx',
+      error: null,
+      durationMs: 98,
+      icon: null,
+      expandable: true,
+    },
+  },
+};
+
+export const GhostTreeRow: Story = {
+  args: {
+    variant: 'ghost',
+    quietSuccess: true,
+    label: 'Edited',
+    summaryClassName: 'font-mono text-[11px] text-[var(--agent-foreground,#111827)]',
+    trailingMeta: (
+      <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums">
+        <span className="text-emerald-600">+18</span>
+        <span className="text-rose-600">-5</span>
+      </span>
+    ),
+    payload: {
+      id: 'tool-exec-4',
+      name: 'local_edit_file',
+      status: 'succeeded',
+      summary: 'src/components/chat/AssistantMessage.tsx',
+      args: { path: 'src/components/chat/AssistantMessage.tsx' },
+      output: '@@ -542,2 +542,2 @@\n-old\n+new',
+      error: null,
+      durationMs: 110,
+      icon: null,
+      expandable: true,
+    },
+  },
+};

@@ -75,4 +75,41 @@ describe('ContextUsagePill (Phase 10 R3 / P2-02)', () => {
       'Compacted 6 earlier messages.',
     );
   });
+
+  it('never inflates context window usage with multi-round cumulative promptTokens and stays compact at low pressure', async () => {
+    getChatContextStatusMock.mockResolvedValue({
+      chatId: 'chat-ppt',
+      recordId: 'chat-ppt',
+      estimatedTokens: 32_000,
+      maxContextTokens: 128_000,
+      estimatedBytes: 180_000,
+      maxRequestBytes: 4_194_304,
+      promptTokens: 4_600_000,
+      cachedPromptTokens: 28_800,
+      cacheCreationTokens: 0,
+      compactionCount: 0,
+      compactionEpoch: 0,
+    });
+
+    render(
+      <ContextUsagePill
+        chatId="chat-ppt"
+        messageCount={4}
+        isStreaming={false}
+        livePromptTokens={4_600_000}
+        liveCachedPromptTokens={28_800}
+      />,
+    );
+
+    const pill = await screen.findByTestId('context-usage-pill');
+    // Low pressure (<70%) shows compact percentage only, never 4.6M · 100%
+    expect(pill.textContent?.trim()).toBe('25%');
+    expect(pill.className).toContain('border-transparent');
+
+    fireEvent.click(pill);
+    const popover = await screen.findByTestId('context-usage-popover');
+    expect(popover.textContent).toContain('32k / 128k (25%)');
+    // Cache hit rate uses single-window denominator (28.8k / 32k = 90%), not 28.8k / 4.6M (1%)
+    expect(popover.textContent).toContain('90%');
+  });
 });

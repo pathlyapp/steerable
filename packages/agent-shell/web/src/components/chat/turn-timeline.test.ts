@@ -142,6 +142,34 @@ describe('turn-timeline', () => {
     });
   });
 
+  it('promotes final text when followed only by terminal housekeeping tools', () => {
+    const doneTodo: ExecutedAction = {
+      tool: 'todo_write',
+      arguments: {
+        todos: [
+          { id: '1', content: '生成脚本', status: 'completed' },
+          { id: '2', content: '交付文件', status: 'completed' },
+        ],
+      },
+      result: { success: true },
+    };
+    const blocks = [
+      { type: 'reasoning' as const, content: '想' },
+      { type: 'tools' as const, actions: [tool('local_exec_shell', { success: true })] },
+      { type: 'text' as const, content: 'PPT 做好了，共 11 页。' },
+      { type: 'tools' as const, actions: [doneTodo] },
+    ];
+    expect(
+      splitTurnProcess(blocks, {
+        finalize: true,
+        isTrailingHousekeepingTool: (action) => action.tool === 'todo_write',
+      }),
+    ).toEqual({
+      process: [blocks[0], blocks[1], blocks[3]],
+      answer: [blocks[2]],
+    });
+  });
+
   it('parses persisted timeline JSON and rejects unknown kinds', () => {
     const parsed = parseTurnBlocks([
       { type: 'reasoning', content: 'hmm', durationMs: 8000, sealed: true },

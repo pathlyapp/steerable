@@ -41,7 +41,15 @@ import { searchHits, searchLabel } from './search.js';
 import { ruleStatusLine, type RuleContext } from '../rules.js';
 import { transcriptEdge } from './scroll.js';
 import { todosFromAction, type SessionTodo } from './todos.js';
-import { askRowSummary, formatDuration, historyRows, toolOutput, toolStatus, type ToolAction } from './transcript.js';
+import {
+  askRowSummary,
+  formatDuration,
+  formatTuiToolHeader,
+  historyRows,
+  toolOutput,
+  toolStatus,
+  type ToolAction,
+} from './transcript.js';
 import { formatUsage } from './usage.js';
 
 export interface AgentTuiOptions {
@@ -1167,7 +1175,9 @@ export class AgentTui implements Component {
     if (event.type === 'tool_call') {
       const payload = event.payload ?? {};
       const name = typeof payload.name === 'string' ? payload.name : 'tool';
-      const args = toolArgs(payload.arguments ?? payload.input);
+      const rawArgs = payload.arguments ?? payload.input;
+      const args = toolArgs(rawArgs);
+      const formatted = formatTuiToolHeader({ tool: name, arguments: rawArgs });
       const auto = this.takePendingAuto(name);
       if (name === 'network_egress') {
         const existing = [...this.lines].reverse().find((line) => line.kind === 'tool' && line.name === name);
@@ -1183,7 +1193,10 @@ export class AgentTui implements Component {
       this.lines.push({
         kind: 'tool',
         name,
-        args,
+        ...(formatted.label ? { label: formatted.label } : {}),
+        args: formatted.args !== undefined ? formatted.args : args,
+        ...(formatted.meta ? { meta: formatted.meta } : {}),
+        ...(formatted.diff ? { diff: formatted.diff } : {}),
         status: auto ? cliText('tui.toolAuto') : '…',
         ...(auto ? { auto: true } : {}),
       });
@@ -1822,14 +1835,21 @@ function toolLine(action: ToolAction): TranscriptLine {
   const title = typeof action.view?.title === 'string' ? action.view.title : '';
   const egress = name === 'network_egress' ? egressTarget(action.arguments) : '';
   const asked = askRowSummary(action);
+  const formatted = formatTuiToolHeader(action);
+  const resolvedArgs = egress
+    || asked
+    || (formatted.args !== undefined ? formatted.args : (title && title !== name ? title : toolArgs(action.arguments)));
+  const diff = formatted.diff ?? diffOf(action);
   return {
     kind: 'tool',
     id: typeof action.id === 'string' ? action.id : undefined,
     name,
-    args: egress || asked || (title && title !== name ? title : toolArgs(action.arguments)),
+    ...(formatted.label ? { label: formatted.label } : {}),
+    args: resolvedArgs,
+    ...(formatted.meta ? { meta: formatted.meta } : {}),
     status: toolStatus(action),
     output: toolOutput(action),
-    ...(diffOf(action) ? { diff: diffOf(action) } : {}),
+    ...(diff ? { diff } : {}),
   };
 }
 
