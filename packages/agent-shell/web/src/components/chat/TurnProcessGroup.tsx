@@ -3,7 +3,16 @@ import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
 import type { ThinkingDisplayMode } from '@/lib/show-thinking-content';
 import { Markdown } from './Markdown';
 import { ToolsFlow } from './ExecutedActionsCard';
-import type { InspectTaskInput } from './executed-actions-model';
+import { ImageRoundFoldStrip } from './rich-tool-views';
+import {
+  classifyFoldableRoundAction,
+  expandRunCodeActions,
+  filterRedundantPresentFiles,
+  isActionRunning,
+  isInteractiveRunningAction,
+  isTerminalHousekeepingAction,
+  type InspectTaskInput,
+} from './executed-actions-model';
 import type { ChildInfo } from './OrchestrationChildrenCard';
 import { OrchestrationChildrenCard } from './OrchestrationChildrenCard';
 import { TurnUsageLine } from './TurnUsageLine';
@@ -30,6 +39,7 @@ export { THINKING_PEEK_HEIGHT, THINKING_PEEK_LINES };
 export function TurnProcessGroup({
   blocks,
   isStreaming,
+  turnFailed,
   agents,
   chats,
   chatId,
@@ -45,10 +55,13 @@ export function TurnProcessGroup({
   thinkingDisplay,
   showThinkingContent,
   collapseWhenFinished = true,
+  deliveredFilePaths,
   renderAnswer,
 }: {
   blocks: TurnBlock[];
   isStreaming: boolean;
+  /** True only when the turn itself terminated in failure; suppresses self-healed tool error counts on succeeded turns. */
+  turnFailed?: boolean;
   agents: LocalChatAgent[];
   chats: LocalChat[];
   chatId?: string | null;
@@ -80,8 +93,20 @@ export function TurnProcessGroup({
    * Task inspector sets false so the replay stays open.
    */
   collapseWhenFinished?: boolean;
+  /** Settled deliverable file paths rendered in `TurnFilesCard` below the answer; deduplicates `present_files`. */
+  deliveredFilePaths?: ReadonlySet<string> | null;
   renderAnswer: (block: Extract<TurnBlock, { type: 'text' }>, isLast: boolean) => ReactNode;
 }) {
+  const effectiveBlocks: TurnBlock[] = blocks.flatMap((block): TurnBlock[] => {
+    if (block.type !== 'tools') return [block];
+    const expanded = expandRunCodeActions(block.actions);
+    const remaining =
+      deliveredFilePaths && deliveredFilePaths.size > 0
+        ? filterRedundantPresentFiles(expanded, deliveredFilePaths)
+        : expanded;
+    return remaining.length > 0 ? [{ ...block, actions: remaining }] : [];
+  });
+
   const hasChildrenCard = (orchestrationChildren?.length ?? 0) >= 2;
   const processFooter =
     hasChildrenCard || Boolean(turnUsage) ? (
@@ -101,13 +126,21 @@ export function TurnProcessGroup({
 
   return (
     <TurnProcessTimeline
-      blocks={blocks}
+      blocks={effectiveBlocks}
       isStreaming={isStreaming}
+      turnFailed={turnFailed}
       startedAtMs={startedAtMs}
       durationMs={durationMs}
       thinkingDisplay={thinkingDisplay}
       showThinkingContent={showThinkingContent}
       collapseWhenFinished={collapseWhenFinished}
+      isToolRunning={isActionRunning}
+      isInteractiveRunningTool={isInteractiveRunningAction}
+      isTrailingHousekeepingTool={isTerminalHousekeepingAction}
+      classifyFoldableRoundAction={classifyFoldableRoundAction}
+      renderRoundFoldPreview={(actions, { expand }) => (
+        <ImageRoundFoldStrip actions={actions} chatId={chatId} onExpand={expand} />
+      )}
       emptyFallback={emptyFallback}
       streamingHint={streamingHint}
       processFooter={processFooter}
@@ -119,10 +152,11 @@ export function TurnProcessGroup({
           chatId={chatId}
           onInspectTask={onInspectTask}
           orchestrationChildren={orchestrationChildren}
+          deliveredFilePaths={deliveredFilePaths}
         />
       )}
       renderIntermediateText={(block, isLiveLast) => (
-        <div>
+        <div className="px-1.5 py-0.5">
           <div className="markdown-content text-xs leading-relaxed text-agent-foreground">
             <Markdown agents={agents} chats={chats} chatId={chatId}>
               {block.content}

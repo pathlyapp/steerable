@@ -94,7 +94,9 @@ def test_describe_catalog_providers_covers_featured_vendors() -> None:
     assert "deepseek" in by_id
     assert by_id["deepseek"]["apiBaseUrl"] == "https://api.deepseek.com"
     assert by_id["deepseek"]["wireKind"] == "openai_compat"
+    assert by_id["deepseek"]["models"][0] == "deepseek-flash"
     assert "deepseek-v4-flash" in by_id["deepseek"]["models"]
+    assert "deepseek-chat" not in by_id["deepseek"]["models"]
 
     assert by_id["anthropic"]["wireKind"] == "anthropic"
     assert by_id["anthropic"]["apiBaseUrl"] == "https://api.anthropic.com"

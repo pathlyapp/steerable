@@ -67,10 +67,10 @@ export function ExecPolicyPicker({
         title={t(current.description)}
         onClick={() => setOpen((next) => !next)}
         className={[
-          'inline-flex h-6 max-w-[140px] items-center gap-1 rounded-full border px-1.5 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+          'inline-flex h-6 max-w-[140px] items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
           isFull
             ? 'border-amber-400/50 bg-amber-400/10 text-amber-700 dark:text-amber-400'
-            : 'border-agent-border bg-agent-canvas text-agent-foreground hover:bg-agent-foreground/5',
+            : 'border-transparent bg-transparent text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
         ].join(' ')}
       >
         {isFull ? (

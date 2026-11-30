@@ -657,7 +657,7 @@ describe('tui unattended status', () => {
     await waitFor(() => visibleText(session.render(90)).includes('…'));
     events.push(approval('local_exec_shell', 'shell', 'destructive'));
     await sending;
-    expect(visibleText(session.render(90))).toContain('▸ local_exec_shell  npm test  ✓ 8.2s 自动');
+    expect(visibleText(session.render(90))).toContain('▸ 运行  npm test  ✓ 8.2s 自动');
   });
 
   it('shows a failed auto-approved command as a failure', async () => {
@@ -711,7 +711,7 @@ describe('tui unattended status', () => {
     }));
     await sending;
     const folded = visibleText(session.render(90));
-    expect(folded).toContain('▸ local_exec_shell  sudo reboot  ✗ 0.1s');
+    expect(folded).toContain('▸ 运行  sudo reboot  ✗ 0.1s');
     expect(folded).not.toContain(cliText('tui.toolAuto'));
     session.handleInput('\x0f');
     expect(visibleText(session.render(90))).toContain('Blocked dangerous command');
@@ -1109,7 +1109,7 @@ describe('tui unattended status', () => {
     await waitFor(() => visibleText(session.render(100)).includes('npm test'));
     const screen = visibleText(session.render(100));
     expect(screen.split(cliText('tui.toolAuto')).length).toBeGreaterThanOrEqual(4);
-    expect(screen).toContain('▸ local_exec_shell');
+    expect(screen).toContain('▸ 运行  npm test');
     expect(screen).toContain('▸ network_egress  registry.example.org');
     expect(screen).toContain('pypi.example.org:8443');
     expect(screen).not.toContain(':443');

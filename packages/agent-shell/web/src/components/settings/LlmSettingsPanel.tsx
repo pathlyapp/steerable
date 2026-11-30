@@ -89,7 +89,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
   const [settings, setSettings] = useState<LlmSettings>({
     provider: 'openai-compat',
     vendorId: 'deepseek',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
     baseUrl: 'https://api.deepseek.com',
     apiKey: '',
     // temperature 缺省 = 自动（命中厂商预制用预制值，否则不下发）。

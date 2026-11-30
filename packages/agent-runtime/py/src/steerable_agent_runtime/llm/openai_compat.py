@@ -39,6 +39,7 @@ from .errors import (
 from .parts import ImagePart, TextPart
 from .presets import ProviderPreset, preset_for
 from .system_proxy import client_env_kwargs, egress_path
+from .tool_call_args import parse_tool_call_arguments, replay_tool_call_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -232,7 +233,10 @@ class OpenAICompatProvider:
         out = LLMMessage.text_of(
             "assistant",
             message.get("content") or "",
-            tool_calls=_decode_tool_calls(message.get("tool_calls")),
+            tool_calls=_decode_tool_calls(
+                message.get("tool_calls"),
+                finish_reason=choice.get("finish_reason"),
+            ),
             reasoning=_reasoning_text(message, ("reasoning_content", "reasoning")),
             reasoning_details=_reasoning_details_list(message.get("reasoning_details")),
         )
@@ -488,12 +492,17 @@ class _OpenAIToolCallAssembler:
 
     def __init__(self) -> None:
         self._buf: dict[int, dict[str, str]] = {}
+        self._finish_reason: str | None = None
 
     def observe(self, chunk: dict[str, Any]) -> None:
         choices = chunk.get("choices") or []
         if not choices:
             return
-        delta = (choices[0].get("delta") or {}) if isinstance(choices[0], dict) else {}
+        first_choice = choices[0] if isinstance(choices[0], dict) else {}
+        finish_reason = first_choice.get("finish_reason")
+        if isinstance(finish_reason, str) and finish_reason:
+            self._finish_reason = finish_reason
+        delta = first_choice.get("delta") or {}
         for item in delta.get("tool_calls") or []:
             if not isinstance(item, dict):
                 continue
@@ -514,20 +523,18 @@ class _OpenAIToolCallAssembler:
 
     def flush(self) -> list[ToolCall]:
         calls: list[ToolCall] = []
+        finish_reason = self._finish_reason
         for idx in sorted(self._buf):
             slot = self._buf[idx]
             name = _sanitize_tool_name(slot["name"])
             if not name:
                 continue
-            raw = slot["arguments"] or "{}"
-            try:
-                arguments = json.loads(raw)
-            except json.JSONDecodeError:
-                arguments = {}
-            if not isinstance(arguments, dict):
-                arguments = {}
+            arguments = parse_tool_call_arguments(
+                slot["arguments"], finish_reason=finish_reason
+            )
             calls.append(ToolCall(id=slot["id"], name=name, arguments=arguments))
         self._buf.clear()
+        self._finish_reason = None
         return calls
 
 
@@ -598,7 +605,7 @@ def _encode_message(
                 "type": "function",
                 "function": {
                     "name": tc.name,
-                    "arguments": json.dumps(tc.arguments),
+                    "arguments": json.dumps(replay_tool_call_arguments(tc.arguments)),
                 },
             }
             for tc in message.tool_calls
@@ -623,16 +630,17 @@ def _encode_message(
     return out
 
 
-def _decode_tool_calls(value: Any) -> list[ToolCall] | None:
+def _decode_tool_calls(
+    value: Any, *, finish_reason: str | None = None
+) -> list[ToolCall] | None:
     if not value:
         return None
     out: list[ToolCall] = []
     for item in value:
         function = item.get("function") or {}
-        try:
-            arguments = json.loads(function.get("arguments") or "{}")
-        except (TypeError, json.JSONDecodeError):
-            arguments = {}
+        arguments = parse_tool_call_arguments(
+            function.get("arguments"), finish_reason=finish_reason
+        )
         out.append(
             ToolCall(
                 id=item.get("id") or "",

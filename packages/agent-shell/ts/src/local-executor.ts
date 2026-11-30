@@ -1138,9 +1138,14 @@ export class LocalExecutor {
         };
       }
 
+      const scratchDir = this.getCodeScratchDir();
+      await mkdir(scratchDir, { recursive: true });
+
       let interpreter: string | null;
       if (language === 'python') {
-        interpreter = this.pythonVenvPath ?? (await this.resolveInterpreter('python'));
+        interpreter =
+          (await this.resolveScratchVenvPython(scratchDir)) ??
+          (await this.resolveInterpreter('python'));
         if (!interpreter) {
           return {
             success: false,
@@ -1162,9 +1167,6 @@ export class LocalExecutor {
           };
         }
       }
-
-      const scratchDir = this.getCodeScratchDir();
-      await mkdir(scratchDir, { recursive: true });
 
       const installed: string[] = [];
       if (language === 'python' && request.pipPackages?.length) {
@@ -1190,17 +1192,18 @@ export class LocalExecutor {
         }
         const pkgs = request.npmPackages.map((p) => `"${p}"`).join(' ');
         const install = await this.executeShell({
-          command: `npm install --silent --no-audit --no-fund --prefix "${scratchDir}" ${pkgs}`,
-          timeout: 180_000,
+          command: `npm install --silent --no-audit --no-fund --fetch-retries=2 --fetch-timeout=15000 --prefix "${scratchDir}" ${pkgs}`,
+          timeout: 90_000,
         });
         if (!install.success) {
+          const detail = install.timedOut
+            ? `npm 依赖安装超时（90s）：${request.npmPackages.join(', ')}。当前网络或镜像源下载过慢，请勿重复安装同一批大型依赖`
+            : `npm 依赖安装失败：${(install.stderr || install.error || '').slice(0, 1500)}`;
           return {
             success: false,
             language,
             interpreter,
-            error:
-              `npm 依赖安装失败：${(install.stderr || install.error || '').slice(0, 1500)}` +
-              '。可考虑换用 python 实现，或把失败原因如实告诉用户。',
+            error: `${detail}。可考虑换用无需第三方包的方案，或把失败原因如实告诉用户。`,
           };
         }
         installed.push(...request.npmPackages);
@@ -1240,8 +1243,39 @@ export class LocalExecutor {
   /** 解释器探测缓存：undefined=未探测，null=探测过但没有。 */
   private pythonCommand: string | null | undefined = undefined;
   private nodeCommand: string | null | undefined = undefined;
-  /** PEP 668 兜底 venv 的解释器路径；一旦建立，后续 python 运行都用它。 */
+  private uvCommand: string | null | undefined = undefined;
+  /** PEP 668 / uv scratch venv 的解释器路径；一旦建立，后续 python 运行都用它。 */
   private pythonVenvPath: string | null = null;
+  private scratchVenvProbed = false;
+
+  private scratchVenvPythonCandidate(scratchDir: string): string {
+    const venvDir = path.join(scratchDir, '.venv');
+    return process.platform === 'win32'
+      ? path.join(venvDir, 'Scripts', 'python.exe')
+      : path.join(venvDir, 'bin', 'python');
+  }
+
+  private async resolveScratchVenvPython(scratchDir: string): Promise<string | null> {
+    if (this.pythonVenvPath !== null) return this.pythonVenvPath;
+    if (this.scratchVenvProbed) return null;
+    this.scratchVenvProbed = true;
+    const candidate = this.scratchVenvPythonCandidate(scratchDir);
+    if (await this.probeCommand(candidate, ['--version'])) {
+      this.pythonVenvPath = candidate;
+      return candidate;
+    }
+    return null;
+  }
+
+  private async resolveUv(): Promise<string | null> {
+    if (this.uvCommand !== undefined) return this.uvCommand;
+    if (await this.probeCommand('uv', ['--version'])) {
+      this.uvCommand = 'uv';
+      return 'uv';
+    }
+    this.uvCommand = null;
+    return null;
+  }
 
   private async resolveInterpreter(kind: 'python' | 'node'): Promise<string | null> {
     if (kind === 'python' && this.pythonCommand !== undefined) return this.pythonCommand;
@@ -1279,9 +1313,11 @@ export class LocalExecutor {
   }
 
   /**
-   * pip 安装：`--user` 优先；遇到 PEP 668（externally-managed-environment，
-   * Homebrew/系统 Python 的默认限制）就在 scratch 目录建 venv 兜底，
-   * 并把 venv 解释器缓存下来供后续运行使用。
+   * Python 依赖安装：
+   * 1. 若本机有 `uv`，直接在 scratch `.venv` 中用 `uv pip install`（复用全局 wheel 缓存、
+   *    跳过 PEP 668 失败试探与慢速 `python -m venv` ensurepip，并限制单连接超时 20s）；
+   * 2. 无 `uv` 时优先复用已有 `.venv`，否则 `--user` 优先，遇 PEP 668 在 scratch 目录建 venv，
+   *    并显式传入 `--retries 2 --timeout 15` 防止被用户 `pip.conf` 的超大 timeout 拖死。
    *
    * 返回的 `python` 字段是后续运行脚本应使用的解释器（可能已被 venv 替换）。
    */
@@ -1292,20 +1328,59 @@ export class LocalExecutor {
   ): Promise<{ success: boolean; python?: string; error?: string }> {
     const callOperator = process.platform === 'win32' ? '& ' : '';
     const pkgs = packages.map((p) => `"${p}"`).join(' ');
+    const installTimeoutMs = 90_000;
+    const pipFastFailFlags = '--quiet --disable-pip-version-check --retries 2 --timeout 15';
+    const formatTimeoutError = () =>
+      `Python 依赖安装超时（${installTimeoutMs / 1000}s）：${packages.join(', ')}。` +
+      '当前网络或包源下载过慢，请勿重复安装同一批大型依赖；可改用无需第三方包的纯标准库方案，或提示用户检查网络/镜像源。';
+
+    const venvDir = path.join(scratchDir, '.venv');
+    const venvPython = this.scratchVenvPythonCandidate(scratchDir);
+    const uv = await this.resolveUv();
+    if (uv) {
+      if (this.pythonVenvPath === null) {
+        const create = await this.executeShell({
+          command: `${callOperator}"${uv}" venv --seed --clear --python "${python}" "${venvDir}"`,
+          timeout: 30_000,
+        });
+        if (create.success) {
+          this.pythonVenvPath = venvPython;
+        }
+      }
+      if (this.pythonVenvPath !== null) {
+        const uvInstall = await this.executeShell({
+          command: `${callOperator}"${uv}" pip install --python "${this.pythonVenvPath}" --quiet ${pkgs}`,
+          timeout: installTimeoutMs,
+          env: { UV_HTTP_TIMEOUT: '20' },
+        });
+        if (uvInstall.success) {
+          return { success: true, python: this.pythonVenvPath };
+        }
+        if (uvInstall.timedOut) {
+          return { success: false, error: formatTimeoutError() };
+        }
+        const uvErr = (uvInstall.stderr || uvInstall.error || '').slice(0, 1500);
+        return {
+          success: false,
+          error: `Python 依赖安装失败（uv）：${uvErr}。可检查包名/网络，或把失败原因如实告诉用户。`,
+        };
+      }
+    }
+
     const inVenv = this.pythonVenvPath !== null;
     const targetPython = this.pythonVenvPath ?? python;
     const userFlag = inVenv ? '' : '--user ';
     const install = await this.executeShell({
-      command: `${callOperator}"${targetPython}" -m pip install ${userFlag}--quiet ${pkgs}`,
-      timeout: 180_000,
+      command: `${callOperator}"${targetPython}" -m pip install ${userFlag}${pipFastFailFlags} ${pkgs}`,
+      timeout: installTimeoutMs,
     });
     if (install.success) return { success: true, python: targetPython };
+    if (install.timedOut) return { success: false, error: formatTimeoutError() };
 
     const installError = (install.stderr || install.error || '').slice(0, 1500);
     if (!inVenv && /externally[- ]managed|PEP\s*668/i.test(installError)) {
-      const venvDir = path.join(scratchDir, '.venv');
       const create = await this.executeShell({
-        command: `${callOperator}"${python}" -m venv "${venvDir}"`,
+        command: `${callOperator}"${python}" -m venv --clear "${venvDir}"`,
         timeout: 120_000,
       });
       if (!create.success) {
@@ -1315,15 +1390,12 @@ export class LocalExecutor {
             `pip --user 被 PEP 668 拒绝，且创建 venv 失败：${(create.stderr || create.error || '').slice(0, 1000)}`,
         };
       }
-      const venvPython =
-        process.platform === 'win32'
-          ? path.join(venvDir, 'Scripts', 'python.exe')
-          : path.join(venvDir, 'bin', 'python');
       const retry = await this.executeShell({
-        command: `${callOperator}"${venvPython}" -m pip install --quiet ${pkgs}`,
-        timeout: 180_000,
+        command: `${callOperator}"${venvPython}" -m pip install ${pipFastFailFlags} ${pkgs}`,
+        timeout: installTimeoutMs,
       });
       if (!retry.success) {
+        if (retry.timedOut) return { success: false, error: formatTimeoutError() };
         return {
           success: false,
           error: `venv 内 pip 安装失败：${(retry.stderr || retry.error || '').slice(0, 1500)}`,

@@ -10,6 +10,8 @@
  */
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @source "../src/**/*.{ts,tsx}";
 @source "./**/*.{ts,tsx,mdx}";
 

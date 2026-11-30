@@ -330,7 +330,7 @@ describe('tui session', () => {
     session.handleInput('y');
     await waitFor(() => visibleText(session.render(72)).includes('listed'));
     expect(decisions).toEqual(['allow_once']);
-    expect(visibleText(session.render(72))).toContain('▸ local_exec_shell  ls');
+    expect(visibleText(session.render(72))).toContain('▸ 列出目录  .');
 
     await typeLine(session, 'hang');
     await waitFor(() => visibleText(session.render(72)).includes('running'));
@@ -1000,7 +1000,7 @@ describe('files and sub-agents', () => {
     await session.open();
     const screen = visibleText(session.render(72));
     const userAt = screen.indexOf('user 列出');
-    const toolAt = screen.indexOf('▸ local_exec_shell  ls  ✓ 0.3s');
+    const toolAt = screen.indexOf('▸ 列出目录  .  ✓ 0.3s');
     const answerAt = screen.indexOf('看完了');
     expect(userAt).toBeGreaterThanOrEqual(0);
     expect(userAt).toBeLessThan(screen.indexOf('先看目录'));
@@ -1057,7 +1057,7 @@ describe('files and sub-agents', () => {
     await typeLine(session, 'list');
     await waitFor(() => visibleText(session.render(72)).includes('✓ 0.3s'));
     const folded = visibleText(session.render(72));
-    expect(folded).toContain('▸ local_exec_shell  ls -la  ✓ 0.3s');
+    expect(folded).toContain('▸ 列出目录  .  ✓ 0.3s');
     expect(folded).toContain('结果');
     expect(folded).toContain('完成');
     expect(folded).not.toContain('**完成**');
@@ -1360,6 +1360,92 @@ describe('tui command', () => {
 
   it('TUI-067 reports an unavailable native clipboard helper without throwing', () => {
     expect(() => getNativeClipboard()).not.toThrow();
+  });
+
+  it('unwraps JSON shell/edit envelopes, classifies semantic verbs, and preserves head+tail output lines', async () => {
+    const truncatedEditResult = JSON.stringify({
+      success: true,
+      data: {
+        path: 'src/app.ts',
+        summary: `Edited src/app.ts (${'x'.repeat(400)})`,
+      },
+    }).slice(0, 120);
+    const longOutput = Array.from({ length: 20 }, (_, idx) => (
+      idx === 19 ? 'AssertionError: trailing failure kept' : `row-${idx + 1}`
+    )).join('\n');
+    let turn = 0;
+    const session = new AgentTui(fakeClient({
+      async *stream() {
+        turn += 1;
+        if (turn === 1) {
+          yield {
+            type: 'executed_actions',
+            actions: [
+              {
+                id: 'skill-1',
+                tool: 'local_exec_shell',
+                arguments: { command: 'cat ~/.agents/skills/ppt-master/SKILL.md' },
+                success: true,
+                durationMs: 120,
+                result: JSON.stringify({
+                  success: true,
+                  data: { stdout: '# PPT Master', stderr: '', exitCode: 0, _sandbox: { backend: 'macos-seatbelt' } },
+                }),
+              },
+              {
+                id: 'run-1',
+                tool: 'local_exec_shell',
+                arguments: { command: 'pnpm test' },
+                success: false,
+                durationMs: 400,
+                result: JSON.stringify({
+                  success: false,
+                  data: { stdout: longOutput, stderr: '', exitCode: 1, _sandbox: { backend: 'macos-seatbelt' } },
+                }),
+              },
+            ],
+          } as SSEEvent;
+          yield { type: 'content', content: '发现失败用例' } as SSEEvent;
+          return;
+        }
+        yield {
+          type: 'executed_actions',
+          actions: [
+            {
+              id: 'edit-1',
+              tool: 'local_edit_file',
+              arguments: { path: 'src/app.ts', edits: [{ old_text: 'const a = 1;', new_text: 'const a = 2;\nconst b = 3;' }] },
+              success: true,
+              durationMs: 80,
+              result: truncatedEditResult,
+            },
+          ],
+        } as SSEEvent;
+        yield { type: 'content', content: '已完成修复' } as SSEEvent;
+      },
+    }), { product: 'Demo', onExit() {} });
+    await session.open();
+    await typeLine(session, 'check');
+    await waitFor(() => visibleText(session.render(96)).includes('发现失败用例'));
+
+    const folded = visibleText(session.render(96));
+    expect(folded).toContain('✦ 启用技能  ppt-master');
+    expect(folded).toContain('▸ 运行  pnpm test  ✗ 0.4s (exit 1)');
+    expect(folded).not.toContain('macos-seatbelt');
+
+    session.handleInput('\x0f');
+    const expandedRun = visibleText(session.render(96));
+    expect(expandedRun).toContain('row-1');
+    expect(expandedRun).toContain('已省略中间 12 行');
+    expect(expandedRun).toContain('AssertionError: trailing failure kept');
+    expect(expandedRun).not.toContain('macos-seatbelt');
+    session.handleInput('\x0f');
+
+    await typeLine(session, 'fix');
+    await waitFor(() => visibleText(session.render(96)).includes('已完成修复'));
+    expect(visibleText(session.render(96))).toContain('▸ 编辑  src/app.ts  +2 -1');
+    session.handleInput('\x0f');
+    expect(visibleText(session.render(96))).toContain('+const b = 3;');
   });
 });
 

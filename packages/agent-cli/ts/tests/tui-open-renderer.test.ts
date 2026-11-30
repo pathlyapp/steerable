@@ -163,6 +163,38 @@ describe('OpenTUI cell renderer', () => {
     await setup.flush();
     expect(setup.captureCharFrame()).toContain('transcript 39');
   });
+
+  it('renders borderless reasoning and tool rows compactly inside an 80x24 viewport', async () => {
+    const setup = await createTestRenderer({ width: 80, height: 24 });
+    renderers.push(setup);
+    const view = new OpenTuiView(setup.renderer);
+    view.apply(screen({
+      lines: [
+        { kind: 'user', text: '本地有什么文件' },
+        { kind: 'reasoning', text: '先检查当前目录与桌面目录' },
+        { kind: 'tool', name: 'local_exec_shell', label: '列出目录', args: '.', status: '✓ 0.1s' },
+        { kind: 'tool', name: 'local_exec_shell', label: '列出目录', args: '~/Desktop', status: '✓ 0.1s' },
+        { kind: 'tool', name: 'view_image', label: '查看图片', args: 'license.png', status: '✓ 0.2s' },
+        { kind: 'tool', name: 'local_edit_file', label: '编辑', args: 'src/app.ts', meta: '+18 -5', status: '✓ 0.1s' },
+        { kind: 'assistant', text: '我查看了三个位置，结果如下：全部就绪。' },
+      ],
+    }));
+    await setup.flush();
+    const frame = setup.captureCharFrame();
+    expect(frame).not.toContain('╭');
+    expect(frame).not.toContain('╰');
+    expect(frame).toContain('user 本地有什么文件');
+    expect(frame).toContain('思考');
+    expect(frame).toContain('▸ 列出目录  .');
+    expect(frame).toContain('▸ 编辑  src/app.ts  +18 -5');
+    expect(frame).toContain('我查看了三个位置，结果如下：全部就绪。');
+
+    const rows = frameRows(frame);
+    const reasonRow = rows.findIndex((row) => row.includes('思考'));
+    const lastToolRow = rows.findIndex((row) => row.includes('src/app.ts'));
+    expect(reasonRow).toBeGreaterThan(0);
+    expect(lastToolRow - reasonRow + 1).toBeLessThanOrEqual(6);
+  });
 });
 
 function screen(overrides: Partial<TuiScreen> = {}): TuiScreen {

@@ -60,7 +60,7 @@ export const FALLBACK_VENDORS: CatalogProviderDescriptor[] = [
     apiBaseUrl: 'https://api.deepseek.com',
     envVars: ['DEEPSEEK_API_KEY'],
     wireKind: 'openai_compat',
-    models: ['deepseek-chat', 'deepseek-v4-flash', 'deepseek-v4-pro'],
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
   },
   {
     id: 'openai',

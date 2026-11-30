@@ -12,6 +12,10 @@
  */
 @import "tailwindcss";
 
+/* Mirror `darkMode: 'class'` from `@steerable/agent-ui/tailwind-preset` so OS dark mode
+ * (`prefers-color-scheme: dark`) never triggers `dark:*` utilities on the light canvas. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @source "../**/*.{ts,tsx}";
 @source "../../node_modules/@steerable/agent-ui/dist/**/*.js";
 
@@ -72,14 +76,13 @@ body {
 .markdown-content > :last-child  { margin-bottom: 0; }
 
 /*
- * ToolExecutionCard header: CJK status labels (已完成 / 失败 / …) wrap at
- * every character when the flex row is squeezed. Keep the trailing status
- * cluster at content width; let the truncated summary take the leftover.
+ * ToolExecutionCard header: CJK status labels wrap at every character when
+ * the flex row is squeezed. Keep the trailing status cluster at content width;
+ * let the truncated summary take the leftover.
  *
  * WKWebView (Tauri) lays out flex items of a <button> in the border box, so
- * padding-right on that button does not inset 「已完成」. Clear that padding
- * and inset the status with margin. The card also puts the same inset on an
- * inner span; these direct-child rules only match the older button markup.
+ * horizontal padding lives on the inner span inside ToolExecutionCard; clear
+ * UA inline padding on header buttons directly.
  */
 .steerable-tool-execution span.truncate {
   min-width: 0;
@@ -91,28 +94,10 @@ body {
   white-space: nowrap;
 }
 
-.steerable-tool-execution > div > button.flex-1 {
+.steerable-tool-execution > div > button {
   padding-left: 0;
   padding-right: 0;
   padding-inline: 0;
-}
-
-.steerable-tool-execution > div > button.flex-1 > span.ml-auto {
-  margin-inline-end: 0.625rem;
-}
-
-.steerable-tool-execution > div > button.flex-1.pl-2\.5 > :first-child {
-  margin-inline-start: 0.625rem;
-}
-
-.steerable-tool-execution > div > button.shrink-0 {
-  padding-left: 0;
-  padding-right: 0;
-  padding-inline: 0;
-}
-
-.steerable-tool-execution > div > button.shrink-0 > svg {
-  margin-inline: 0.625rem;
 }
 
 /*

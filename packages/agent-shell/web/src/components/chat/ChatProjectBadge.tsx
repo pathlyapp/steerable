@@ -43,7 +43,7 @@ function BadgeButton({
   title,
 }: {
   label: string;
-  /** true = 已关联/已选中项目（实心图标）；false = 未选择（虚线感 + Plus 图标）。 */
+  /** true = 已关联/已选中项目（实心图标）；false = 未选择（轻态无边框 + Plus 图标）。 */
   active: boolean;
   open: boolean;
   busy: boolean;
@@ -56,10 +56,10 @@ function BadgeButton({
       onClick={onClick}
       disabled={busy}
       title={title}
-      className={`flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] transition-colors disabled:opacity-60 ${
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
         active
-          ? 'text-agent-muted-foreground/80 hover:bg-agent-foreground/5 hover:text-agent-foreground'
-          : 'border border-dashed border-agent-border text-agent-muted-foreground/70 hover:border-agent-muted-foreground/50 hover:text-agent-foreground'
+          ? 'text-agent-muted-foreground/85'
+          : 'text-agent-muted-foreground/65'
       }`}
     >
       {busy ? (

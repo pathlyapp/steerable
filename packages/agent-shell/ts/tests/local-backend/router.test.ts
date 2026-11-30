@@ -40,9 +40,10 @@ import { registerAuthProvider, type Principal } from '../../src/auth/index.js';
 import { registerLocale, resetI18nForTests } from '../../src/i18n.js';
 import type { ScopedStore } from '../../src/storage/scoped-store.js';
 import { resetProductConfigForTests, setProductConfig } from '../../src/product-config.js';
-import { chatAttachmentsDirPath } from '../../src/attachments.js';
+import { chatAttachmentsDirPath, saveViewedImageSnapshot } from '../../src/attachments.js';
 import { chatWorkspacePath } from '../../src/project-home.js';
 import { acquireChatWriteLock } from '../../src/storage/process-locks.js';
+import { registerLiveStream, removeLiveStream } from '../../src/local-backend/live-stream.js';
 import { getUserDataDir } from '../../src/runtime.js';
 
 function memoryProjectStore() {
@@ -2464,5 +2465,79 @@ describe('readCompletionStatus', () => {
     expect(
       readCompletionStatus({ messageMetadata: JSON.stringify({ completionStatus: 1 }) }),
     ).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/v2/local/download：查看图片缩略图与临时预览图快照兜底
+// ---------------------------------------------------------------------------
+
+describe('GET /api/v2/local/download (view_image 缩略图访问)', () => {
+  it('放行流式与已落库 view_image 引用的图片，并在原临时图删除后从 .viewed 快照兜底，拒绝无关路径', async () => {
+    await withForkDirs(async () => {
+      const chat = await h.store.createChat('PPT 预览', 'agent-a', null);
+      const router = makeRouter();
+      const tmpImgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'steer-ppt-preview-'));
+      const liveSlide = path.join(tmpImgDir, 's01.png');
+      const unrelatedSecret = path.join(tmpImgDir, 'secret.png');
+      const pngBytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        'base64',
+      );
+      fs.writeFileSync(liveSlide, pngBytes);
+      fs.writeFileSync(unrelatedSecret, pngBytes);
+
+      try {
+        // 1. 无关文件（既不在工作区，也未被本对话工具调用引用）必须 404
+        const denied = await router.handle({
+          method: 'GET',
+          path: `/api/v2/local/download?chatId=${encodeURIComponent(chat.id)}&path=${encodeURIComponent(unrelatedSecret)}`,
+        });
+        expect(denied.status).toBe(404);
+
+        // 2. 流式进行中：liveStream.executedActions 里的 view_image 路径立即可读缩略图
+        registerLiveStream(chat.id, {
+          executedActions: [
+            {
+              tool: 'view_image',
+              arguments: { path: liveSlide },
+              result: JSON.stringify({
+                success: true,
+                data: { width: 1300, height: 731, sourcePath: liveSlide, mediaType: 'image/png' },
+              }),
+            },
+          ],
+          timeline: [],
+          children: [],
+        });
+
+        await saveViewedImageSnapshot(chat.id, liveSlide, {
+          b64: pngBytes.toString('base64'),
+          media_type: 'image/png',
+        });
+
+        const liveOk = await router.handle({
+          method: 'GET',
+          path: `/api/v2/local/download?chatId=${encodeURIComponent(chat.id)}&path=${encodeURIComponent(liveSlide)}`,
+        });
+        expect(liveOk.status).toBe(200);
+        expect((liveOk.data as { base64: string }).base64).toBe(pngBytes.toString('base64'));
+        removeLiveStream(chat.id);
+
+        // 3. 回合收尾脚本删掉临时预览图 s01.png 后，仍能从会话 .viewed 快照读回缩略图
+        fs.unlinkSync(liveSlide);
+        const snapshotOk = await router.handle({
+          method: 'GET',
+          path: `/api/v2/local/download?chatId=${encodeURIComponent(chat.id)}&path=${encodeURIComponent(liveSlide)}`,
+        });
+        expect(snapshotOk.status).toBe(200);
+        expect((snapshotOk.data as { fileName: string; base64: string })).toMatchObject({
+          fileName: 's01.png',
+          base64: pngBytes.toString('base64'),
+        });
+      } finally {
+        fs.rmSync(tmpImgDir, { recursive: true, force: true });
+      }
+    });
   });
 });

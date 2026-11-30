@@ -69,7 +69,7 @@ class ApprovalRule:
     def __post_init__(self) -> None:
         if not self.tool:
             raise ValueError("rule tool must be non-empty")
-        if self.decision not in _RULE_DECISIONS:
+        if not isinstance(self.decision, str) or self.decision not in _RULE_DECISIONS:
             raise ValueError(f"rule decision must be allow|deny, got {self.decision!r}")
 
     def matches(self, request: ApprovalRequest) -> bool:
@@ -150,8 +150,17 @@ class JsonApprovalPolicyStore:
             return ApprovalPolicy()
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
-            rules = [ApprovalRule.from_dict(r) for r in data.get("rules") or []]
-        except (ValueError, KeyError, AttributeError) as exc:
+            if not isinstance(data, dict):
+                raise ValueError("approval policy root must be an object")
+            raw_rules = data.get("rules") or []
+            if not isinstance(raw_rules, list):
+                raise ValueError("approval policy rules must be a list")
+            rules = [
+                ApprovalRule.from_dict(r)
+                for r in raw_rules
+                if isinstance(r, dict)
+            ]
+        except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
             # A corrupt policy fails closed: no rules, so every call falls
             # through to the interactive approver — never an auto-allow.
             logger.warning("ignoring unreadable approval policy %s: %s", self._path, exc)
@@ -228,7 +237,7 @@ def rule_from_amendment(
     if not isinstance(amendment, dict):
         return None
     decision = amendment.get("decision")
-    if decision not in _RULE_DECISIONS:
+    if not isinstance(decision, str) or decision not in _RULE_DECISIONS:
         logger.warning("ignoring approval amendment with bad decision: %r", amendment)
         return None
     prefix_raw = amendment.get("commandPrefix") or []

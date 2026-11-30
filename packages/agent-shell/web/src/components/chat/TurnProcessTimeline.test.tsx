@@ -50,15 +50,51 @@ describe('TurnProcessTimeline', () => {
 
     const toggle = screen.getByTestId('turn-process-toggle');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.textContent).toBe('Worked 12s · 3 tool calls');
+    expect(toggle.textContent).toBe('Worked for 12s');
     expect(screen.getByTestId('custom-answer').textContent).toBe('最终缴费流程如下。');
 
     fireEvent.click(toggle);
     expect(screen.queryByTestId('turn-thinking')).toBeNull();
+    expect(screen.getByTestId('turn-history-fold').textContent).toBe('Completed 2 steps');
     expect(screen.getByTestId('custom-intermediate').textContent).toBe('我先查一下。');
-    expect(screen.getAllByTestId('custom-tools')).toHaveLength(1);
-    expect(screen.getByTestId('custom-tools').textContent).toBe(
-      'web_fetch,browser_navigate,browser_read',
+    expect(screen.getAllByTestId('custom-tools').map((el) => el.textContent)).toEqual([
+      'browser_read',
+    ]);
+
+    fireEvent.click(screen.getByTestId('turn-history-fold'));
+    expect(screen.getAllByTestId('custom-tools').map((el) => el.textContent)).toEqual([
+      'web_fetch,browser_navigate',
+      'browser_read',
+    ]);
+  });
+
+  it('aligns turn-history-fold and turn-thinking buttons on the same horizontal grid', () => {
+    const blocks: Array<ProcessTimelineBlock<CustomTool>> = [
+      { type: 'tools', actions: [{ id: '1', name: 'web_fetch' }] },
+      { type: 'reasoning', content: 'Another approach: build OOXML directly.' },
+    ];
+
+    render(
+      <TurnProcessTimeline
+        blocks={blocks}
+        isStreaming={true}
+        thinkingDisplay="peek"
+        renderTools={(tools) => (
+          <div data-testid="custom-tools">{tools.map((t) => t.name).join(',')}</div>
+        )}
+        renderIntermediateText={(block) => <div>{block.content}</div>}
+        renderAnswer={(block) => <div>{block.content}</div>}
+      />,
     );
+
+    const historyBtn = screen.getByTestId('turn-history-fold');
+    const thinkingBtn = screen.getByTestId('turn-thinking').querySelector('button')!;
+    expect(thinkingBtn.className).toBe(historyBtn.className);
+    expect(thinkingBtn.className).toContain('px-1.5');
+    expect(thinkingBtn.className).toContain('gap-1.5');
+    expect(thinkingBtn.className).toContain('text-xs');
+
+    const peek = screen.getByTestId('thinking-peek');
+    expect(peek.firstElementChild?.className).toContain('ml-3');
   });
 });

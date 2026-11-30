@@ -40,6 +40,7 @@ from steerable_agent_harness.policy import ToolMode, decide_tool_mode
 from steerable_agent_protocol.generated import ToolCall, ToolResult
 
 from .errors import ApprovalAborted, PolicyDeniedError
+from .llm.tool_call_args import format_invalid_tool_arguments_error
 from .sandboxed import DEFAULT_SHELL_TOOLS
 
 if TYPE_CHECKING:
@@ -535,12 +536,14 @@ class JsonApprovalStore:
             return {
                 str(category): cast(ApprovalKind, kind)
                 for category, kind in bucket.items()
-                if kind in _DURABLE_KINDS
+                if isinstance(kind, str) and kind in _DURABLE_KINDS
             }
         return {
             str(category): cast(ApprovalKind, kind)
             for category, kind in raw.items()
-            if kind in _DURABLE_KINDS
+            if category != "_by_policy"
+            and isinstance(kind, str)
+            and kind in _DURABLE_KINDS
         }
 
     def put(self, category: str, kind: ApprovalKind) -> None:
@@ -559,9 +562,13 @@ class JsonApprovalStore:
             bucket[category] = kind
             payload_to_write: dict[str, Any] = full
         else:
-            decisions = self.load()
+            full = self._read_raw_dict()
+            decisions: dict[str, Any] = dict(self.load())
             decisions[category] = kind
-            payload_to_write = dict(decisions)
+            by_policy = full.get("_by_policy")
+            if isinstance(by_policy, dict):
+                decisions["_by_policy"] = by_policy
+            payload_to_write = decisions
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self._path.parent, suffix=".tmp")
         try:
@@ -694,6 +701,12 @@ def declared_resolver(
 
 
 def _validate_tool_schema(request: ApprovalRequest) -> RejectedBeforeEffectError | None:
+    invalid_args = format_invalid_tool_arguments_error(
+        request.tool_name, request.arguments
+    )
+    if invalid_args is not None:
+        code, message = invalid_args
+        return _reject_before_effect(code, message, retryable=True)
     schema = request.input_schema
     if not isinstance(schema, dict):
         return None

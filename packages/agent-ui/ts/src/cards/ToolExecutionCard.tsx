@@ -1,11 +1,10 @@
 /**
  * `<ToolExecutionCard />`
  *
- * Unified renderer for a single tool / action invocation. Replaces both
- * deeppath's ActionSegment inline strip and deeppath-agent's
- * ExecutedActionsCard: one row per call with status / duration / expandable
- * args + output JSON. The optional `renderArgs` / `renderOutput` slots let an
- * app substitute a custom JSON viewer or rich payload renderer.
+ * Unified renderer for a single tool / action invocation: one compact row per
+ * call with status, duration, optional structured badge, and expandable
+ * details. Supports custom `renderBody` / `renderArgs` / `renderOutput` slots
+ * and localized `labels`.
  */
 import * as React from 'react';
 import type { ToolExecutionPayload } from '@steerable/agent-protocol';
@@ -22,12 +21,30 @@ import {
 
 type Status = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
-const STATUS_LABEL: Record<Status, string> = {
-  pending: '待执行',
-  running: '执行中',
-  succeeded: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
+export interface ToolExecutionCardLabels {
+  pending: string;
+  running: string;
+  succeeded: string;
+  failed: string;
+  cancelled: string;
+  expandDetails: string;
+  collapseDetails: string;
+  input: string;
+  output: string;
+  error: string;
+}
+
+export const DEFAULT_TOOL_EXECUTION_LABELS: ToolExecutionCardLabels = {
+  pending: 'Pending',
+  running: 'Running',
+  succeeded: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  expandDetails: 'Expand details',
+  collapseDetails: 'Collapse details',
+  input: 'Input',
+  output: 'Output',
+  error: 'Error',
 };
 
 function formatToolDuration(ms: number): string {
@@ -44,6 +61,8 @@ const STATUS_TONE: Record<Status, string> = {
   cancelled: 'text-[var(--agent-muted-foreground,#4b5563)]',
 };
 
+export type ToolExecutionCardVariant = 'card' | 'embedded' | 'ghost';
+
 export interface ToolExecutionCardProps {
   payload: ToolExecutionPayload;
   className?: string;
@@ -52,12 +71,42 @@ export interface ToolExecutionCardProps {
   lead?: React.ReactNode;
   /** Header title; defaults to `payload.name`. */
   label?: string;
+  /** Structured inline badge rendered between `label` and `payload.summary` (e.g. sandbox posture). */
+  badge?: React.ReactNode;
+  /** Typography override for `payload.summary` (e.g. `font-mono text-[11px]`). */
+  summaryClassName?: string;
+  /** Native tooltip for untruncated single-line summary; defaults to `payload.summary`. */
+  summaryTitle?: string;
+  /**
+   * Visual container style:
+   * - `'card'` (default): standalone rounded bordered card
+   * - `'embedded'`: stacked row inside a bordered container (`border-t`, `first:border-t-0`)
+   * - `'ghost'`: Codex-style borderless tree row with left-indented detail rail
+   */
+  variant?: ToolExecutionCardVariant;
+  /** Render as a borderless stacked list row with top divider instead of a standalone rounded card. */
+  embedded?: boolean;
+  /** Visually hide the succeeded word ("Completed") while keeping check icon, sr-only status, and duration. */
+  compactStatus?: boolean;
+  /**
+   * Visually hide both the check icon and fast duration when `status === 'succeeded'`
+   * (keeping `.sr-only` status text and rendering `note` when provided).
+   */
+  quietSuccess?: boolean;
+  /** Inline semantic metadata rendered right before the status cluster (e.g. `+18 -5`, `92 lines`). */
+  trailingMeta?: React.ReactNode;
+  /** Localized copy overrides; defaults to English source strings. */
+  labels?: Partial<ToolExecutionCardLabels>;
+  /** Full custom body renderer when expanded; overrides default Input/Output/Error sections. */
+  renderBody?: (payload: ToolExecutionPayload) => React.ReactNode;
+  /** Compact inline preview rendered directly below the header row while collapsed (e.g. viewed image thumbnail). */
+  collapsedPreview?: (controls: { expand: () => void }) => React.ReactNode;
   renderArgs?: (args: unknown) => React.ReactNode;
   renderOutput?: (output: unknown) => React.ReactNode;
-  /** Header body click (chevron still toggles expand). */
+  /** Header body click (when set, renders a split left-chevron button + right-activate button). */
   onActivate?: () => void;
   activateTitle?: string;
-  /** Short status suffix, such as a session-allow mark. */
+  /** Short status suffix, such as a session-allow mark or slow-call duration. */
   note?: string;
 }
 
@@ -86,11 +135,14 @@ function defaultRender(value: unknown): React.ReactNode {
     text = String(value);
   }
   return (
-    <pre className="whitespace-pre-wrap break-words rounded bg-[var(--agent-muted,#f3f4f6)] px-2 py-1.5 text-[11px] text-[var(--agent-foreground,#111827)]">
+    <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-[var(--agent-muted,#f3f4f6)] px-2 py-1.5 text-[11px] text-[var(--agent-foreground,#111827)]">
       {text}
     </pre>
   );
 }
+
+const INTERACTIVE_BUTTON =
+  'cursor-pointer transition-colors hover:bg-[var(--agent-muted,#f3f4f6)]/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--agent-accent,#2563eb)]';
 
 export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
   payload,
@@ -98,102 +150,216 @@ export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
   defaultExpanded = false,
   lead,
   label,
+  badge,
+  summaryClassName,
+  summaryTitle,
+  variant,
+  embedded = false,
+  compactStatus = false,
+  quietSuccess = false,
+  trailingMeta,
+  labels,
+  renderBody,
+  collapsedPreview,
   renderArgs,
   renderOutput,
   onActivate,
   activateTitle,
   note,
 }) => {
+  const resolvedVariant: ToolExecutionCardVariant = variant ?? (embedded ? 'embedded' : 'card');
+  const isGhost = resolvedVariant === 'ghost';
   const expandable = payload.expandable !== false;
   const [expanded, setExpanded] = React.useState(defaultExpanded);
   const status = (payload.status ?? 'pending') as Status;
   const title = label ?? payload.name;
   const duration = typeof payload.durationMs === 'number' ? formatToolDuration(payload.durationMs) : '';
+  const mergedLabels = labels
+    ? { ...DEFAULT_TOOL_EXECUTION_LABELS, ...labels }
+    : DEFAULT_TOOL_EXECUTION_LABELS;
+  const hasSummary = Boolean(payload.summary);
+  const resolvedSummaryTitle = summaryTitle ?? (payload.summary ? payload.summary : undefined);
+  const isQuietSucceeded = quietSuccess && status === 'succeeded';
+  const hideStatusWord = (compactStatus || quietSuccess) && status === 'succeeded';
+  const hasTrailingMeta = trailingMeta !== undefined && trailingMeta !== null && trailingMeta !== false;
+  const buttonInteractiveClass = isGhost ? `${INTERACTIVE_BUTTON} rounded-md` : INTERACTIVE_BUTTON;
+  const rowHorizontalPad = isGhost ? 'pl-1.5 pr-2' : 'pl-2.5 pr-2.5';
+
+  const bodyCells = (
+    <>
+      {lead !== undefined ? (
+        lead
+      ) : (
+        <ZapIcon size={12} className="shrink-0 text-[var(--agent-muted-foreground,#4b5563)]" />
+      )}
+      <span
+        className={`shrink-0 font-medium ${
+          hasSummary
+            ? 'text-[var(--agent-muted-foreground,#4b5563)]'
+            : 'text-[var(--agent-foreground,#111827)]'
+        }`}
+      >
+        {title}
+      </span>
+      {badge}
+      {payload.summary && (
+        <span
+          className={`min-w-0 flex-1 truncate ${
+            summaryClassName ?? 'text-[var(--agent-foreground,#111827)]'
+          }`}
+          title={resolvedSummaryTitle}
+        >
+          {payload.summary}
+        </span>
+      )}
+      {hasTrailingMeta ? (
+        <span
+          className={`${hasSummary ? '' : 'ml-auto '}inline-flex shrink-0 items-center whitespace-nowrap`}
+        >
+          {trailingMeta}
+        </span>
+      ) : null}
+      {isQuietSucceeded && !note ? (
+        <span className="sr-only">{mergedLabels.succeeded}</span>
+      ) : (
+        <span
+          className={`${
+            hasSummary || hasTrailingMeta ? '' : 'ml-auto '
+          }inline-flex shrink-0 items-center gap-1 whitespace-nowrap`}
+        >
+          {!isQuietSucceeded && <StatusIcon status={status} />}
+          <span className={hideStatusWord ? 'sr-only' : STATUS_TONE[status]}>
+            {mergedLabels[status]}
+          </span>
+          {!isQuietSucceeded && duration && (
+            <span className="tabular-nums text-[var(--agent-muted-foreground,#4b5563)]">
+              {hideStatusWord ? duration : `· ${duration}`}
+            </span>
+          )}
+          {note && (
+            <span className="tabular-nums text-[var(--agent-muted-foreground,#4b5563)]">
+              {note}
+            </span>
+          )}
+        </span>
+      )}
+    </>
+  );
+
+  const surfaceClass =
+    resolvedVariant === 'ghost'
+      ? ''
+      : resolvedVariant === 'embedded'
+        ? 'border-0 border-t border-[var(--agent-border,#e5e7eb)] first:border-t-0 bg-[var(--agent-card-bg,#fff)]'
+        : 'rounded-lg border border-[var(--agent-border,#e5e7eb)] bg-[var(--agent-card-bg,#fff)]';
+
+  const detailsClass = isGhost
+    ? 'ml-3.5 mt-1 mb-1.5 space-y-1.5 border-l border-[var(--agent-border,#e5e7eb)] pl-2.5 py-0.5'
+    : 'space-y-1.5 border-t border-[var(--agent-border,#e5e7eb)] px-2.5 py-2';
 
   return (
     <div
-      className={[
-        'steerable-tool-execution rounded-lg border border-[var(--agent-border,#e5e7eb)] bg-[var(--agent-card-bg,#fff)] text-xs',
-        className,
-      ].filter(Boolean).join(' ')}
+      className={['steerable-tool-execution text-xs', surfaceClass, className]
+        .filter(Boolean)
+        .join(' ')}
+      data-variant={resolvedVariant}
     >
       <div className="flex w-full items-stretch">
-        {expandable && (
+        {onActivate ? (
+          <>
+            {expandable && (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                className={`flex shrink-0 items-center text-[var(--agent-muted-foreground,#4b5563)] ${buttonInteractiveClass}`}
+                aria-expanded={expanded}
+                aria-label={expanded ? mergedLabels.collapseDetails : mergedLabels.expandDetails}
+              >
+                {/* WKWebView ignores horizontal padding on a flex button. */}
+                <span className={`flex items-center py-1 ${isGhost ? 'px-1.5' : 'px-2.5'}`}>
+                  {expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onActivate}
+              className={`flex min-w-0 flex-1 text-left ${buttonInteractiveClass}`}
+              aria-label={activateTitle}
+              title={activateTitle}
+              data-testid="tool-activate"
+            >
+              <span
+                className={`flex min-w-0 flex-1 items-center gap-1.5 py-1 ${
+                  isGhost ? 'pr-2' : 'pr-2.5'
+                } ${expandable ? '' : isGhost ? 'pl-1.5' : 'pl-2.5'}`}
+              >
+                {bodyCells}
+              </span>
+            </button>
+          </>
+        ) : expandable ? (
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="flex shrink-0 items-center text-[var(--agent-muted-foreground,#4b5563)]"
+            className={`flex min-w-0 flex-1 text-left ${buttonInteractiveClass}`}
             aria-expanded={expanded}
-            aria-label={expanded ? '收起详情' : '展开详情'}
           >
-            {/* WKWebView ignores horizontal padding on a flex button. */}
-            <span className="flex items-center px-2.5 py-1">
-              {expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+            {/* WKWebView ignores horizontal padding on a flex button; keep horizontal padding on the inner span. */}
+            <span className={`flex min-w-0 flex-1 items-center gap-1.5 py-1 ${rowHorizontalPad}`}>
+              <span
+                className="flex shrink-0 items-center text-[var(--agent-muted-foreground,#4b5563)]"
+                aria-hidden
+              >
+                {expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+              </span>
+              {bodyCells}
             </span>
           </button>
+        ) : (
+          <div className="flex min-w-0 flex-1 text-left">
+            <span className={`flex min-w-0 flex-1 items-center gap-1.5 py-1 ${rowHorizontalPad}`}>
+              {bodyCells}
+            </span>
+          </div>
         )}
-        <button
-          type="button"
-          onClick={() => {
-            if (onActivate) onActivate();
-            else if (expandable) setExpanded((v) => !v);
-          }}
-          className={`flex min-w-0 flex-1 text-left ${onActivate ? 'cursor-pointer hover:bg-[var(--agent-muted,#f3f4f6)]/60' : ''}`}
-          aria-expanded={onActivate ? undefined : expanded}
-          aria-label={onActivate ? activateTitle : undefined}
-          title={onActivate ? activateTitle : undefined}
-          data-testid={onActivate ? 'tool-activate' : undefined}
-        >
-          <span className={`flex min-w-0 flex-1 items-center gap-1.5 py-1 pr-2.5 ${expandable ? '' : 'pl-2.5'}`}>
-            {lead ?? (
-              <ZapIcon size={12} className="shrink-0 text-[var(--agent-muted-foreground,#4b5563)]" />
-            )}
-            <span className="shrink-0 font-medium text-[var(--agent-foreground,#111827)]">
-              {title}
-            </span>
-            {payload.summary && (
-              <span className="min-w-0 flex-1 truncate text-[var(--agent-muted-foreground,#4b5563)]">
-                {payload.summary}
-              </span>
-            )}
-            <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-              <StatusIcon status={status} />
-              <span className={STATUS_TONE[status]}>{STATUS_LABEL[status]}</span>
-              {duration && (
-                <span className="text-[var(--agent-muted-foreground,#4b5563)]">· {duration}</span>
-              )}
-              {note && (
-                <span className="text-[var(--agent-muted-foreground,#4b5563)]">{note}</span>
-              )}
-            </span>
-          </span>
-        </button>
       </div>
+      {expandable && !expanded && collapsedPreview
+        ? collapsedPreview({ expand: () => setExpanded(true) })
+        : null}
       {expandable && expanded && (
-        <div className="space-y-1.5 border-t border-[var(--agent-border,#e5e7eb)] px-2.5 py-1.5">
-          {payload.args !== undefined && (
-            <section>
-              <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
-                输入
-              </div>
-              {renderArgs ? renderArgs(payload.args) : defaultRender(payload.args)}
-            </section>
-          )}
-          {payload.output !== undefined && (
-            <section>
-              <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
-                输出
-              </div>
-              {renderOutput ? renderOutput(payload.output) : defaultRender(payload.output)}
-            </section>
-          )}
-          {payload.error && (
-            <section>
-              <div className="mb-1 text-[10px] uppercase tracking-wider text-rose-700">错误</div>
-              <pre className="whitespace-pre-wrap break-words rounded bg-rose-50/60 px-2 py-1.5 text-[11px] text-rose-700">
-                {payload.error}
-              </pre>
-            </section>
+        <div className={detailsClass}>
+          {renderBody ? (
+            renderBody(payload)
+          ) : (
+            <>
+              {payload.args !== undefined && (
+                <section>
+                  <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
+                    {mergedLabels.input}
+                  </div>
+                  {renderArgs ? renderArgs(payload.args) : defaultRender(payload.args)}
+                </section>
+              )}
+              {payload.output !== undefined && (
+                <section>
+                  <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
+                    {mergedLabels.output}
+                  </div>
+                  {renderOutput ? renderOutput(payload.output) : defaultRender(payload.output)}
+                </section>
+              )}
+              {payload.error && (
+                <section>
+                  <div className="mb-1 text-[10px] uppercase tracking-wider text-rose-700">
+                    {mergedLabels.error}
+                  </div>
+                  <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-rose-50/60 px-2 py-1.5 text-[11px] text-rose-700">
+                    {payload.error}
+                  </pre>
+                </section>
+              )}
+            </>
           )}
         </div>
       )}

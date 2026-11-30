@@ -17,7 +17,12 @@ import { t } from '@/i18n';
 import { Markdown } from './Markdown';
 import { ExecutedActionsCard, type ExecutedAction } from './ExecutedActionsCard';
 import type { ChildInfo } from './OrchestrationChildrenCard';
-import { collectTurnParticipants, extractMentionedAgentIds } from './executed-actions-model';
+import {
+  collectTurnParticipants,
+  extractMentionedAgentIds,
+  filterRedundantPresentFiles,
+  shouldShowTurnAgentBadges,
+} from './executed-actions-model';
 import type { InspectTaskInput } from './executed-actions-model';
 import { StreamingStatus } from './StreamingStatus';
 import { classifyErrorMessage } from '@steerable/agent-protocol';
@@ -514,12 +519,26 @@ export function AssistantMessage({
     ...(executedActions ?? []),
     ...blocks.flatMap((block) => (block.type === 'tools' ? block.actions : [])),
   ];
+  const mentionedAgentIds = extractMentionedAgentIds(previousUser, agents);
   const participants = collectTurnParticipants(displayAgent, {
     agents,
     children: orchestrationChildren,
     actions: toolActions,
-    mentionedAgentIds: extractMentionedAgentIds(previousUser, agents),
+    mentionedAgentIds,
   });
+  const showTurnAgentBadges = shouldShowTurnAgentBadges({
+    participants,
+    currentAgent,
+    mentionedAgentIds,
+  });
+  const deliveredFilePaths =
+    !isStreaming && turnFiles && turnFiles.length > 0
+      ? new Set(turnFiles.map((file) => file.path))
+      : null;
+  const legacyVisibleActions =
+    executedActions && executedActions.length > 0
+      ? filterRedundantPresentFiles(executedActions, deliveredFilePaths)
+      : [];
   const now = useLiveNow(Boolean(isStreaming && llmSpeed?.live));
   const tokenSpeed = formatTokenSpeed(
     llmSpeed?.tokens ?? 0,
@@ -540,9 +559,9 @@ export function AssistantMessage({
       transition={{ duration: 0.25 }}
     >
       <div className="mx-auto w-full max-w-[var(--chat-input-box-width)] px-1">
-        {(participants.length > 0 || isPlanMode) && (
+        {(showTurnAgentBadges || isPlanMode) && (
           <div className="mb-1 flex min-h-4 items-center justify-between gap-2">
-            {participants.length > 0 ? (
+            {showTurnAgentBadges ? (
               <div
                 data-testid="turn-agent-badges"
                 className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
@@ -572,6 +591,7 @@ export function AssistantMessage({
           <TurnProcessGroup
             blocks={blocks}
             isStreaming={isStreaming}
+            turnFailed={Boolean(failure)}
             startedAtMs={startedAtMs}
             durationMs={durationMs}
             agents={agents}
@@ -582,6 +602,7 @@ export function AssistantMessage({
             turnUsage={turnUsage}
             onContinueChild={onContinueChild}
             onStopChild={onStopChild}
+            deliveredFilePaths={deliveredFilePaths}
             emptyFallback={
               failure ? (
                 wrapContinued(
@@ -648,9 +669,9 @@ export function AssistantMessage({
           </>
         ) : (
           <>
-            {executedActions && executedActions.length > 0 && (
+            {legacyVisibleActions.length > 0 && (
               <ExecutedActionsCard
-                actions={executedActions}
+                actions={legacyVisibleActions}
                 agents={agents}
                 chatId={chatId}
                 onInspectTask={onInspectTask}

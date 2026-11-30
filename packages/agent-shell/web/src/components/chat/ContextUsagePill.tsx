@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LuMinimize2 } from 'react-icons/lu';
 import { t } from '@/i18n';
 import { hasHostBridge } from '@/lib/host-bridge';
 import {
@@ -14,7 +13,7 @@ export interface ContextUsagePillProps {
   chatId: string;
   messageCount: number;
   isStreaming: boolean;
-  /** Optional latest in-memory turn usage when streaming just finished. */
+  /** Optional latest in-memory turn usage (note: `promptTokens` is cumulative across rounds). */
   livePromptTokens?: number;
   liveCachedPromptTokens?: number;
   onCompacted?: (result: CompactChatResult) => void;
@@ -28,6 +27,41 @@ function formatCompactCount(n: number): string {
 
 function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function ContextRing({ ratio }: { ratio: number }) {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const radius = 4.5;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - clamped);
+  return (
+    <svg
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      className="h-3 w-3 shrink-0 -rotate-90"
+    >
+      <circle
+        cx="6"
+        cy="6"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        className="opacity-25"
+      />
+      <circle
+        cx="6"
+        cy="6"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={dashOffset}
+      />
+    </svg>
+  );
 }
 
 export function ContextUsagePill({
@@ -81,35 +115,53 @@ export function ContextUsagePill({
     return () => window.removeEventListener('pointerdown', handlePointerDown);
   }, [open, refreshStatus]);
 
-  if (!hasHostBridge() || messageCount === 0) {
+  if (!hasHostBridge() || messageCount === 0 || !status) {
     return null;
   }
 
-  const maxTokens = status?.maxContextTokens ?? 131_072;
-  const estTokens = Math.max(status?.estimatedTokens ?? 0, livePromptTokens ?? 0);
-  const maxBytes = status?.maxRequestBytes ?? 4_194_304;
-  const estBytes = status?.estimatedBytes ?? 0;
-  const promptTokens = livePromptTokens ?? status?.promptTokens ?? 0;
-  const cachedTokens = liveCachedPromptTokens ?? status?.cachedPromptTokens ?? 0;
+  const maxTokens = status.maxContextTokens || 131_072;
+  // Always use single-window `estimatedTokens` from `context-status`.
+  // `livePromptTokens` / `status.promptTokens` come from `TurnUsage.promptTokens`,
+  // which sums prompt tokens across every tool-loop round in the turn (e.g. 4.6M).
+  const estTokens = Math.max(0, status.estimatedTokens ?? 0);
+  const maxBytes = status.maxRequestBytes || 4_194_304;
+  const estBytes = Math.max(0, status.estimatedBytes ?? 0);
+  const rawPromptTokens = livePromptTokens ?? status.promptTokens ?? 0;
+  const cachedTokens = liveCachedPromptTokens ?? status.cachedPromptTokens ?? 0;
+  const singleStepPromptTokens =
+    rawPromptTokens > maxTokens
+      ? Math.max(estTokens, cachedTokens)
+      : rawPromptTokens;
   const cacheHitPct =
-    promptTokens > 0 ? Math.min(100, Math.round((cachedTokens / promptTokens) * 100)) : null;
+    singleStepPromptTokens > 0 && cachedTokens <= singleStepPromptTokens
+      ? Math.min(100, Math.round((cachedTokens / singleStepPromptTokens) * 100))
+      : null;
 
   const tokenRatio = maxTokens > 0 ? Math.min(1, estTokens / maxTokens) : 0;
   const byteRatio = maxBytes > 0 ? Math.min(1, estBytes / maxBytes) : 0;
-  const dominantRatio = Math.max(tokenRatio, byteRatio);
-  const dominantPct = Math.round(dominantRatio * 100);
+  const isByteDominant = byteRatio > tokenRatio;
+  const dominantRatio = isByteDominant ? byteRatio : tokenRatio;
+  const rawPct = Math.round(dominantRatio * 100);
+  const dominantPct = estTokens > 0 || estBytes > 0 ? Math.max(1, rawPct) : 0;
+  const isElevated = dominantRatio >= 0.7;
+  const dominantSummary = isByteDominant
+    ? formatMegabytes(estBytes)
+    : formatCompactCount(estTokens);
+  const tooltipDetail = isByteDominant
+    ? `${formatCompactCount(estTokens)} / ${formatCompactCount(maxTokens)} · ${formatMegabytes(estBytes)} / ${formatMegabytes(maxBytes)}`
+    : `${formatCompactCount(estTokens)} / ${formatCompactCount(maxTokens)}`;
 
   const toneClass =
     dominantRatio >= 0.85
-      ? 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
-      : dominantRatio >= 0.7
-        ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-        : 'border-agent-border/60 bg-agent-muted/40 text-agent-muted-foreground hover:text-agent-foreground';
+      ? 'border-red-500/40 bg-red-500/10 px-2 text-red-600 dark:text-red-400'
+      : isElevated
+        ? 'border-amber-500/40 bg-amber-500/10 px-2 text-amber-600 dark:text-amber-400'
+        : 'border-transparent bg-transparent px-1.5 text-agent-muted-foreground/80 hover:bg-agent-foreground/5 hover:text-agent-foreground';
 
   const barColor =
     dominantRatio >= 0.85
       ? 'bg-red-500'
-      : dominantRatio >= 0.7
+      : isElevated
         ? 'bg-amber-500'
         : 'bg-agent-primary';
 
@@ -144,12 +196,12 @@ export function ContextUsagePill({
         type="button"
         data-testid="context-usage-pill"
         onClick={() => setOpen((prev) => !prev)}
-        title={t('Context window and payload usage')}
-        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-tight transition-colors ${toneClass}`}
+        title={`${t('Context window and payload usage')} (${tooltipDetail})`}
+        className={`inline-flex h-6 items-center gap-1 rounded-full border text-[11px] leading-tight tabular-nums transition-colors ${toneClass}`}
       >
-        <LuMinimize2 className="h-3 w-3 shrink-0 opacity-80" />
+        <ContextRing ratio={dominantRatio} />
         <span>
-          {formatCompactCount(estTokens)} · {dominantPct}%
+          {isElevated ? `${dominantSummary} · ${dominantPct}%` : `${dominantPct}%`}
         </span>
       </button>
 

@@ -40,6 +40,7 @@ import {
   saveAttachmentFiles,
 } from '../attachments.js';
 import {
+  DEFAULT_LLM_SETTINGS,
   sanitizeCompatOverrides,
   sanitizeLlmProvider,
   sanitizePresetsChoice,
@@ -214,7 +215,7 @@ async function applyLlm(
   const next: LlmSettings = {
     provider: sanitizeLlmProvider(section.provider),
     vendorId: sanitizeVendorId(section.vendorId),
-    model: section.model?.trim() || current?.model || 'deepseek-chat',
+    model: section.model?.trim() || current?.model || DEFAULT_LLM_SETTINGS.model,
     baseUrl: section.baseUrl,
     apiKey: section.apiKeyIncluded ? section.apiKey : current?.apiKey,
     temperature: section.temperature,

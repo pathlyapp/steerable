@@ -22,7 +22,7 @@ count, which proves the install works. Against a provider:
 ```bash
 STEERABLE_BASE_URL=https://api.deepseek.com \
 STEERABLE_API_KEY=sk-... \
-STEERABLE_MODEL=deepseek-chat \
+STEERABLE_MODEL=deepseek-flash \
 pnpm --filter steerable-example-ts-runtime start
 ```
 

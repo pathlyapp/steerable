@@ -132,7 +132,7 @@ const DEMO_CATALOG_PROVIDERS: CatalogProviderDescriptor[] = [
     apiBaseUrl: 'https://api.deepseek.com/v1',
     envVars: ['DEEPSEEK_API_KEY'],
     wireKind: 'openai-compat',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
   },
   {
     id: 'anthropic',

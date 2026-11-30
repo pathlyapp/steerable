@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionTodoList } from './SessionTodoList';
-import { resolveLatestSessionTodos, type SessionTodo } from './todo-list-model';
+import {
+  resolveLatestSessionTodos,
+  shouldShowComposerTodos,
+  type SessionTodo,
+} from './todo-list-model';
 
 afterEach(cleanup);
 
@@ -96,5 +100,13 @@ describe('SessionTodoList', () => {
     expect(screen.getAllByTestId('todo-progress')[0].textContent).toBe('2/4');
     expect(screen.getByTestId('todo-item-1').getAttribute('data-status')).toBe('completed');
     expect(screen.getByTestId('todo-item-2').getAttribute('data-status')).toBe('in_progress');
+  });
+
+  it('shouldShowComposerTodos keeps incomplete or streaming lists and hides finished lists after turn ends', () => {
+    const done = TODOS.map((todo) => ({ ...todo, status: 'completed' as const }));
+    expect(shouldShowComposerTodos(TODOS, false)).toBe(true);
+    expect(shouldShowComposerTodos(done, true)).toBe(true);
+    expect(shouldShowComposerTodos(done, false)).toBe(false);
+    expect(shouldShowComposerTodos(null, false)).toBe(false);
   });
 });

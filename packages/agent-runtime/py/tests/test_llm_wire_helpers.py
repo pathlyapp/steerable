@@ -78,11 +78,134 @@ def test_openai_decode_tool_calls_handles_invalid_arguments() -> None:
             "id": "x",
             "type": "function",
             "function": {"name": "thing", "arguments": "not-json"},
-        }
+        },
+        {
+            "id": "y",
+            "type": "function",
+            "function": {"name": "zero_arg", "arguments": ""},
+        },
     ]
     decoded = _decode_tool_calls(raw)
     assert decoded is not None
-    assert decoded[0].arguments == {}
+    assert "_steerable_invalid_arguments" in decoded[0].arguments
+    assert decoded[0].arguments["_steerable_invalid_arguments"]["truncated"] is False
+    assert decoded[1].arguments == {}
+
+
+def test_openai_assembler_marks_truncated_arguments_on_finish_reason_length() -> None:
+    asm = _OpenAIToolCallAssembler()
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_trunc",
+                                "function": {
+                                    "name": "local_write_file",
+                                    "arguments": '{"path": "slides/dufu.py", "content": "import zipfile\\n',
+                                },
+                            }
+                        ]
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        }
+    )
+    asm.observe({"choices": [{"delta": {}, "finish_reason": "length"}]})
+    calls = asm.flush()
+    assert len(calls) == 1
+    meta = calls[0].arguments["_steerable_invalid_arguments"]
+    assert meta["truncated"] is True
+    assert meta["finishReason"] == "length"
+    assert meta["targetHint"] == "slides/dufu.py"
+
+    encoded = _encode_message(
+        LLMMessage.text_of("assistant", "", tool_calls=calls)
+    )
+    replayed = json.loads(encoded["tool_calls"][0]["function"]["arguments"])
+    assert replayed == {
+        "_invalidArguments": True,
+        "_truncated": True,
+        "rawChars": meta["rawLength"],
+        "targetHint": "slides/dufu.py",
+    }
+
+
+async def test_approval_rejects_truncated_tool_arguments_before_schema_or_prompt() -> None:
+    from steerable_agent_runtime import (
+        ApprovalExecutor,
+        LoopContext,
+        RouterToolExecutor,
+        ToolRouter,
+    )
+
+    router = ToolRouter()
+
+    async def write_file(path: str, content: str) -> dict[str, str]:
+        return {"written": path}
+
+    router.register(
+        write_file,
+        name="local_write_file",
+        mode="mutating",
+        require_consent=True,
+        schema={
+            "type": "object",
+            "required": ["path", "content"],
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"},
+            },
+        },
+    )
+    prompts: list[str] = []
+
+    class _NeverPromptApprover:
+        async def approve(self, req: object) -> object:
+            prompts.append(str(req))
+            raise AssertionError("truncated tool call must not prompt for approval")
+
+    executor = ApprovalExecutor(
+        RouterToolExecutor(router),
+        _NeverPromptApprover(),  # type: ignore[arg-type]
+    )
+    asm = _OpenAIToolCallAssembler()
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_1",
+                                "function": {
+                                    "name": "local_write_file",
+                                    "arguments": '{"path": "a.py", "content": "unterminated',
+                                },
+                            }
+                        ]
+                    },
+                    "finish_reason": "length",
+                }
+            ]
+        }
+    )
+    (call,) = asm.flush()
+    result = await executor.execute(call, LoopContext())
+    assert result.success is False
+    assert result.effect == "none"
+    assert result.retryable is True
+    assert result.error == "tool_arguments_truncated"
+    assert isinstance(result.data, dict)
+    assert "a.py" in result.data["message"]
+    assert "missing required argument" not in result.data["message"]
+    assert "Do NOT retry the same large tool call" in result.data["message"]
+    assert prompts == []
 
 
 def test_openai_parse_stream_chunk_text_delta() -> None:
