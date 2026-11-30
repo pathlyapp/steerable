@@ -90,8 +90,8 @@ export const GhostTreeRow: Story = {
     summaryClassName: 'font-mono text-[11px] text-[var(--agent-foreground,#111827)]',
     trailingMeta: (
       <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums">
-        <span className="text-emerald-600">+18</span>
-        <span className="text-rose-600">-5</span>
+        <span className="text-emerald-700">+18</span>
+        <span className="text-rose-700">-5</span>
       </span>
     ),
     payload: {
