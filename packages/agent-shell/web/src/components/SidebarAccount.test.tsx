@@ -45,18 +45,19 @@ describe('SidebarAccount', () => {
     expect(screen.queryByTestId('sidebar-account')).toBeNull();
   });
 
-  it('DeepSeek 余额显示总额、赠送和充值', async () => {
+  it('DeepSeek 余额单行展示总额，并在状态点与悬停提示中携带可用与赠送充值明细', async () => {
     render(<SidebarAccount />);
-    expect((await screen.findByTestId('sidebar-account-total')).textContent).toBe('¥110.00');
+    const total = await screen.findByTestId('sidebar-account-total');
+    expect(total.textContent).toBe('¥110.00');
     expect(screen.getByText('DeepSeek')).toBeTruthy();
-    expect(screen.getByText('Available')).toBeTruthy();
-    expect(screen.getByText('Granted ¥10.00 · Topped up ¥100.00')).toBeTruthy();
+    expect(screen.getByLabelText('Available')).toBeTruthy();
+    expect(total.getAttribute('title')).toContain('Granted ¥10.00 · Topped up ¥100.00');
     expect(getLlmAccount).toHaveBeenCalledWith(false);
     fireEvent(window, new Event(LLM_SETTINGS_CHANGED_EVENT));
     await waitFor(() => expect(getLlmAccount).toHaveBeenCalledWith(true));
   });
 
-  it('充值余额等于总余额时不重复显示明细', async () => {
+  it('充值余额等于总余额时不重复拼入明细', async () => {
     getLlmAccount.mockResolvedValue({
       ...READY,
       total: '280.81',
@@ -64,11 +65,12 @@ describe('SidebarAccount', () => {
       toppedUp: '280.81',
     });
     render(<SidebarAccount />);
-    expect((await screen.findByTestId('sidebar-account-total')).textContent).toBe('¥280.81');
-    expect(screen.queryByText('Granted ¥0.00 · Topped up ¥280.81')).toBeNull();
+    const total = await screen.findByTestId('sidebar-account-total');
+    expect(total.textContent).toBe('¥280.81');
+    expect(total.getAttribute('title')).not.toContain('Granted');
   });
 
-  it('Kimi 余额显示代金券和现金', async () => {
+  it('Kimi 余额显示总额并在悬停提示中包含代金券和现金', async () => {
     getLlmAccount.mockResolvedValue({
       status: 'ready',
       provider: 'moonshot',
@@ -80,9 +82,10 @@ describe('SidebarAccount', () => {
       toppedUp: '48',
     });
     render(<SidebarAccount />);
-    expect((await screen.findByTestId('sidebar-account-total')).textContent).toBe('¥49.5');
-    expect(screen.getByText('Available')).toBeTruthy();
-    expect(screen.getByText('Voucher ¥1.5 · Cash ¥48')).toBeTruthy();
+    const total = await screen.findByTestId('sidebar-account-total');
+    expect(total.textContent).toBe('¥49.5');
+    expect(screen.getByLabelText('Available')).toBeTruthy();
+    expect(total.getAttribute('title')).toContain('Voucher ¥1.5 · Cash ¥48');
   });
 
   it('查不到余额时保留厂商名并允许重试', async () => {

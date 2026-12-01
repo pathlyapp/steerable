@@ -307,3 +307,35 @@ export function openRightPanelTab(
   if (existing) return { tabs: current.tabs, activeTabId: existing.id };
   return { tabs: [...current.tabs, requested], activeTabId: requested.id };
 }
+
+/**
+ * Auto-reveal a newly generated turn deliverable:
+ * - Untouched chat (`current === null`): opens the right panel on this deliverable.
+ * - Explicitly collapsed chat (`current.collapsed === true`): stages/updates the tab while keeping it collapsed.
+ * - Open panel on terminal: appends the deliverable tab without stealing terminal focus.
+ * - Open panel on another document: appends/activates the new deliverable tab.
+ */
+export function revealDeliverableRightPanelTab(
+  current: RightPanelTabs | null,
+  requested: RightPanelTabRecord,
+): RightPanelTabs {
+  if (!current) return { tabs: [requested], activeTabId: requested.id };
+  if (current.collapsed) {
+    return (
+      followRightPanelTab(current, requested) ?? {
+        tabs: [requested],
+        activeTabId: requested.id,
+        collapsed: true,
+      }
+    );
+  }
+  const existing = findRightPanelContentTab(current, requested);
+  const tab = existing ?? requested;
+  const tabs = existing ? current.tabs : [...current.tabs, tab];
+  const activeTab = current.tabs.find((item) => item.id === current.activeTabId);
+  const activeTabId = activeTab?.kind === 'terminal' ? activeTab.id : tab.id;
+  if (current.activeTabId === activeTabId && sameRightPanelTabs(current.tabs, tabs)) {
+    return current;
+  }
+  return { tabs, activeTabId };
+}

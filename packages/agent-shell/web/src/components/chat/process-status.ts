@@ -6,7 +6,11 @@
 
 import { t } from '@/i18n';
 import { formatElapsedCompact } from './elapsed';
-import { deriveActionStatusInfo } from './executed-actions-model';
+import {
+  deriveActionStatusInfo,
+  parseImageAction,
+  resolveActionCard,
+} from './executed-actions-model';
 import {
   countProcessReasoning,
   countProcessTools,
@@ -141,6 +145,109 @@ export function processStatusLabel(input: {
   return parts.join(' · ');
 }
 
+type HistoryStageCategory = 'skill' | 'edit' | 'explore' | 'run' | 'image' | 'web';
+
+function classifyHistoryStageAction(raw: unknown): HistoryStageCategory | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as {
+    tool?: unknown;
+    arguments?: unknown;
+    result?: unknown;
+    view?: { card?: 'generic' | 'terminal' | 'diff' | 'search' | 'read' | 'web'; declared?: boolean };
+  };
+  if (typeof candidate.tool !== 'string') return null;
+  const tool = candidate.tool;
+  if (tool === 'load_skill' || tool === 'read_skill' || tool === 'activate_skill') {
+    return 'skill';
+  }
+  if (candidate.arguments && typeof candidate.arguments === 'object') {
+    const pathArg = (candidate.arguments as { path?: unknown; file_path?: unknown }).path
+      ?? (candidate.arguments as { file_path?: unknown }).file_path;
+    if (typeof pathArg === 'string' && /(?:^|[/\\])SKILL\.md$/i.test(pathArg)) {
+      return 'skill';
+    }
+  }
+  if (
+    tool === 'view_image' ||
+    tool === 'render_office_preview' ||
+    parseImageAction({ tool, arguments: candidate.arguments, result: candidate.result }) !== null
+  ) {
+    return 'image';
+  }
+  const info = deriveActionStatusInfo({
+    tool,
+    arguments: candidate.arguments,
+    result: candidate.result,
+  });
+  if (info.classifiedShell) {
+    if (
+      info.classifiedShell.kind === 'search' ||
+      info.classifiedShell.kind === 'list' ||
+      info.classifiedShell.kind === 'read'
+    ) {
+      return 'explore';
+    }
+    return 'run';
+  }
+  const card = resolveActionCard({ tool, view: candidate.view });
+  if (card === 'diff') return 'edit';
+  if (card === 'read' || card === 'search') return 'explore';
+  if (card === 'web') return 'web';
+  if (
+    card === 'terminal' ||
+    tool === 'run_code' ||
+    tool.includes('exec') ||
+    tool.includes('shell') ||
+    tool.includes('snippet')
+  ) {
+    return 'run';
+  }
+  return null;
+}
+
+function categoryLabel(category: HistoryStageCategory): string {
+  switch (category) {
+    case 'skill':
+      return t('used skills');
+    case 'edit':
+      return t('edited files');
+    case 'explore':
+      return t('explored files');
+    case 'run':
+      return t('ran commands');
+    case 'image':
+      return t('viewed images');
+    case 'web':
+      return t('searched the web');
+  }
+}
+
+function summarizeHistoryStageCategories(
+  process: ReadonlyArray<ProcessTimelineBlock<unknown>>,
+): string | null {
+  const counts = new Map<HistoryStageCategory, { count: number; order: number }>();
+  let order = 0;
+  for (const block of process) {
+    if (block.type !== 'tools') continue;
+    for (const raw of block.actions) {
+      const cat = classifyHistoryStageAction(raw);
+      if (!cat) continue;
+      const prev = counts.get(cat);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(cat, { count: 1, order: order++ });
+      }
+    }
+  }
+  if (counts.size === 0) return null;
+  const top = [...counts.entries()]
+    .sort((a, b) => b[1].count - a[1].count || a[1].order - b[1].order)
+    .slice(0, 2)
+    .map(([cat]) => categoryLabel(cat));
+  return top.join(t(', '));
+}
+
 /**
  * Single-line summary for folded prior process steps so only the latest stage
  * (`thinking` / `output` / latest single tool) remains directly visible.
@@ -152,10 +259,13 @@ export function completedHistoryLabel(
   const tools = countProcessTools(process);
   const failedCount = options?.showFailedCount ? countFailedProcessTools(process) : 0;
   const steps = tools > 0 ? tools : countHistoryStages(process);
+  const stageSummary = steps >= 3 ? summarizeHistoryStageCategories(process) : null;
   const base =
     steps === 1
       ? t('Completed 1 step')
-      : t('Completed {count} steps', { count: steps });
+      : stageSummary
+        ? t('Completed {count} steps · {summary}', { count: steps, summary: stageSummary })
+        : t('Completed {count} steps', { count: steps });
   return failedCount > 0 ? `${base} · ${t('{count} failed', { count: failedCount })}` : base;
 }
 

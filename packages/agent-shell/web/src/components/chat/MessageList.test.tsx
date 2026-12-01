@@ -298,3 +298,82 @@ describe('MessageList 继续按钮的作用范围（T-CNT-17）', () => {
     expect(onEditUserMessage).toHaveBeenCalledWith('u2', '补全后的完整问题');
   });
 });
+
+describe('MessageList 回合吸顶任务进度条 (TurnTodoStrip)', () => {
+  it('在当前最新回合的吸顶单条用户消息与合并用户消息组下方无缝挂载折叠任务条，跨回合或全部完成后自动退场', () => {
+    const todoActions = [
+      {
+        tool: 'todo_write',
+        arguments: {
+          todos: [
+            { id: '1', content: '收集杜甫资料', status: 'completed' },
+            { id: '2', content: '生成 PPT 脚本', status: 'in_progress' },
+            { id: '3', content: '校验导出排版', status: 'pending' },
+          ],
+        },
+      },
+    ];
+
+    const singleTurnMessages: ChatMessage[] = [
+      { id: 'u1', role: 'user', content: '生成介绍杜甫的ppt', createdAt: '2026-12-01T06:00:00.000Z' },
+      { id: 'a1', role: 'assistant', content: '正在制作', createdAt: '2026-12-01T06:00:02.000Z' },
+    ];
+
+    const { container, rerender, queryByTestId } = render(
+      <MessageList
+        messages={singleTurnMessages}
+        isStreaming
+        agents={[]}
+        currentAgent={null}
+        currentTurnActions={todoActions}
+      />,
+    );
+
+    const sticky = container.querySelector('.sticky.top-0.z-20');
+    expect(sticky).not.toBeNull();
+    const userBubbleCard = container.querySelector('[data-message-id="u1"] > div > div');
+    expect(userBubbleCard?.className).toContain('rounded-t-agent-lg');
+    expect(userBubbleCard?.className).toContain('rounded-b-none');
+
+    const strip = sticky?.querySelector('[data-testid="session-todo-list"]');
+    expect(strip).not.toBeNull();
+    const stripButton = strip?.querySelector('button');
+    expect(stripButton?.getAttribute('aria-expanded')).toBe('false');
+    expect(strip?.textContent).toContain('生成 PPT 脚本');
+    expect(strip?.textContent).toContain('2/3');
+
+    // 多条连续用户消息合并组（user-group）同样圆角无缝衔接
+    const groupedTurnMessages: ChatMessage[] = [
+      { id: 'u1', role: 'user', content: '生成介绍杜甫的ppt', createdAt: '2026-12-01T06:00:00.000Z' },
+      { id: 'u2', role: 'user', content: '共 10 页深色古风', createdAt: '2026-12-01T06:00:01.000Z' },
+      { id: 'a1', role: 'assistant', content: '正在制作', createdAt: '2026-12-01T06:00:02.000Z' },
+    ];
+    rerender(
+      <MessageList
+        messages={groupedTurnMessages}
+        isStreaming
+        agents={[]}
+        currentAgent={null}
+        currentTurnActions={todoActions}
+      />,
+    );
+    const userGroupCard = container.querySelector('[data-message-role="user-group"] > div > div');
+    expect(userGroupCard?.className).toContain('rounded-t-agent-lg');
+    expect(userGroupCard?.className).toContain('rounded-b-none');
+
+    // 用户发起新一轮提问（u3）后，上一轮未完成的 todo 不会串到新回合，旧回合也不再悬挂条带
+    rerender(
+      <MessageList
+        messages={[
+          ...groupedTurnMessages,
+          { id: 'u3', role: 'user', content: '再加一页年表', createdAt: '2026-12-01T06:02:00.000Z' },
+        ]}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+        executedActionsByMessageId={{ a1: todoActions }}
+      />,
+    );
+    expect(queryByTestId('session-todo-list')).toBeNull();
+  });
+});

@@ -102,8 +102,9 @@ describe('ContextUsagePill (Phase 10 R3 / P2-02)', () => {
     );
 
     const pill = await screen.findByTestId('context-usage-pill');
-    // Low pressure (<70%) shows compact percentage only, never 4.6M · 100%
-    expect(pill.textContent?.trim()).toBe('25%');
+    // Low pressure (<50%) hides inline percentage text, keeping ring + accessible label
+    expect(pill.textContent?.trim()).toBe('');
+    expect(pill.getAttribute('aria-label')).toContain('25%');
     expect(pill.className).toContain('border-transparent');
 
     fireEvent.click(pill);
@@ -111,5 +112,37 @@ describe('ContextUsagePill (Phase 10 R3 / P2-02)', () => {
     expect(popover.textContent).toContain('32k / 128k (25%)');
     // Cache hit rate uses single-window denominator (28.8k / 32k = 90%), not 28.8k / 4.6M (1%)
     expect(popover.textContent).toContain('90%');
+    expect(screen.queryByTestId('context-byte-dominant-hint')).toBeNull();
+  });
+
+  it('T-WEB-07 renders byte-dominant attachment/image hint in popover when bytes far exceed token ratio', async () => {
+    getChatContextStatusMock.mockResolvedValue({
+      chatId: 'chat-img',
+      recordId: 'chat-img',
+      estimatedTokens: 32_000,
+      maxContextTokens: 128_000,
+      estimatedBytes: 3_565_158,
+      maxRequestBytes: 4_194_304,
+      promptTokens: 32_000,
+      cachedPromptTokens: 16_000,
+      cacheCreationTokens: 0,
+      compactionCount: 0,
+      compactionEpoch: 0,
+    });
+
+    render(
+      <ContextUsagePill
+        chatId="chat-img"
+        messageCount={10}
+        isStreaming={false}
+      />,
+    );
+
+    const pill = await screen.findByTestId('context-usage-pill');
+    await waitFor(() => expect(pill.textContent).toContain('3.4 MB · 85%'));
+
+    fireEvent.click(pill);
+    const hint = await screen.findByTestId('context-byte-dominant-hint');
+    expect(hint.textContent).toBe('Primarily used by embedded images or attachments.');
   });
 });

@@ -773,7 +773,9 @@ describe('TurnProcessGroup', () => {
     expect(processToggle().textContent).toBe('Worked for 25s');
 
     fireEvent.click(processToggle());
-    expect(screen.getByTestId('turn-history-fold').textContent).toBe('Completed 5 steps');
+    expect(screen.getByTestId('turn-history-fold').textContent).toBe(
+      'Completed 5 steps · ran commands, viewed images',
+    );
     // Only the latest stage (收尾更新 + single todo_write) is directly visible
     expect(screen.getAllByTestId('tools-flow').map((el) => el.textContent)).toEqual([
       'todo_write',
@@ -839,6 +841,35 @@ describe('TurnProcessGroup', () => {
     expect(screen.getByTestId('turn-history-fold').textContent).toBe('Completed 1 step');
     expect(screen.getAllByTestId('tools-flow').map((el) => el.textContent)).toEqual([
       'ask_user',
+    ]);
+
+    cleanup();
+    // 同一批工具同时含实质文件动作与收尾 todo_write 时，焦点保留实质工具而非被 todo_write 抢走
+    renderGroup({
+      isStreaming: true,
+      blocks: [
+        {
+          type: 'tools',
+          actions: [
+            {
+              tool: 'local_write_file',
+              arguments: { path: 'build_dufu_ppt.py' },
+              result: { success: true },
+            },
+            {
+              tool: 'todo_write',
+              arguments: {
+                todos: [{ id: '1', content: '编写脚本', status: 'completed' }],
+              },
+              result: { success: true },
+            },
+          ],
+        },
+      ],
+    });
+    expect(screen.getByTestId('turn-history-fold').textContent).toBe('Completed 1 step');
+    expect(screen.getAllByTestId('tools-flow').map((el) => el.textContent)).toEqual([
+      'local_write_file',
     ]);
   });
 });

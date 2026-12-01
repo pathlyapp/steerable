@@ -24,8 +24,6 @@ import type { TurnFailureCardProps } from './TurnFailureCard';
 import type { LlmSpeedSnapshot } from './process-status';
 import { ComposerStatusStack } from './composer-status-stack';
 import { t } from '@/i18n';
-import { SessionTodoList } from './SessionTodoList';
-import { resolveLatestSessionTodos, shouldShowComposerTodos } from './todo-list-model';
 import { SessionOrchestrationFlow } from './SessionOrchestrationFlow';
 import { resolveLatestSessionOrchestrationFlow } from './orchestration-flow-model';
 import {
@@ -370,24 +368,6 @@ export function LocalChatPanel({
     selectedAgentId,
   ]);
 
-  const sessionTodos = useMemo(
-    () =>
-      resolveLatestSessionTodos({
-        messages,
-        executedActionsByMessageId,
-        currentTurnActions,
-        timelineByMessageId,
-        currentTurnTimeline,
-      }),
-    [
-      messages,
-      executedActionsByMessageId,
-      currentTurnActions,
-      timelineByMessageId,
-      currentTurnTimeline,
-    ],
-  );
-
   const sessionOrchestrationFlow = useMemo(
     () =>
       resolveLatestSessionOrchestrationFlow({
@@ -485,22 +465,17 @@ export function LocalChatPanel({
         selectedAgentId={selectedAgentId}
         onSelectAgent={onSelectAgent}
         onOpenSettings={onOpenSettings}
-        toolbarExtras={inputToolbarExtras}
+        layoutVariant={showEmptyHero ? 'hero' : 'chat'}
+        toolbarTrailing={inputToolbarExtras}
         leadingChrome={inputLeadingChrome}
         trailingChrome={
-          sessionOrchestrationFlow ||
-          shouldShowComposerTodos(sessionTodos, isStreaming) ? (
+          sessionOrchestrationFlow ? (
             <ComposerStatusStack>
-              {sessionOrchestrationFlow ? (
-                <SessionOrchestrationFlow
-                  flow={sessionOrchestrationFlow}
-                  chatId={chatId}
-                  onInspectTask={onInspectTask}
-                />
-              ) : null}
-              {shouldShowComposerTodos(sessionTodos, isStreaming) ? (
-                <SessionTodoList todos={sessionTodos} />
-              ) : null}
+              <SessionOrchestrationFlow
+                flow={sessionOrchestrationFlow}
+                chatId={chatId}
+                onInspectTask={onInspectTask}
+              />
             </ComposerStatusStack>
           ) : undefined
         }

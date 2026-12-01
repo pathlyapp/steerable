@@ -1169,19 +1169,126 @@ describe('ChatInput Shift+Enter newline & Chinese IME Enter guard (#25)', () => 
     const { rerender } = render(<Harness streaming={false} />);
     const editor = screen.getByTestId('chat-composer');
     editor.focus();
-    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByTestId('mode-agent')).toBeNull();
+    expect(screen.getByTestId('mode-plan').getAttribute('role')).toBe('switch');
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('false');
 
     fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
     expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
 
     fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
-    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('false');
 
     rerender(<Harness streaming={true} />);
     const planBtn = screen.getByTestId('mode-plan') as HTMLButtonElement;
     expect(planBtn.disabled).toBe(false);
     fireEvent.click(planBtn);
     expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('R4 & R5: layoutVariant="hero" renders lower tray while layoutVariant="chat" collapses single default agent meta row and splits [+] left / [Plan + Model + Send] right', () => {
+    const primaryAgent = {
+      id: 'local-assistant',
+      slug: 'local-assistant',
+      name: '本地助手',
+      icon: null,
+      color: '#4f46e5',
+      description: null,
+      rolePrompt: null,
+      isBuiltin: true,
+    };
+    const secondaryAgent = {
+      ...primaryAgent,
+      id: 'researcher',
+      slug: 'researcher',
+      name: '研究员',
+      isBuiltin: false,
+    };
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <ChatInput
+          layoutVariant="hero"
+          value=""
+          onChange={vi.fn()}
+          onSubmit={vi.fn()}
+          mode="agent"
+          onModeChange={vi.fn()}
+          execPolicy="workspace"
+          onExecPolicyChange={vi.fn()}
+          currentAgent={primaryAgent}
+          selectedAgentId={primaryAgent.id}
+          agents={[primaryAgent, secondaryAgent]}
+          onSelectAgent={vi.fn()}
+          leadingChrome={<button type="button">选择项目</button>}
+          toolbarTrailing={<button type="button">选择模型</button>}
+        />
+      </MemoryRouter>,
+    );
+
+    const heroTray = screen.getByTestId('composer-hero-tray');
+    expect(heroTray.contains(screen.getByRole('button', { name: '选择项目' }))).toBe(true);
+    expect(heroTray.contains(screen.getByTestId('exec-policy-picker'))).toBe(true);
+    expect(heroTray.contains(screen.getByTestId('agent-select'))).toBe(true);
+    expect(screen.queryByTestId('composer-meta-row')).toBeNull();
+
+    // Chat 态：默认主 Agent 折叠顶部 meta 行，左侧 [+] + 权限 + 项目，右侧 Plan + 模型 + 发送
+    rerender(
+      <MemoryRouter>
+        <ChatInput
+          layoutVariant="chat"
+          value=""
+          onChange={vi.fn()}
+          onSubmit={vi.fn()}
+          mode="agent"
+          onModeChange={vi.fn()}
+          execPolicy="workspace"
+          onExecPolicyChange={vi.fn()}
+          currentAgent={primaryAgent}
+          selectedAgentId={primaryAgent.id}
+          agents={[primaryAgent, secondaryAgent]}
+          onSelectAgent={vi.fn()}
+          leadingChrome={<button type="button">选择项目</button>}
+          toolbarTrailing={<button type="button">选择模型</button>}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByTestId('composer-hero-tray')).toBeNull();
+    expect(screen.queryByTestId('composer-meta-row')).toBeNull();
+    const attach = screen.getByTestId('chat-attach');
+    const policy = screen.getByTestId('exec-policy-picker');
+    const plan = screen.getByTestId('mode-plan');
+    const model = screen.getByRole('button', { name: '选择模型' });
+    expect(
+      attach.compareDocumentPosition(policy) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      policy.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      plan.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // 切换到非默认专家时恢复顶部专家胶囊行
+    rerender(
+      <MemoryRouter>
+        <ChatInput
+          layoutVariant="chat"
+          value=""
+          onChange={vi.fn()}
+          onSubmit={vi.fn()}
+          mode="agent"
+          onModeChange={vi.fn()}
+          currentAgent={secondaryAgent}
+          selectedAgentId={secondaryAgent.id}
+          agents={[primaryAgent, secondaryAgent]}
+          onSelectAgent={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('composer-meta-row')).toBeTruthy();
+    expect(screen.getByTestId('agent-select')).toBeTruthy();
   });
 
   it('T-WEB-04: /plan slash suggestion switches mode and clears trigger text without inserting skill chip', async () => {

@@ -96,18 +96,44 @@ export function SidebarAccount() {
     : account.available === false
       ? t('Unavailable')
       : null;
+  const tooltip = [t('Account balance'), availableLabel, detail].filter(Boolean).join(' · ');
 
   return (
     <div
       data-testid="sidebar-account"
-      className="mb-1.5 px-1 py-1"
+      className="mb-0.5 flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-agent-muted-foreground"
       aria-label={t('Account balance')}
     >
-      <div className="flex items-center gap-1.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-agent-foreground">
-          <LuGauge className="h-3 w-3 shrink-0 text-agent-muted-foreground" />
-          <span className="truncate font-medium">{account.label}</span>
-        </div>
+      <LuGauge className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+      <span className="min-w-0 truncate">{account.label}</span>
+      {account.status === 'ready' && availableLabel ? (
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${account.available ? 'bg-emerald-500' : 'bg-amber-500'}`}
+          title={availableLabel}
+          aria-label={availableLabel}
+        />
+      ) : null}
+      <div className="ml-auto flex min-w-0 items-center gap-1">
+        {account.status === 'ready' && account.total ? (
+          <span
+            data-testid="sidebar-account-total"
+            title={tooltip}
+            className={`shrink-0 font-medium tabular-nums ${
+              account.available === false
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-agent-foreground'
+            }`}
+          >
+            {formatMoney(account.total, account.currency)}
+          </span>
+        ) : (
+          <span
+            className="truncate text-[11px] text-agent-muted-foreground"
+            title={t('Balance unavailable')}
+          >
+            {t('Balance unavailable')}
+          </span>
+        )}
         <button
           type="button"
           data-testid="sidebar-account-refresh"
@@ -115,7 +141,7 @@ export function SidebarAccount() {
           aria-label={t('Refresh balance')}
           disabled={refreshing}
           onClick={() => void load(true)}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground/70 transition-colors hover:bg-agent-foreground/10 hover:text-agent-foreground disabled:opacity-50"
+          className="-mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground/70 transition-colors hover:bg-agent-foreground/10 hover:text-agent-foreground disabled:opacity-50"
         >
           {refreshing ? (
             <LuLoaderCircle className="h-3 w-3 animate-spin" />
@@ -124,40 +150,6 @@ export function SidebarAccount() {
           )}
         </button>
       </div>
-      {account.status === 'ready' && account.total ? (
-        <>
-          <div className="mt-1.5 flex items-center justify-between gap-1.5 text-xs">
-            <span className="shrink-0 text-agent-foreground" title={t('Account balance')}>
-              {t('Balance')}
-            </span>
-            <div className="flex min-w-0 items-center justify-end gap-1">
-              <span
-                data-testid="sidebar-account-total"
-                className="shrink-0 font-medium tabular-nums text-agent-foreground"
-              >
-                {formatMoney(account.total, account.currency)}
-              </span>
-              {availableLabel ? (
-                <span
-                  className={`min-w-0 truncate text-[10px] ${account.available ? 'text-emerald-600' : 'text-amber-600'}`}
-                >
-                  {availableLabel}
-                </span>
-              ) : null}
-            </div>
-          </div>
-          {detail ? (
-            <p
-              className="mt-1 truncate text-[9px] leading-none text-agent-muted-foreground"
-              title={detail}
-            >
-              {detail}
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <p className="mt-1 text-[10px] text-agent-muted-foreground">{t('Balance unavailable')}</p>
-      )}
     </div>
   );
 }

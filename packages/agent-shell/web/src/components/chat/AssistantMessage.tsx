@@ -37,7 +37,7 @@ import { TurnProcessGroup } from './TurnProcessGroup';
 import { TurnFilesCard } from './TurnFilesCard';
 import type { TurnFile } from './turn-files';
 import type { TurnUsage } from './turn-usage';
-import { stripNextStepsTags } from './next-steps-tags';
+import { omitNextStepsBlocks, stripNextStepsTags } from './next-steps-tags';
 import {
   formatTokenSpeed,
   llmRequestElapsedMs,
@@ -175,6 +175,12 @@ interface AssistantMessageProps {
   /** R7：子代理面板的「继续」/「停止」。 */
   onContinueChild?: (childId: string, recordId: string) => void;
   onStopChild?: (childId: string) => void;
+  /**
+   * True when follow-up suggestion chips are rendered below this message
+   * (or while streaming the tail turn), omitting `[next_steps]...[/next_steps]`
+   * from inline Markdown so suggestions are not shown twice.
+   */
+  hideInlineNextSteps?: boolean;
 }
 
 function agentInitial(name: string): string {
@@ -492,6 +498,7 @@ export function AssistantMessage({
   onInspectTask,
   onContinueChild,
   onStopChild,
+  hideInlineNextSteps = false,
 }: AssistantMessageProps) {
   const content = message.content || '';
   const failure = readTurnFailure(message, content);
@@ -500,8 +507,14 @@ export function AssistantMessage({
   const continued = readContinued(message);
   // live 错误文本（"[stream error] ..."）不当正文渲染；落库的失败回合可能
   // 留有部分正文，此时正文与错误气泡都展示。
-  const displayContent = failure?.contentIsError ? '' : content;
-  const { copied, copy } = useCopy(stripNextStepsTags(content));
+  const rawDisplayContent = failure?.contentIsError ? '' : content;
+  const displayContent = hideInlineNextSteps
+    ? omitNextStepsBlocks(rawDisplayContent)
+    : rawDisplayContent;
+  const copySource = hideInlineNextSteps
+    ? omitNextStepsBlocks(content)
+    : stripNextStepsTags(content);
+  const { copied, copy } = useCopy(copySource);
   const [regenerating, setRegenerating] = useState(false);
   const [regenerateError, setRegenerateError] = useState<string | null>(null);
   const persistedAgentId =
@@ -515,7 +528,15 @@ export function AssistantMessage({
   // while it's actively streaming and hasn't flushed agentId to the DB yet.
   const displayAgent = persistedAgent ?? (isStreaming ? currentAgent : null);
   const useTimeline = timeline !== undefined;
-  const blocks = timeline ?? [];
+  const rawBlocks = timeline ?? [];
+  const blocks: TurnBlock[] = hideInlineNextSteps
+    ? rawBlocks.flatMap<TurnBlock>((block) => {
+        if (block.type !== 'text') return [block];
+        const cleaned = omitNextStepsBlocks(block.content);
+        if (!cleaned.trim() && rawBlocks.length > 1) return [];
+        return [{ ...block, content: cleaned }];
+      })
+    : rawBlocks;
   const toolActions = [
     ...(executedActions ?? []),
     ...blocks.flatMap((block) => (block.type === 'tools' ? block.actions : [])),

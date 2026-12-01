@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Outlet, useParams } from 'react-router-dom';
-import { LuPanelLeftOpen } from 'react-icons/lu';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { LuBlocks, LuPanelLeftOpen, LuSettings, LuSquarePen } from 'react-icons/lu';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { TerminalPanel } from '@/components/TerminalPanel';
 import { RightPanelTabBar } from '@/layouts/RightPanelTabBar';
@@ -24,7 +24,12 @@ import {
   useChatsAndAgents,
   type UseChatsAndAgentsResult,
 } from '@/hooks/useChatsAndAgents';
-import { hostToolChrome, sanitizeRightPanelKind, settingsChrome } from '@/lib/host-tools';
+import {
+  hasGeneralSettingsChrome,
+  hostToolChrome,
+  sanitizeRightPanelKind,
+  settingsChrome,
+} from '@/lib/host-tools';
 import { t } from '@/i18n';
 import { BRAND_NAME } from '@/brand';
 import { chatWindowTitle } from '@/lib/chat-row-keys';
@@ -36,6 +41,7 @@ import {
   followRightPanelTab,
   openRightPanelTab,
   parseRightPanelMap,
+  revealDeliverableRightPanelTab,
   revealRightPanelTab,
   serializeRightPanelMap,
   shouldMountRightPanelTab,
@@ -49,6 +55,7 @@ import {
   parseLegacyChatSlotTabId,
   subscribeChatSlotFollows,
   subscribeChatSlotRequests,
+  subscribeChatSlotReveals,
   type ChatSlotRequest,
 } from '@/layouts/request-chat-slot';
 
@@ -95,7 +102,7 @@ export type { RightPanelMap, RightPanelTabs };
  */
 const SIDEBAR_WIDTH_KEY = 'deeppath.agent.sidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'deeppath.agent.sidebarCollapsed';
-const DEFAULT_SIDEBAR_WIDTH = 200;
+const DEFAULT_SIDEBAR_WIDTH = 224;
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 420;
 
@@ -141,12 +148,18 @@ export type AgentOutletContext = UseChatsAndAgentsResult & {
   rightPanel: RightPanelState;
   /** 当前会话已经打开且正在显示的标签，顺序与标签条一致。 */
   openPanelIds: readonly string[];
+  /** 右侧整栏收起或尚未打开时，当前会话后台待预览的标签数。 */
+  hiddenPanelCount: number;
+  /** 右侧整栏收起时待预览的激活标签标题。 */
+  hiddenPanelTitle: string | null;
   /** 标题栏开关：整栏收着或空着时打开。 */
   onOpenRightPanel: () => void;
 };
 
 function AgentLayoutContent() {
   const data = useChatsAndAgents();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { chatId } = useParams<{ chatId?: string }>();
   const currentChatTitle = chatId
     ? data.chats.find((chat) => chat.id === chatId)?.title
@@ -406,6 +419,10 @@ function AgentLayoutContent() {
   const [rightPanelMap, setRightPanelMap] = useState<RightPanelMap>(() =>
     readRightPanelMap(),
   );
+  const [stagedTabsByChatId, setStagedTabsByChatId] = useState<
+    Record<string, RightPanelTabRecord>
+  >({});
+  const stagedTabRef = useRef<RightPanelTabRecord | null>(null);
 
   // 切换会话时重新读取映射（迁移老 key / 多窗口写入）。
   useEffect(() => {
@@ -413,10 +430,21 @@ function AgentLayoutContent() {
   }, [readRightPanelMap]);
 
   const panelEntry: RightPanelTabs | null = chatId ? rightPanelMap[chatId] ?? null : null;
+  const stagedTab: RightPanelTabRecord | null = chatId ? stagedTabsByChatId[chatId] ?? null : null;
+  stagedTabRef.current = stagedTab;
   const panelOpen = panelEntry !== null && panelEntry.collapsed !== true;
   const activePanelTab = panelOpen
     ? panelEntry.tabs.find((tab) => tab.id === panelEntry.activeTabId) ?? null
     : null;
+  const hiddenActiveTab = !panelOpen
+    ? (panelEntry?.tabs.find((tab) => tab.id === panelEntry.activeTabId)
+        ?? panelEntry?.tabs[0]
+        ?? stagedTab)
+    : null;
+  const hiddenPanelCount = !panelOpen
+    ? (panelEntry && panelEntry.tabs.length > 0 ? panelEntry.tabs.length : stagedTab ? 1 : 0)
+    : 0;
+  const hiddenPanelTitle = hiddenActiveTab?.title ?? null;
   const rightPanel: RightPanelState = activePanelTab?.kind ?? null;
   const openPanelIds = panelOpen
     ? [...new Set(panelEntry.tabs.map((tab) => tab.kind))]
@@ -511,11 +539,16 @@ function AgentLayoutContent() {
       applyPanelEntry(expandRightPanel(current));
       return;
     }
+    if (stagedTabRef.current) {
+      setInspectedTask(null);
+      applyPanelEntry(openRightPanelTab(null, stagedTabRef.current));
+      return;
+    }
     const first = packChatSlots[0]?.slotId ?? sanitizeRightPanelKind('terminal');
     if (!first) return;
     setInspectedTask(null);
     openPanelKind(first);
-  }, [openPanelKind, packChatSlots]);
+  }, [applyPanelEntry, openPanelKind, packChatSlots]);
 
   const collapseRightSide = useCallback(() => {
     const current = panelEntryRef.current;
@@ -639,14 +672,43 @@ function AgentLayoutContent() {
   // 交付文件点击要打开对应栏位。菜单按钮不在文档里时也能切过去。
   useEffect(() => subscribeChatSlotRequests(openPanelTab), [openPanelTab]);
 
+  // 本会话活跃回合新产出主交付物时，自动展开右侧预览（若用户曾主动收起则保持收起并点亮角标）。
+  useEffect(() => subscribeChatSlotReveals((request) => {
+    const tab = tabForRequest(request);
+    if (!tab || tab.kind === 'terminal') return;
+    const current = panelEntryRef.current;
+    const next = revealDeliverableRightPanelTab(current, tab);
+    if (next === current) return;
+    if (!next.collapsed && current === null) setInspectedTask(null);
+    applyPanelEntry(next);
+  }), [applyPanelEntry, tabForRequest]);
+
   // 对话滚动或新产物换右侧正在看的文件。关着的栏不弹出，终端不被抢走。
   useEffect(() => subscribeChatSlotFollows((request) => {
     const tab = tabForRequest(request);
     if (!tab || tab.kind === 'terminal') return;
-    const next = followRightPanelTab(panelEntryRef.current, tab);
-    if (!next || next === panelEntryRef.current) return;
+    const current = panelEntryRef.current;
+    if (current === null) {
+      if (chatId) {
+        setStagedTabsByChatId((prev) => {
+          const existing = prev[chatId];
+          if (
+            existing
+            && existing.kind === tab.kind
+            && existing.contentId === tab.contentId
+            && existing.title === tab.title
+          ) {
+            return prev;
+          }
+          return { ...prev, [chatId]: tab };
+        });
+      }
+      return;
+    }
+    const next = followRightPanelTab(current, tab);
+    if (!next || next === current) return;
     applyPanelEntry(next);
-  }), [applyPanelEntry, tabForRequest]);
+  }), [applyPanelEntry, chatId, tabForRequest]);
 
   // Same drag ergonomics as the sidebar handle, mirrored: the terminal's
   // right edge is pinned to the window's right padding (p-1.5 = 6px), so the
@@ -728,10 +790,56 @@ function AgentLayoutContent() {
     ? []
     : (activeApp?.hiddenNavItems ?? []);
 
+  const hiddenSet = useMemo(() => new Set(hiddenNavItems), [hiddenNavItems]);
+  const pluginsAvailable =
+    (!hiddenSet.has('agents') && settingsChrome('agents')) ||
+    (!hiddenSet.has('skills') && settingsChrome('skills')) ||
+    (!hiddenSet.has('mcp') && settingsChrome('mcp')) ||
+    (!(hiddenSet.has('agents') && hiddenSet.has('skills') && hiddenSet.has('mcp')) &&
+      settingsChrome('web-search'));
+  const onSettingsPage = location.pathname === '/settings';
+  const settingsSection = useMemo(
+    () => new URLSearchParams(location.search).get('section'),
+    [location.search],
+  );
+  const onPluginsSettings =
+    pluginsAvailable &&
+    onSettingsPage &&
+    (settingsSection === 'plugins' ||
+      settingsSection === 'agents' ||
+      settingsSection === 'skills' ||
+      settingsSection === 'mcp');
+  const onGeneralSettings = onSettingsPage && !onPluginsSettings;
+  const onNewChatHome = !chatId && !onSettingsPage;
+
+  // 收起侧边栏时 AgentSidebar 未挂载，由外层补接菜单 Cmd+N 及全局 Cmd/Ctrl+Shift+O。
+  useEffect(() => {
+    if (!sidebarCollapsed) return;
+    const bridge = getHostBridge();
+    if (!bridge?.onMenuNewChat) return;
+    bridge.onMenuNewChat(() => {
+      navigate('/agent');
+    });
+    return () => {
+      bridge.offMenuNewChat?.();
+    };
+  }, [sidebarCollapsed, navigate]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'o') {
+        event.preventDefault();
+        navigate('/agent');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigate]);
+
   return (
     <div className="relative flex h-full w-full bg-agent-muted/30">
       {sidebarCollapsed ? (
-        // 收起态：窄 rail 只放展开按钮。新建对话仍可用 Cmd+N / 菜单触发。
+        // 收起态：窄 rail 提供展开、新对话、插件与底部设置快捷入口。
         <div className="flex h-full w-10 flex-shrink-0 flex-col items-center border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
           <div className="flex h-11 w-full items-center justify-center">
             <button
@@ -744,6 +852,59 @@ function AgentLayoutContent() {
               <LuPanelLeftOpen className="h-3.5 w-3.5" />
             </button>
           </div>
+          <div className="flex flex-col items-center gap-0.5 pb-1">
+            <button
+              type="button"
+              data-testid="sidebar-rail-new-chat"
+              onClick={() => navigate('/agent')}
+              className={[
+                'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+                onNewChatHome
+                  ? 'bg-agent-foreground/10 text-agent-foreground'
+                  : 'text-agent-foreground/85 hover:bg-agent-foreground/5 hover:text-agent-foreground',
+              ].join(' ')}
+              title={t('Start a new chat')}
+              aria-label={t('Start a new chat')}
+            >
+              <LuSquarePen className="h-3.5 w-3.5" />
+            </button>
+            {pluginsAvailable && (
+              <button
+                type="button"
+                data-testid="sidebar-rail-plugins"
+                onClick={() => navigate('/settings?section=plugins')}
+                className={[
+                  'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+                  onPluginsSettings
+                    ? 'bg-agent-foreground/10 text-agent-foreground'
+                    : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+                ].join(' ')}
+                title={t('Plugins')}
+                aria-label={t('Plugins')}
+              >
+                <LuBlocks className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {hasGeneralSettingsChrome() && (
+            <div className="mt-auto flex w-full flex-col items-center border-t border-agent-border/40 py-1.5">
+              <button
+                type="button"
+                data-testid="sidebar-rail-settings"
+                onClick={() => navigate('/settings')}
+                className={[
+                  'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+                  onGeneralSettings
+                    ? 'bg-agent-foreground/10 text-agent-foreground'
+                    : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+                ].join(' ')}
+                title={t('Settings')}
+                aria-label={t('Settings')}
+              >
+                <LuSettings className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -792,6 +953,8 @@ function AgentLayoutContent() {
                   chatSlots: packChatSlots,
                   rightPanel,
                   openPanelIds,
+                  hiddenPanelCount,
+                  hiddenPanelTitle,
                   onOpenRightPanel: expandRightSide,
                 } satisfies AgentOutletContext}
               />

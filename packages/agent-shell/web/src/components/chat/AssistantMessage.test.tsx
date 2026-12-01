@@ -424,4 +424,32 @@ describe('AssistantMessage 失败与停止', () => {
     expect(details.textContent).not.toContain('Not classified');
     expect(details.textContent).toContain('trace-413-live');
   });
+
+  it('T-WEB-05: hideInlineNextSteps 为真时正文整块剥离 [next_steps]，历史消息则保留文本', () => {
+    const bodyWithSuggestions =
+      '交付物已完成，共 12 页。\n\n[next_steps]\n- 增加演讲逐字稿\n- 导出 PDF 版本\n[/next_steps]';
+    const { rerender } = render(
+      <AssistantMessage
+        message={{ ...MESSAGE, content: bodyWithSuggestions } as ChatMessage}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+        hideInlineNextSteps
+      />,
+    );
+    expect(screen.getByText('交付物已完成，共 12 页。')).toBeTruthy();
+    expect(screen.queryByText('增加演讲逐字稿')).toBeNull();
+    expect(screen.queryByText('导出 PDF 版本')).toBeNull();
+
+    rerender(
+      <AssistantMessage
+        message={{ ...MESSAGE, content: bodyWithSuggestions } as ChatMessage}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+        hideInlineNextSteps={false}
+      />,
+    );
+    expect(screen.getByText('增加演讲逐字稿')).toBeTruthy();
+  });
 });

@@ -183,6 +183,8 @@ function makeCtx(overrides: Partial<AgentOutletContext> = {}): AgentOutletContex
     chatSlots: [],
     rightPanel: null,
     openPanelIds: [],
+    hiddenPanelCount: 0,
+    hiddenPanelTitle: null,
     onOpenRightPanel: vi.fn(),
     ...overrides,
   };
@@ -876,7 +878,7 @@ describe('AgentPage plan 模式操作条', () => {
       ),
     );
     await waitFor(() => expect(screen.queryByTestId('plan-execute')).toBeNull());
-    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('false');
   });
 
   it('T-WEB-07: 点击「新对话执行」创建干净会话并以 Agent 模式发送已审批计划正文', async () => {
@@ -962,13 +964,13 @@ describe('AgentPage plan 模式操作条', () => {
     // 新对话落地页默认回到 Agent 模式，不被 chat-1 的 Plan 污染
     const home = renderPage('/agent', ctx);
     await screen.findByRole('textbox');
-    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('false');
     home.unmount();
 
     // 另一个历史会话 chat-2 同样保持 Agent 模式
     const second = renderPage('/agent/chat-2', ctx);
     await screen.findByRole('textbox');
-    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('false');
     second.unmount();
 
     // 切回 chat-1（且模拟历史水合返回已落库的 <proposed_plan>）：恢复 Plan 模式与可执行操作栏
@@ -1005,7 +1007,7 @@ describe('AgentPage plan 模式操作条', () => {
   it('T-WEB-04: 输入 /plan <任务> 自动切入 Plan 模式并剥离斜杠前缀下发本轮规划请求', async () => {
     renderPage('/agent/chat-1', makeCtx());
     await screen.findByRole('textbox');
-    expect(screen.getByTestId('mode-agent').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('false');
 
     await typeComposer('/plan 梳理数据库迁移步骤');
     pressEnter();

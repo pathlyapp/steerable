@@ -181,6 +181,11 @@ export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
   const resolvedSummaryTitle = summaryTitle ?? (payload.summary ? payload.summary : undefined);
   const isQuietSucceeded = quietSuccess && status === 'succeeded';
   const hideStatusWord = (compactStatus || quietSuccess) && status === 'succeeded';
+  const statusLabel = mergedLabels[status];
+  const titleText = typeof title === 'string' ? title.trim() : '';
+  const titleAlreadyHasStatus =
+    titleText.length > 0 &&
+    (titleText.includes(statusLabel) || /\bdone$/i.test(titleText));
   const hasTrailingMeta = trailingMeta !== undefined && trailingMeta !== null && trailingMeta !== false;
   const buttonInteractiveClass = isGhost ? `${INTERACTIVE_BUTTON} rounded-md` : INTERACTIVE_BUTTON;
   const rowHorizontalPad = isGhost ? 'pl-1.5 pr-2' : 'pl-2.5 pr-2.5';
@@ -220,7 +225,7 @@ export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
         </span>
       ) : null}
       {isQuietSucceeded && !note ? (
-        <span className="sr-only">{mergedLabels.succeeded}</span>
+        titleAlreadyHasStatus ? null : <span className="sr-only">{mergedLabels.succeeded}</span>
       ) : (
         <span
           className={`${
@@ -228,9 +233,11 @@ export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
           }inline-flex shrink-0 items-center gap-1 whitespace-nowrap`}
         >
           {!isQuietSucceeded && <StatusIcon status={status} />}
-          <span className={hideStatusWord ? 'sr-only' : STATUS_TONE[status]}>
-            {mergedLabels[status]}
-          </span>
+          {!(hideStatusWord && titleAlreadyHasStatus) && (
+            <span className={hideStatusWord ? 'sr-only' : STATUS_TONE[status]}>
+              {statusLabel}
+            </span>
+          )}
           {!isQuietSucceeded && duration && (
             <span className="tabular-nums text-[var(--agent-muted-foreground,#4b5563)]">
               {hideStatusWord ? duration : `· ${duration}`}

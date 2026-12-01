@@ -91,6 +91,8 @@ import {
   LuGitBranch,
   LuCircleHelp,
   LuTerminal,
+  LuSearch,
+  LuX,
 } from "react-icons/lu";
 import { RiPushpin2Fill, RiPushpin2Line } from "react-icons/ri";
 import { parseChatTitle } from "@/lib/chat-title";
@@ -483,11 +485,35 @@ export function AgentSidebar({
   } = data;
 
   const [isMac, setIsMac] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const normalizedSearchQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedSearchQuery.length > 0;
+  const isDesktopApp =
+    typeof window !== "undefined" &&
+    (window.__TAURI_INTERNALS__ != null || window.steerableHost != null);
 
   useEffect(() => {
     if (typeof navigator !== "undefined") {
       setIsMac(/Mac|iPod|iPhone|iPad/.test(navigator.platform));
     }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   const [pendingDeleteChat, setPendingDeleteChat] = useState<{
     id: string;
@@ -969,9 +995,27 @@ export function AgentSidebar({
   }, [projects, normalizedChats, showProjectsChrome]);
 
   const pinnedChats = useMemo(
-    () => normalizedChats.filter((c) => c.isPinned),
-    [normalizedChats],
+    () =>
+      normalizedChats.filter(
+        (c) =>
+          c.isPinned &&
+          (!isSearching || c.title.toLowerCase().includes(normalizedSearchQuery)),
+      ),
+    [normalizedChats, isSearching, normalizedSearchQuery],
   );
+
+  const visibleProjectGroups = useMemo(() => {
+    if (!isSearching) return projectGroups;
+    return projectGroups.flatMap(({ project, items }) => {
+      if (project.name.toLowerCase().includes(normalizedSearchQuery)) {
+        return [{ project, items }];
+      }
+      const matched = items.filter((c) =>
+        c.title.toLowerCase().includes(normalizedSearchQuery),
+      );
+      return matched.length > 0 ? [{ project, items: matched }] : [];
+    });
+  }, [projectGroups, isSearching, normalizedSearchQuery]);
 
   const recentChatGroups = useMemo(() => {
     const map = new Map<
@@ -983,7 +1027,11 @@ export function AgentSidebar({
       }
     >();
     noProjectChats
-      .filter((chat) => !chat.isPinned)
+      .filter(
+        (chat) =>
+          !chat.isPinned &&
+          (!isSearching || chat.title.toLowerCase().includes(normalizedSearchQuery)),
+      )
       .forEach((chat) => {
         const label = getDateGroupLabel(chat.sortDate);
         if (!map.has(label)) {
@@ -996,11 +1044,15 @@ export function AgentSidebar({
         map.get(label)!.items.push(chat);
       });
     return Array.from(map.values()).sort((a, b) => a.priority - b.priority);
-  }, [noProjectChats]);
+  }, [noProjectChats, isSearching, normalizedSearchQuery]);
 
-  const isPinnedExpanded = pinnedExpanded ?? pinnedChats.length > 0;
-  const isProjectsExpanded = projectsExpanded ?? true;
-  const isRecentsExpanded = recentsExpanded ?? true;
+  const isPinnedExpanded = isSearching || (pinnedExpanded ?? pinnedChats.length > 0);
+  const isProjectsExpanded = isSearching || (projectsExpanded ?? true);
+  const isRecentsExpanded = isSearching || (recentsExpanded ?? true);
+  const hasAnySearchMatch =
+    pinnedChats.length > 0 ||
+    visibleProjectGroups.length > 0 ||
+    recentChatGroups.length > 0;
 
   const handleDeleteChat = useCallback(async () => {
     if (!pendingDeleteChat || deletingChatId === pendingDeleteChat.id) return;
@@ -1345,7 +1397,7 @@ export function AgentSidebar({
         container.scrollHeight - 60;
       const needsCompleteProjectGroups =
         showProjectsChrome && projects.length > 0;
-      if (nearBottom || needsCompleteProjectGroups) void loadMoreChats();
+      if (nearBottom || needsCompleteProjectGroups || isSearching) void loadMoreChats();
     };
     container.addEventListener("scroll", maybeLoadMore, { passive: true });
     const tickId = window.requestAnimationFrame(maybeLoadMore);
@@ -1358,6 +1410,7 @@ export function AgentSidebar({
     isLoadingMoreChats,
     loadMoreChats,
     isRecentsExpanded,
+    isSearching,
     normalizedChats.length,
     projects.length,
     showProjectsChrome,
@@ -1381,6 +1434,14 @@ export function AgentSidebar({
         ),
     });
 
+  const newChatShortcut = isMac
+    ? isDesktopApp
+      ? "⌘N"
+      : "⇧⌘O"
+    : isDesktopApp
+      ? "Ctrl+N"
+      : "Ctrl+Shift+O";
+
   return (
     <div className="flex h-full w-full flex-col border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
       {/* ───── Brand + actions ───── */}
@@ -1401,23 +1462,76 @@ export function AgentSidebar({
 
       {/* ───── 会话 ───── */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 新对话 + 插件（智能体 / Skills / MCP / 网络搜索在同一页用分类切换） */}
-        <div className="flex-shrink-0 space-y-0.5 px-2.5 pb-0.5">
+        {/* 新对话 + 快速搜索 + 插件（智能体 / Skills / MCP / 网络搜索在同一页用分类切换） */}
+        <div className="flex-shrink-0 space-y-0.5 px-2.5 pb-1">
           <button
             type="button"
             onClick={() => handleOpenNewChat()}
             className={[
-              "flex h-7 w-full items-center gap-1.5 rounded-full px-2.5 text-xs transition-colors",
+              "group/newchat flex h-7 w-full items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors",
               onNewChatHome
-                ? "bg-agent-foreground/10 font-medium text-agent-foreground"
-                : "text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground",
+                ? "bg-agent-foreground/10 text-agent-foreground"
+                : "text-agent-foreground/90 hover:bg-agent-foreground/6 hover:text-agent-foreground",
             ].join(" ")}
-            title={t("Start a new chat")}
+            title={`${t("Start a new chat")} (${newChatShortcut})`}
             data-testid="sidebar-new-chat"
           >
-            <LuSquarePen className="h-3.5 w-3.5" />
-            <span>{t("New chat")}</span>
+            <LuSquarePen className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t("New chat")}</span>
+            <kbd
+              aria-hidden="true"
+              className="ml-auto shrink-0 font-sans text-[10px] font-normal tracking-tight text-agent-muted-foreground/55 opacity-0 transition-opacity group-hover/newchat:opacity-100 group-focus-visible/newchat:opacity-100"
+            >
+              {newChatShortcut}
+            </kbd>
           </button>
+          <div className="group/search relative flex h-7 w-full items-center rounded-full px-2.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 focus-within:bg-agent-canvas focus-within:text-agent-foreground focus-within:shadow-2xs focus-within:ring-1 focus-within:ring-inset focus-within:ring-agent-border/80">
+            <LuSearch
+              className="mr-1.5 h-3.5 w-3.5 shrink-0 text-agent-muted-foreground"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                if (searchQuery) {
+                  setSearchQuery("");
+                } else {
+                  event.currentTarget.blur();
+                }
+              }}
+              placeholder={t("Search chats…")}
+              aria-label={t("Search chats")}
+              data-testid="sidebar-chat-search"
+              className="w-full min-w-0 bg-transparent text-xs text-agent-foreground placeholder:text-agent-muted-foreground focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  searchInputRef.current?.focus();
+                }}
+                aria-label={t("Clear search")}
+                title={t("Clear search")}
+                data-testid="sidebar-chat-search-clear"
+                className="-mr-1 ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground hover:bg-agent-foreground/10 hover:text-agent-foreground"
+              >
+                <LuX className="h-3 w-3" />
+              </button>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="ml-1 shrink-0 font-sans text-[10px] text-agent-muted-foreground/50 opacity-0 transition-opacity group-hover/search:opacity-100"
+              >
+                {isMac ? "⌘K" : "Ctrl+K"}
+              </kbd>
+            )}
+          </div>
           {pluginsAvailable && (
           <button
             type="button"
@@ -1431,7 +1545,7 @@ export function AgentSidebar({
             title={t("Plugins")}
             data-testid="sidebar-plugins"
           >
-            <LuBlocks className="h-3.5 w-3.5" />
+            <LuBlocks className="h-3.5 w-3.5 shrink-0" />
             <span>{t("Plugins")}</span>
           </button>
           )}
@@ -1446,17 +1560,24 @@ export function AgentSidebar({
               <LuLoaderCircle className="mr-1.5 h-3 w-3 animate-spin" />
               {t("Loading...")}
             </div>
+          ) : isSearching && !hasAnySearchMatch ? (
+            <div
+              className="px-2.5 py-6 text-center text-xs text-agent-muted-foreground"
+              data-testid="sidebar-search-empty"
+            >
+              {t("No matching chats")}
+            </div>
           ) : (
             <>
               {/* 1. 置顶 (Pinned)：没有置顶会话时整组不出现 */}
               {pinnedChats.length > 0 && (
               <div className="mb-1.5">
-                <div className="group/section flex h-7 items-center justify-between rounded-agent-md px-1.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground">
+                <div className="group/section flex h-7 items-center justify-between rounded-full pl-2.5 pr-1.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground">
                   <button
                     type="button"
                     aria-expanded={isPinnedExpanded}
                     onClick={() => {
-                      const next = !isPinnedExpanded;
+                      const next = !(pinnedExpanded ?? pinnedChats.length > 0);
                       setPinnedExpanded(next);
                       writeSidebarSectionExpanded("pinned", next);
                     }}
@@ -1479,14 +1600,14 @@ export function AgentSidebar({
               )}
 
               {/* 2. 项目 (Projects) */}
-              {showProjectsChrome && (
+              {showProjectsChrome && (!isSearching || visibleProjectGroups.length > 0) && (
                 <div className="mb-1.5">
-                  <div className="group/section flex h-7 items-center justify-between rounded-agent-md px-1.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground">
+                  <div className="group/section flex h-7 items-center justify-between rounded-full pl-2.5 pr-1.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground">
                     <button
                       type="button"
                       aria-expanded={isProjectsExpanded}
                       onClick={() => {
-                        const next = !isProjectsExpanded;
+                        const next = !(projectsExpanded ?? true);
                         setProjectsExpanded(next);
                         writeSidebarSectionExpanded("projects", next);
                       }}
@@ -1506,7 +1627,12 @@ export function AgentSidebar({
                           e.stopPropagation();
                           setCreateProjectOpen(true);
                         }}
-                        className="flex h-5 w-5 items-center justify-center rounded-full text-agent-muted-foreground opacity-0 transition-opacity duration-200 hover:bg-agent-foreground/10 hover:text-agent-foreground group-hover/section:opacity-100 focus:opacity-100"
+                        className={[
+                          "flex h-5 w-5 items-center justify-center rounded-full text-agent-muted-foreground transition-opacity duration-200 hover:bg-agent-foreground/10 hover:text-agent-foreground focus:opacity-100",
+                          projectGroups.length === 0
+                            ? "opacity-70 hover:opacity-100"
+                            : "opacity-0 group-hover/section:opacity-100",
+                        ].join(" ")}
                         title={t("New project")}
                         aria-label={t("New project")}
                       >
@@ -1516,12 +1642,27 @@ export function AgentSidebar({
                   </div>
                   {isProjectsExpanded && (
                     <div className="space-y-0.5">
-                      {projectGroups.length === 0 ? (
-                        <div className="px-2.5 py-1 text-[11px] text-agent-muted-foreground/60">
-                          {t("No projects")}
-                        </div>
+                      {visibleProjectGroups.length === 0 ? (
+                        hasElectron ? (
+                          <button
+                            type="button"
+                            data-testid="sidebar-empty-create-project"
+                            onClick={() => setCreateProjectOpen(true)}
+                            className="flex h-7 w-full items-center gap-1.5 rounded-full px-2.5 text-xs text-agent-muted-foreground/75 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground"
+                          >
+                            <LuFolderPlus className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                            <span className="truncate">{t("Create first project")}</span>
+                          </button>
+                        ) : (
+                          <div className="px-2.5 py-1 text-[11px] text-agent-muted-foreground/60">
+                            {t("No projects")}
+                          </div>
+                        )
                       ) : (
-                        projectGroups.map(({ project, items }) => (
+                        visibleProjectGroups.map(({ project, items }) => {
+                          const isProjectCollapsed =
+                            !isSearching && collapsedProjectIds.has(project.id);
+                          return (
                           <div
                             key={project.id}
                             data-testid="sidebar-project"
@@ -1617,7 +1758,7 @@ export function AgentSidebar({
                                 <>
                                   <button
                                     type="button"
-                                    draggable
+                                    draggable={!isSearching}
                                     data-testid="sidebar-project-handle"
                                     data-project-id={project.id}
                                     onDragStart={(event) => {
@@ -1641,10 +1782,10 @@ export function AgentSidebar({
                                       if (projectDragMovedRef.current) return;
                                       toggleProjectCollapsed(project.id);
                                     }}
-                                    className="flex w-full min-w-0 cursor-grab items-center px-2 pb-0.5 pt-1 text-[11px] font-medium text-agent-muted-foreground/90 transition-colors hover:text-agent-foreground active:cursor-grabbing"
+                                    className="flex w-full min-w-0 cursor-grab items-center px-2.5 pb-0.5 pt-1 text-[11px] font-medium text-agent-muted-foreground/90 transition-colors hover:text-agent-foreground active:cursor-grabbing"
                                     title={`${project.name}\n${project.folderPath}`}
                                   >
-                                    <LuFolder className="mr-1 h-3.5 w-3.5 shrink-0" />
+                                    <LuFolder className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                                     <span className="min-w-0 truncate normal-case">
                                       {project.name}
                                     </span>
@@ -1659,7 +1800,7 @@ export function AgentSidebar({
                                       </span>
                                     ) : null}
                                     <span className="ml-1 shrink-0">
-                                      {collapsedProjectIds.has(project.id) ? (
+                                      {isProjectCollapsed ? (
                                         <LuChevronRight className="h-3 w-3" />
                                       ) : (
                                         <LuChevronDown className="h-3 w-3" />
@@ -1702,7 +1843,7 @@ export function AgentSidebar({
                                 </>
                               )}
                             </div>
-                            {!collapsedProjectIds.has(project.id) && (
+                            {!isProjectCollapsed && (
                               <div className="space-y-0.5 pl-2">
                                 {items.length === 0 ? (
                                   <div className="px-2.5 py-0.5 text-[11px] text-agent-muted-foreground/60">
@@ -1710,9 +1851,10 @@ export function AgentSidebar({
                                   </div>
                                 ) : (
                                   (() => {
-                                    const limit =
-                                      projectChatLimits[project.id] ??
-                                      PROJECT_CHAT_PAGE;
+                                    const limit = isSearching
+                                      ? Number.POSITIVE_INFINITY
+                                      : (projectChatLimits[project.id] ??
+                                        PROJECT_CHAT_PAGE);
                                     const folded = projectChatWindow(
                                       items,
                                       PROJECT_CHAT_PAGE,
@@ -1724,7 +1866,7 @@ export function AgentSidebar({
                                         {shown.rows.map((chat) =>
                                           renderChatRow(chat),
                                         )}
-                                        {folded.hiddenCount > 0 && (
+                                        {!isSearching && folded.hiddenCount > 0 && (
                                           <button
                                             type="button"
                                             data-testid="sidebar-project-show-more"
@@ -1752,7 +1894,8 @@ export function AgentSidebar({
                               </div>
                             )}
                           </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   )}
@@ -1760,13 +1903,14 @@ export function AgentSidebar({
               )}
 
               {/* 3. 最近 (Recents) */}
+              {(!isSearching || recentChatGroups.length > 0) && (
               <div className="mb-1.5">
-                <div className="group/section flex h-7 items-center justify-between rounded-agent-md px-1.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground">
+                <div className="group/section flex h-7 items-center justify-between rounded-full pl-2.5 pr-1.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground">
                   <button
                     type="button"
                     aria-expanded={isRecentsExpanded}
                     onClick={() => {
-                      const next = !isRecentsExpanded;
+                      const next = !(recentsExpanded ?? true);
                       setRecentsExpanded(next);
                       writeSidebarSectionExpanded("recents", next);
                     }}
@@ -1810,7 +1954,7 @@ export function AgentSidebar({
                     ) : (
                       recentChatGroups.map((group) => (
                         <div key={group.label} className="mb-1">
-                          <div className="px-2 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-agent-muted-foreground/80">
+                          <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-agent-muted-foreground/80">
                             {group.label}
                           </div>
                           <div className="space-y-0.5">
@@ -1822,19 +1966,18 @@ export function AgentSidebar({
                   </div>
                 )}
               </div>
+              )}
             </>
           )}
-          {normalizedChats.length > 0 && (
-            <div className="px-2 py-2 text-center text-[11px] text-agent-muted-foreground">
+          {normalizedChats.length > 0 && (isLoadingMoreChats || hasMoreChats) && (
+            <div className="px-2.5 py-2 text-center text-[11px] text-agent-muted-foreground">
               {isLoadingMoreChats ? (
                 <span className="inline-flex items-center gap-1">
                   <LuLoaderCircle className="h-3 w-3 animate-spin" />
                   {t("Loading more...")}
                 </span>
-              ) : hasMoreChats ? (
-                t("Scroll down to load more")
               ) : (
-                t("Total chats: {count}", { count: normalizedChats.length })
+                t("Scroll down to load more")
               )}
             </div>
           )}

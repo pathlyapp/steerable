@@ -350,6 +350,25 @@ describe('ChatHeader 右侧开关', () => {
 
     expect(screen.queryByTestId('header-chat-panels')).toBeNull();
   });
+
+  it('T-WEB-02 面板收起但存在后台待看文档时显示角标与文档标题提示', () => {
+    render(
+      <ChatHeader
+        chat={CHAT}
+        tasks={[]}
+        chatSlots={[slot]}
+        rightPanel={null}
+        openPanelIds={[]}
+        hiddenPanelCount={1}
+        hiddenPanelTitle="杜甫介绍.pptx"
+        onOpenRightPanel={vi.fn()}
+      />,
+    );
+
+    const button = screen.getByTestId('header-chat-panels');
+    expect(screen.getByTestId('header-chat-panels-badge')).toBeTruthy();
+    expect(button.getAttribute('title')).toBe('Open preview (杜甫介绍.pptx)');
+  });
 });
 
 describe('ChatHeader summary', () => {
