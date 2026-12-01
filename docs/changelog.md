@@ -2,6 +2,18 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **shell-web, pack-sdk:** Custom deliverable file preview registry (`registerFilePreview` in `@steerable/pack-sdk/web`) with inline Markdown deliverable cards (`DeliverableFileCard` for generated `.pptx`, `.docx`, `.xlsx`, `.pdf`, `.html`, and `.svg` paths), automatic preview drawer reveal on verified deliverables, single-chip exploration process summaries (`Explored · ...`), and `[next_steps]` block deduplication on final assistant replies.
+- **shell-web:** Turn-scoped sticky todo progress bar (`TurnTodoStrip`) docked above the composer, centered welcome composer (`HeroComposer`) with inline project selector (search filter + direct local folder picker), execution policy pill (`ExecPolicyPicker`: `Ask first` vs `Auto-run`), conversational `Plan` mode toggle (`ModePlanToggle`), and left-sidebar quick chat search (`⌘K` / `Ctrl+K`), empty-project creation CTA, and collapsed rail quick actions (`New chat`, `Plugins`, `Settings`).
+
+### Changed
+
+- **engine:** Adopt Rust engine artifacts `1.0.14` — proactively offload base64 tool images from settled prior turns when serialized request size crosses 50% of `max_request_bytes` (`2 MiB`), preventing premature context compaction after multi-step browser or screenshot tool runs while preserving current-turn images and user uploads intact.
+- **shell-web:** Unify the left sidebar onto a single `20px` alignment axis (`224px` default width), compact `SidebarAccount` into a single `28px` status-and-balance row, and hide the redundant total-chat footer once all history pages are loaded.
+
 ## [0.14.4](https://github.com/pathlyapp/steerable/compare/v0.14.3...v0.14.4) - 2026-11-30
 
 ### Added
