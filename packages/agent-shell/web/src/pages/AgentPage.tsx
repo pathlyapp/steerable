@@ -26,6 +26,7 @@ import {
   readStoredExecPolicy,
   type ExecPolicy,
 } from "@/lib/exec-policy";
+import { clearChatDraft, getChatDraft, setChatDraft } from "@/lib/chat-draft-store";
 import { clampWebChatMode, hostToolChrome, settingsChrome } from "@/lib/host-tools";
 import type { ExecutedAction } from "@/components/chat/ExecutedActionsCard";
 import { inspectTaskTitle, type InspectTaskInput } from "@/components/chat/executed-actions-model";
@@ -1740,6 +1741,7 @@ function AgentChatView({
       )}
       <LocalChatPanel
         chatId={chatId}
+        preserveDraft
         messages={effectiveMessages}
         isStreaming={effectiveIsStreaming}
         onSubmit={handleSubmit}
@@ -1929,7 +1931,14 @@ function EmptyChatGate() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const projectIdFromUrl = searchParams.get("projectId");
-  const [inputValue, setInputValue] = useState("");
+  const [inputValue, setInputValueState] = useState(() => getChatDraft(null));
+  const setInputValue = useCallback((next: string | ((prev: string) => string)) => {
+    setInputValueState((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      setChatDraft(null, resolved);
+      return resolved;
+    });
+  }, []);
   const [files, setFiles] = useState<AttachmentFile[]>([]);
   const [mentionReferences, setMentionReferences] = useState<
     MentionReference[]
@@ -2052,6 +2061,7 @@ function EmptyChatGate() {
         };
 
         writeChatModeForSession(id, effectiveMode);
+        clearChatDraft(null);
         setPendingFirstMessage({
           chatId: id,
           content,

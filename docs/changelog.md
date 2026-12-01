@@ -2,6 +2,16 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.6](https://github.com/pathlyapp/steerable/compare/v0.14.5...v0.14.6) - 2026-12-01
+
+### Added
+
+- **shell-web, pack-sdk:** Codex-style Settings center redesign — in-place `SettingsSidebar` with 4-group taxonomy (`General`, `Extensions`, `Data & Security`, `About`), keyword filter (`/`), `⌘,` / `Ctrl+,` / `Escape` roundtrip navigation with unsent chat draft preservation (`chat-draft-store`), lazy single-subpage mounting, borderless `SettingSection` / `SettingRow` / `SettingSwitch` / `SettingSegmented` primitives, and optional `group` / `description` / `keywords` metadata on `PackSettingsPanelContribution`.
+
+### Fixed
+
+- **shell-web:** Register missing `--color-agent-background`, `--color-agent-card`, `--color-agent-primary`, `--color-agent-primary-foreground`, `--color-agent-success`, and `--color-agent-warning` Tailwind v4 `@theme` tokens in `src/styles/index.css` so segmented controls and primary action buttons render crisp contrast across all downstream apps.
+
 ## [0.14.5](https://github.com/pathlyapp/steerable/compare/v0.14.4...v0.14.5) - 2026-12-01
 
 ### Added

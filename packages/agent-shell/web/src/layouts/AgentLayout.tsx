@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { LuBlocks, LuPanelLeftOpen, LuSettings, LuSquarePen } from 'react-icons/lu';
 import { AgentSidebar } from '@/components/AgentSidebar';
+import { useAppRelease } from '@/components/SidebarRelease';
+import { SettingsSidebar } from '@/components/settings/SettingsSidebar';
+import {
+  buildSettingsNavEntries,
+  resolveSettingsRoute,
+} from '@/components/settings/settings-registry';
 import { TerminalPanel } from '@/components/TerminalPanel';
 import { RightPanelTabBar } from '@/layouts/RightPanelTabBar';
 import { TaskProcessPanel, type InspectedTask } from '@/components/chat/TaskProcessPanel';
@@ -154,6 +160,10 @@ export type AgentOutletContext = UseChatsAndAgentsResult & {
   hiddenPanelTitle: string | null;
   /** 标题栏开关：整栏收着或空着时打开。 */
   onOpenRightPanel: () => void;
+  /** 当前应用隐藏的导航项列表（供设置页与侧栏保持一致裁剪）。 */
+  hiddenNavItems?: readonly HiddenNavItem[];
+  /** 退出设置页并返回上一次聊天路由。 */
+  onExitSettings?: () => void;
 };
 
 function AgentLayoutContent() {
@@ -798,6 +808,45 @@ function AgentLayoutContent() {
     (!(hiddenSet.has('agents') && hiddenSet.has('skills') && hiddenSet.has('mcp')) &&
       settingsChrome('web-search'));
   const onSettingsPage = location.pathname === '/settings';
+  const release = useAppRelease();
+  const lastChatLocationRef = useRef<string>('/agent');
+  useEffect(() => {
+    if (location.pathname !== '/settings') {
+      lastChatLocationRef.current = `${location.pathname}${location.search}`;
+    }
+  }, [location.pathname, location.search]);
+
+  const exitSettings = useCallback(() => {
+    navigate(lastChatLocationRef.current || '/agent');
+  }, [navigate]);
+
+  const settingsEntries = useMemo(
+    () =>
+      onSettingsPage
+        ? buildSettingsNavEntries({
+            hiddenNavItems,
+            releaseVersion: release.version,
+          })
+        : [],
+    [onSettingsPage, hiddenNavItems, release.version],
+  );
+  const resolvedSettings = useMemo(
+    () =>
+      onSettingsPage
+        ? resolveSettingsRoute(
+            new URLSearchParams(location.search),
+            settingsEntries.map((item) => item.id),
+          )
+        : { tabId: 'general', anchorId: null },
+    [onSettingsPage, location.search, settingsEntries],
+  );
+  const handleSelectSettingsTab = useCallback(
+    (tabId: string) => {
+      navigate(`/settings?tab=${encodeURIComponent(tabId)}`);
+    },
+    [navigate],
+  );
+
   const settingsSection = useMemo(
     () => new URLSearchParams(location.search).get('section'),
     [location.search],
@@ -812,9 +861,9 @@ function AgentLayoutContent() {
   const onGeneralSettings = onSettingsPage && !onPluginsSettings;
   const onNewChatHome = !chatId && !onSettingsPage;
 
-  // 收起侧边栏时 AgentSidebar 未挂载，由外层补接菜单 Cmd+N 及全局 Cmd/Ctrl+Shift+O。
+  // 收起侧边栏或处在设置页时 AgentSidebar 未挂载，由外层补接菜单 Cmd+N。
   useEffect(() => {
-    if (!sidebarCollapsed) return;
+    if (!sidebarCollapsed && !onSettingsPage) return;
     const bridge = getHostBridge();
     if (!bridge?.onMenuNewChat) return;
     bridge.onMenuNewChat(() => {
@@ -823,22 +872,71 @@ function AgentLayoutContent() {
     return () => {
       bridge.offMenuNewChat?.();
     };
-  }, [sidebarCollapsed, navigate]);
+  }, [sidebarCollapsed, onSettingsPage, navigate]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'o') {
         event.preventDefault();
         navigate('/agent');
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === ',') {
+        if (!hasGeneralSettingsChrome() && !pluginsAvailable) return;
+        event.preventDefault();
+        if (onSettingsPage) {
+          exitSettings();
+        } else {
+          navigate('/settings');
+        }
+        return;
+      }
+      if (onSettingsPage && event.key === 'Escape' && !event.defaultPrevented) {
+        const active = document.activeElement as HTMLElement | null;
+        const tag = active?.tagName?.toLowerCase();
+        if (
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          active?.isContentEditable ||
+          active?.closest('[role="dialog"], [role="menu"], [role="listbox"]')
+        ) {
+          return;
+        }
+        event.preventDefault();
+        exitSettings();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigate]);
+  }, [navigate, onSettingsPage, exitSettings, pluginsAvailable]);
 
   return (
     <div className="relative flex h-full w-full bg-agent-muted/30">
-      {sidebarCollapsed ? (
+      {onSettingsPage ? (
+        <>
+          <div
+            className="hidden h-full flex-shrink-0 sm:block"
+            style={{ width: Math.max(sidebarWidth, 224) }}
+          >
+            <SettingsSidebar
+              entries={settingsEntries}
+              activeTabId={resolvedSettings.tabId}
+              onSelectTab={handleSelectSettingsTab}
+              onBack={exitSettings}
+            />
+          </div>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('Resize sidebar')}
+            onMouseDown={() => setIsResizing(true)}
+            onDoubleClick={resetWidth}
+            className="hidden w-1 flex-shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-agent-border/60 sm:block"
+            title={t('Drag to resize the sidebar (double-click to reset)')}
+          />
+        </>
+      ) : sidebarCollapsed ? (
         // 收起态：窄 rail 提供展开、新对话、插件与底部设置快捷入口。
         <div className="flex h-full w-10 flex-shrink-0 flex-col items-center border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
           <div className="flex h-11 w-full items-center justify-center">
@@ -956,12 +1054,14 @@ function AgentLayoutContent() {
                   hiddenPanelCount,
                   hiddenPanelTitle,
                   onOpenRightPanel: expandRightSide,
+                  hiddenNavItems,
+                  onExitSettings: exitSettings,
                 } satisfies AgentOutletContext}
               />
             </div>
             {settingsChrome('insights') && <InsightsConsentBanner />}
           </div>
-          {(panelOpen || inspectedTask !== null) && (
+          {!onSettingsPage && (panelOpen || inspectedTask !== null) && (
             <>
               <div
                 role="separator"

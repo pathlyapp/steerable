@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureI18n, registerLocale, resetI18nForTests } from '@/i18n/runtime';
 import { registerPackRenderer } from '@/packs/registry';
 
-const { save } = vi.hoisted(() => ({ save: vi.fn(async () => {}) }));
+const { save, llmMounted } = vi.hoisted(() => ({
+  save: vi.fn(async () => {}),
+  llmMounted: vi.fn(),
+}));
 
 vi.mock('@/lib/host-bridge', () => ({
   hasHostBridge: () => true,
@@ -20,6 +23,7 @@ vi.mock('@/components/settings/LlmSettingsPanel', async () => {
     ) {
       react.useImperativeHandle(ref, () => ({ save }));
       react.useEffect(() => {
+        llmMounted();
         props.onSaveUiChange?.({ saving: false, savedOk: false, loading: false });
       }, [props.onSaveUiChange]);
       return <div data-testid="llm-panel" />;
@@ -28,28 +32,31 @@ vi.mock('@/components/settings/LlmSettingsPanel', async () => {
 });
 
 vi.mock('@/components/settings/InsightsSettingsPanel', () => ({
-  InsightsSettingsPanel: () => null,
+  InsightsSettingsPanel: () => <div data-testid="insights-panel" />,
 }));
 vi.mock('@/components/settings/TelemetrySettingsPanel', () => ({
-  TelemetrySettingsPanel: () => null,
+  TelemetrySettingsPanel: () => <div data-testid="telemetry-panel" />,
 }));
 vi.mock('@/components/settings/UsagePanel', () => ({
-  UsagePanel: () => null,
+  UsagePanel: () => <div data-testid="usage-panel" />,
+}));
+vi.mock('@/components/settings/DiagnoseSettingsPanel', () => ({
+  DiagnoseSettingsPanel: () => <div data-testid="diagnose-panel" />,
 }));
 vi.mock('@/components/settings/WebSearchSettingsPanel', () => ({
-  WebSearchSettingsPanel: () => null,
+  WebSearchSettingsPanel: () => <div data-testid="web-search-panel" />,
 }));
 vi.mock('@/components/settings/SecuritySettingsPanel', () => ({
-  SecuritySettingsPanel: () => null,
+  SecuritySettingsPanel: () => <div data-testid="security-panel" />,
 }));
 vi.mock('@/components/settings/SkillsSettingsPanel', () => ({
-  SkillsSettingsPanel: () => null,
+  SkillsSettingsPanel: () => <div data-testid="skills-panel" />,
 }));
 vi.mock('@/components/settings/McpSettingsPanel', () => ({
-  McpSettingsPanel: () => null,
+  McpSettingsPanel: () => <div data-testid="mcp-panel" />,
 }));
 vi.mock('@/components/settings/AgentsSettingsPanel', () => ({
-  AgentsSettingsPanel: () => null,
+  AgentsSettingsPanel: () => <div data-testid="agents-panel" />,
 }));
 
 const { SettingsPage } = await import('./SettingsPage');
@@ -65,117 +72,63 @@ function renderSettings(search = '') {
 afterEach(() => {
   cleanup();
   save.mockClear();
+  llmMounted.mockClear();
   resetI18nForTests();
 });
 
-describe('SettingsPage header save', () => {
-  it('saves LLM settings from the general settings header', () => {
+describe('SettingsPage lazy single-page rendering & deep links', () => {
+  it('mounts only General on /settings without firing LLM mount or showing misleading header save', () => {
     renderSettings();
+    expect(screen.getByRole('heading', { name: 'General' })).toBeTruthy();
+    expect(screen.getByTestId('settings-section-appearance')).toBeTruthy();
+    expect(screen.getByTestId('settings-section-orchestration')).toBeTruthy();
+    expect(screen.queryByTestId('settings-header-save')).toBeNull();
+    expect(screen.queryByTestId('llm-panel')).toBeNull();
+    expect(llmMounted).not.toHaveBeenCalled();
+  });
+
+  it('shows the contextual header save only on the Models (llm) subpage and triggers save', () => {
+    renderSettings('?tab=llm');
+    expect(screen.getByRole('heading', { name: 'Models' })).toBeTruthy();
+    expect(screen.getByTestId('settings-section-llm')).toBeTruthy();
+    expect(llmMounted).toHaveBeenCalledTimes(1);
+
     fireEvent.click(screen.getByTestId('settings-header-save'));
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it('does not show the header save on the plugins page', () => {
-    renderSettings('?section=plugins');
-    expect(screen.queryByTestId('settings-header-save')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeTruthy();
-    expect(screen.getByTestId('plugins-tabs')).toBeTruthy();
+  it('keeps legacy ?section=plugins, ?section=skills, ?section=mcp, and ?section=agents deep links working', () => {
+    const pluginsView = renderSettings('?section=plugins');
     expect(screen.getByTestId('settings-section-agents')).toBeTruthy();
-    expect(screen.queryByTestId('settings-section-skills')).toBeNull();
-    expect(screen.queryByTestId('settings-section-mcp')).toBeNull();
-  });
-
-  it('switches plugin categories and keeps old section links on the matching tab', () => {
-    const view = renderSettings('?section=skills');
     expect(screen.queryByTestId('settings-header-save')).toBeNull();
-    expect(screen.getByTestId('settings-section-skills')).toBeTruthy();
-    expect(screen.getByTestId('plugins-tab-skills').getAttribute('aria-selected')).toBe('true');
-    expect(screen.queryByTestId('settings-section-agents')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('plugins-tab-mcp'));
-    expect(screen.getByTestId('settings-section-mcp')).toBeTruthy();
     expect(screen.queryByTestId('settings-section-skills')).toBeNull();
+    pluginsView.unmount();
 
-    fireEvent.click(screen.getByTestId('plugins-tab-web-search'));
+    const skillsView = renderSettings('?section=skills');
+    expect(screen.getByTestId('settings-section-skills')).toBeTruthy();
+    expect(screen.queryByTestId('settings-section-agents')).toBeNull();
+    skillsView.unmount();
+
+    const mcpView = renderSettings('?section=plugins&tab=mcp');
+    expect(screen.getByTestId('settings-section-mcp')).toBeTruthy();
+    mcpView.unmount();
+
+    const searchView = renderSettings('?section=plugins&tab=web-search');
     expect(screen.getByTestId('settings-section-web-search')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Web search' })).toBeTruthy();
-    expect(screen.queryByTestId('settings-section-mcp')).toBeNull();
-    expect(screen.getByTestId('plugins-summary').textContent).toBe(
-      'Manage agents, skills, MCP servers, and web search.',
-    );
-    view.unmount();
-
-    renderSettings('?section=agents');
-    expect(screen.getByTestId('settings-section-agents')).toBeTruthy();
-    expect(screen.queryByTestId('settings-header-save')).toBeNull();
+    searchView.unmount();
   });
 
-  it('orders general sections by how often they are used', () => {
-    renderSettings();
-    expect(screen.getByRole('heading', { name: 'Interface' })).toBeTruthy();
-    expect(screen.queryByTestId('settings-section-cli')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Help improve the product' })).toBeTruthy();
-    expect(
-      [...document.querySelectorAll('[data-testid^="settings-section-"]')].map(
-        (el) => el.getAttribute('data-testid'),
-      ),
-    ).toEqual([
-      'settings-section-appearance',
-      'settings-section-orchestration',
-      'settings-section-llm',
-      'settings-section-web-search',
-      'settings-section-usage',
-      'settings-section-diagnose',
-      'settings-section-security',
-      'settings-section-memory',
-      'settings-section-insights',
-      'settings-section-telemetry',
-    ]);
-  });
+  it('routes consolidated legacy sections (diagnose, telemetry) to their merged subpages', () => {
+    const diagView = renderSettings('?section=diagnose');
+    expect(screen.getByRole('heading', { name: 'Usage & diagnostics' })).toBeTruthy();
+    expect(screen.getByTestId('settings-section-diagnose')).toBeTruthy();
+    diagView.unmount();
 
-  it('hides side navigation when narrow, shows when wide', () => {
-    // 窄屏时不显示侧栏导航
-    const { unmount } = renderSettings();
-    expect(screen.queryByTestId('settings-side-nav')).toBeNull();
-    unmount();
-
-    // Mock ResizeObserver 触发宽屏宽度 (1024px)
-    const originalRO = window.ResizeObserver;
-    try {
-      window.ResizeObserver = class MockRO {
-        callback: ResizeObserverCallback;
-        constructor(callback: ResizeObserverCallback) {
-          this.callback = callback;
-        }
-        observe(target: Element) {
-          this.callback(
-            [{ target, contentRect: { width: 1024 } as DOMRectReadOnly } as ResizeObserverEntry],
-            this as unknown as ResizeObserver,
-          );
-        }
-        unobserve() {}
-        disconnect() {}
-      } as unknown as typeof ResizeObserver;
-
-      renderSettings();
-      expect(screen.getByTestId('settings-side-nav')).toBeTruthy();
-      expect(screen.getByText('Settings navigation')).toBeTruthy();
-      expect(screen.getByTestId('settings-nav-item-appearance')).toBeTruthy();
-      expect(screen.getByTestId('settings-nav-item-orchestration')).toBeTruthy();
-      // 右侧未挂载/隐藏的分段（如未支持的 python-runner 或无更新版本的 update），菜单一律不显示
-      expect(screen.queryByTestId('settings-nav-item-python-runner')).toBeNull();
-      expect(screen.queryByTestId('settings-nav-item-update')).toBeNull();
-
-      // 点击可触发 scrollIntoView
-      const scrollIntoViewMock = vi.fn();
-      const sectionEl = document.querySelector('[data-testid="settings-section-orchestration"]');
-      if (sectionEl) sectionEl.scrollIntoView = scrollIntoViewMock;
-
-      fireEvent.click(screen.getByTestId('settings-nav-item-orchestration'));
-      expect(scrollIntoViewMock).toHaveBeenCalled();
-    } finally {
-      window.ResizeObserver = originalRO;
-    }
+    const telView = renderSettings('?section=telemetry');
+    expect(screen.getByRole('heading', { name: 'Security & privacy' })).toBeTruthy();
+    expect(screen.getByTestId('telemetry-panel')).toBeTruthy();
+    telView.unmount();
   });
 
   it('translates a pack settings title for the page language', () => {
@@ -187,13 +140,17 @@ describe('SettingsPage header save', () => {
       storage: { getItem: () => null, setItem: () => undefined },
     });
     registerPackRenderer('cli-title-test', {
-      settingsPanels: [{
-        panelId: 'cli',
-        title: 'Command line',
-        Component: () => null,
-      }],
+      settingsPanels: [
+        {
+          panelId: 'cli',
+          title: 'Command line',
+          group: 'app',
+          Component: () => <div data-testid="cli-body" />,
+        },
+      ],
     });
-    renderSettings();
+    renderSettings('?tab=cli');
     expect(screen.getByRole('heading', { name: '命令行' })).toBeTruthy();
+    expect(screen.getByTestId('cli-body')).toBeTruthy();
   });
 });

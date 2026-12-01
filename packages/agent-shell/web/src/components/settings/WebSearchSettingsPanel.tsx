@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LuLoaderCircle, LuSearch } from 'react-icons/lu';
+import { LuLoaderCircle } from 'react-icons/lu';
 import { t } from '@/i18n';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
 
@@ -72,7 +72,9 @@ export function WebSearchSettingsPanel() {
       setProvider(nextProvider);
       setApiKey(saved?.apiKey ?? '');
       if (nextProvider === 'ddg') {
-        setStatus(t('Saved. After you restart the app, the sidecar registers free search (DuckDuckGo).'));
+        setStatus(
+          t('Saved. After you restart the app, the sidecar registers free search (DuckDuckGo).'),
+        );
       } else if (saved?.apiKey) {
         setStatus(t('Saved. After you restart the app, the sidecar registers web_search.'));
       } else {
@@ -90,97 +92,96 @@ export function WebSearchSettingsPanel() {
   };
 
   return (
-    <div className="space-y-3">
-      <div className="bg-agent-muted/30 border border-agent-border/60 rounded-agent-md p-2.5 space-y-2">
-        <h4 className="text-xs font-semibold text-agent-foreground flex items-center gap-1.5">
-          <LuSearch className="h-3.5 w-3.5 text-agent-muted-foreground" />
-          {t('Web search')}
-        </h4>
-
-        {loading ? (
-          <div className="flex items-center gap-2 py-2 text-xs text-agent-muted-foreground">
-            <LuLoaderCircle className="h-3.5 w-3.5 animate-spin" />
-            {t('Loading search settings...')}
+    <div className="space-y-4">
+      {loading ? (
+        <div className="flex items-center gap-2 py-2 text-xs text-agent-muted-foreground">
+          <LuLoaderCircle className="h-3.5 w-3.5 animate-spin" />
+          {t('Loading search settings...')}
+        </div>
+      ) : (
+        <div className="divide-y divide-agent-border/60 border-t border-b border-agent-border/60">
+          <div className="space-y-2 py-3.5">
+            <label className="block text-xs font-medium text-agent-foreground">
+              {t('Search backend')}
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  { value: 'ddg', label: 'Free', hint: 'DuckDuckGo, no key needed' },
+                  {
+                    value: 'tavily',
+                    label: 'Tavily',
+                    hint: 'Needs an API key, more reliable results',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  data-testid={`web-search-provider-${opt.value}`}
+                  onClick={() => setProvider(opt.value)}
+                  className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    provider === opt.value
+                      ? 'border-agent-foreground/40 bg-agent-foreground/5'
+                      : 'border-agent-border bg-agent-canvas hover:bg-agent-muted/40'
+                  }`}
+                >
+                  <div className="text-xs font-medium text-agent-foreground">{t(opt.label)}</div>
+                  <div className="mt-0.5 text-[11px] text-agent-muted-foreground">
+                    {t(opt.hint)}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
-        ) : (
-          <>
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-medium text-agent-muted-foreground">
-                {t('Search backend')}
+
+          {provider === 'tavily' && (
+            <div className="space-y-1.5 py-3.5">
+              <label className="block text-xs font-medium text-agent-foreground">
+                Tavily API Key
               </label>
-              <div className="flex gap-2">
-                {(
-                  [
-                    { value: 'ddg', label: 'Free', hint: 'DuckDuckGo, no key needed' },
-                    { value: 'tavily', label: 'Tavily', hint: 'Needs an API key, more reliable results' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    data-testid={`web-search-provider-${opt.value}`}
-                    onClick={() => setProvider(opt.value)}
-                    className={`flex-1 rounded-agent-md border px-3 py-2 text-left transition-colors ${
-                      provider === opt.value
-                        ? 'border-agent-foreground/40 bg-agent-foreground/5'
-                        : 'border-agent-border bg-agent-canvas hover:bg-agent-muted/40'
-                    }`}
-                  >
-                    <div className="text-xs font-medium text-agent-foreground">{t(opt.label)}</div>
-                    <div className="text-[10px] text-agent-muted-foreground">{t(opt.hint)}</div>
-                  </button>
-                ))}
-              </div>
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={t('tvly-... (leave blank = do not register Tavily)')}
+                className="h-8 w-full rounded-md border border-agent-border bg-agent-canvas px-3 font-mono text-xs text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                autoComplete="off"
+              />
             </div>
+          )}
 
-            {provider === 'tavily' && (
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-medium text-agent-muted-foreground">
-                  Tavily API Key
-                </label>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={t('tvly-... (leave blank = do not register Tavily)')}
-                  className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 font-mono text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
-                  autoComplete="off"
-                />
-              </div>
-            )}
+          <div className="flex items-center justify-between gap-4 py-3.5">
+            <p className="text-xs leading-relaxed text-agent-muted-foreground">
+              {provider === 'ddg'
+                ? t(
+                    'The free backend uses the public DuckDuckGo search page and needs no key. Quality and reliability are lower than Tavily, and networks in mainland China may need a system proxy. Harbor evaluations still turn off network tools.',
+                  )
+                : t(
+                    'GLM / OpenRouter / DeepSeek need this key. OpenAI (api.openai.com) can use the chat credentials for hosted search with no extra setup. Harbor evaluations still turn off network tools.',
+                  )}
+            </p>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className={`h-8 shrink-0 rounded-full px-4 text-xs font-medium transition-all ${
+                saving
+                  ? 'cursor-not-allowed bg-agent-muted text-agent-muted-foreground'
+                  : 'bg-agent-foreground text-agent-canvas hover:opacity-90'
+              }`}
+            >
+              {saving ? <LuLoaderCircle className="h-3 w-3 animate-spin" /> : t('Save')}
+            </button>
+          </div>
+        </div>
+      )}
 
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[10px] text-agent-muted-foreground">
-                {provider === 'ddg'
-                  ? t(
-                      'The free backend uses the public DuckDuckGo search page and needs no key. Quality and reliability are lower than Tavily, and networks in mainland China may need a system proxy. Harbor evaluations still turn off network tools.',
-                    )
-                  : t(
-                      'GLM / OpenRouter / DeepSeek need this key. OpenAI (api.openai.com) can use the chat credentials for hosted search with no extra setup. Harbor evaluations still turn off network tools.',
-                    )}
-              </p>
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={saving}
-                className={`h-8 shrink-0 px-4 rounded-full text-xs font-medium transition-all ${
-                  saving
-                    ? 'bg-agent-muted text-agent-muted-foreground cursor-not-allowed'
-                    : 'bg-agent-foreground text-agent-canvas hover:opacity-90'
-                }`}
-              >
-                {saving ? <LuLoaderCircle className="h-3 w-3 animate-spin" /> : t('Save')}
-              </button>
-            </div>
-
-            {status && (
-              <p className="text-[10px] text-agent-muted-foreground bg-agent-muted/10 px-2 py-1 rounded border border-agent-border/20">
-                {status}
-              </p>
-            )}
-          </>
-        )}
-      </div>
+      {status && (
+        <p className="rounded-md border border-agent-border/50 bg-agent-muted/30 px-3 py-2 text-xs text-agent-muted-foreground">
+          {status}
+        </p>
+      )}
 
       {error && (
         <div className="rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 p-2.5 text-xs text-agent-destructive">

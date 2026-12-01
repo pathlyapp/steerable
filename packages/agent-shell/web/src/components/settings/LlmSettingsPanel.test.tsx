@@ -127,6 +127,7 @@ interface PanelProps {
   onSaved?: (settings: LlmSettings) => void;
   onSaveUiChange?: (ui: { saving: boolean; savedOk: boolean; loading: boolean }) => void;
   showFooterSave?: boolean;
+  collapseAdvanced?: boolean;
   ref?: React.Ref<LlmSettingsPanelHandle>;
 }
 
@@ -457,5 +458,16 @@ describe('LlmSettingsPanel — 温度与预制（面板级接线）', () => {
     fireEvent.click(screen.getByTestId('llm-settings-save'));
     await waitFor(() => expect(setLlmSettings).toHaveBeenCalled());
     expect(setLlmSettings.mock.calls[0][0].presets).toEqual({ enabled: false });
+  });
+
+  it('collapseAdvanced=true 时默认将预制/预算/超时折叠进高级区，展开后可编辑', async () => {
+    await renderPanel({}, { collapseAdvanced: true });
+    const disclosureBtn = screen.getByTestId('llm-advanced-disclosure-toggle');
+    expect(disclosureBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('[data-preset-mode="off"]')).toBeNull();
+
+    fireEvent.click(disclosureBtn);
+    expect(disclosureBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('[data-preset-mode="off"]')).toBeTruthy();
   });
 });

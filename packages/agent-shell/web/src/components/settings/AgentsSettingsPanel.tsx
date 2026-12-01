@@ -214,15 +214,15 @@ export function AgentsSettingsPanel({
   };
 
   return (
-    <div className="space-y-3">
-      <p className="text-[11px] text-agent-muted-foreground">
+    <div className="space-y-4">
+      <p className="text-xs leading-relaxed text-agent-muted-foreground">
         {t(
           'Custom agents appear in the expert picker above the input box. The role prompt opens the conversation as its persona, and the checked skills and tool permissions apply on every turn. Built-in agents can have their text and capabilities edited, but cannot be deleted.',
         )}
       </p>
 
       {formOpen ? (
-        <div className="space-y-2 rounded-agent-md border border-agent-border/60 bg-agent-muted/30 p-2.5">
+        <div className="space-y-3 rounded-agent-md border border-agent-border bg-agent-canvas p-4">
           <h4 className="text-xs font-semibold text-agent-foreground">
             {editingId ? t('Edit agent') : t('New agent')}
           </h4>

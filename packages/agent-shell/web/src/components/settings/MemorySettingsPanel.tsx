@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { LuCheck, LuLoaderCircle } from 'react-icons/lu';
 import { t } from '@/i18n';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
+import {
+  SettingRow,
+  SettingSection,
+  SettingSegmented,
+} from './primitives';
 
 export type MemoryScopeTab = 'user' | 'workspace' | 'tenant';
 export type MemoryPermissionMode = 'off' | 'ask' | 'auto';
@@ -97,6 +103,7 @@ export function MemorySettingsPanel({
   const [scope, setScope] = useState<MemoryScopeTab>('user');
   const [permissionMode, setPermissionMode] = useState<MemoryPermissionMode>('ask');
   const [markdown, setMarkdown] = useState('');
+  const [savedMarkdown, setSavedMarkdown] = useState('');
   const [baseHash, setBaseHash] = useState('');
   const [bytesUsed, setBytesUsed] = useState(0);
   const [maxBytes, setMaxBytes] = useState(16384);
@@ -104,6 +111,7 @@ export function MemorySettingsPanel({
   const [revokedHashes, setRevokedHashes] = useState<string[]>([]);
   const [conflictBanner, setConflictBanner] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savedOk, setSavedOk] = useState(false);
 
   const loadScope = useCallback(
     async (targetScope: MemoryScopeTab) => {
@@ -115,8 +123,10 @@ export function MemorySettingsPanel({
       );
       if (res.status === 200) {
         const d = res.data as unknown as MemoryApiResponse;
+        const content = d.contentMarkdown ?? '';
         setPermissionMode(d.permissionMode ?? 'ask');
-        setMarkdown(d.contentMarkdown ?? '');
+        setMarkdown(content);
+        setSavedMarkdown(content);
         setBaseHash(d.contentSha256 ?? '');
         setBytesUsed(d.bytesUsed ?? 0);
         setMaxBytes(d.maxBytes || 16384);
@@ -138,10 +148,12 @@ export function MemorySettingsPanel({
   };
 
   const readOnly = scope === 'tenant' && !isAdmin;
+  const isDirty = markdown !== savedMarkdown;
 
   const handleSave = async () => {
     if (readOnly) return;
     setSaving(true);
+    setSavedOk(false);
     try {
       const res = await requestMemoryApi('PUT', '/api/v2/memory', {
         scope,
@@ -155,6 +167,7 @@ export function MemorySettingsPanel({
       }
       if (res.status === 200) {
         await loadScope(scope);
+        setSavedOk(true);
       }
     } finally {
       setSaving(false);
@@ -174,184 +187,222 @@ export function MemorySettingsPanel({
   const activeRefinements = refinements.filter((r) => r.status === 'active');
   const ratio = Math.min(100, Math.round((bytesUsed / Math.max(1, maxBytes)) * 100));
 
+  const modeDescription =
+    permissionMode === 'off'
+      ? t('Do not extract or save memories from conversations automatically.')
+      : permissionMode === 'ask'
+        ? t('Ask for your confirmation before saving newly detected preferences.')
+        : t('Automatically remember stable preferences and workspace conventions.');
+
+  const scopeDescription =
+    scope === 'user'
+      ? t('Personal preferences and habits applied across all projects and chats.')
+      : scope === 'workspace'
+        ? t('Conventions and context scoped to the current project workspace.')
+        : t('Shared rules enforced across all members in your department.');
+
+  const scopeTabs: Array<{ id: MemoryScopeTab; label: string; testId: string }> = [
+    { id: 'user', label: t('Personal memory'), testId: 'memory-tab-user' },
+    { id: 'workspace', label: t('Project memory'), testId: 'memory-tab-workspace' },
+    ...(showTenantTab
+      ? [{ id: 'tenant' as const, label: t('Department shared rules'), testId: 'memory-tab-tenant' }]
+      : []),
+  ];
+
   return (
-    <div
-      data-testid="memory-settings-panel"
-      className="space-y-4 rounded-xl border border-agent-border bg-agent-card p-4 text-xs"
-    >
-      {/* Top bar: permission mode + quota meter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5" role="radiogroup" aria-label={t('Memory mode')}>
-          {(
-            [
-              ['off', t('Off')],
-              ['ask', t('Ask before saving')],
-              ['auto', t('Remember automatically')],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              data-testid={`memory-mode-${val}`}
-              onClick={() => void handleModeChange(val)}
-              className={`rounded-md px-2.5 py-1 text-xs transition ${
-                permissionMode === val
-                  ? 'bg-agent-foreground font-semibold text-agent-background'
-                  : 'border border-agent-border text-agent-muted-foreground hover:text-agent-foreground'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-2 text-[11px] text-agent-muted-foreground">
-          <span data-testid="memory-quota-label">
-            {(bytesUsed / 1024).toFixed(1)} / {(maxBytes / 1024).toFixed(1)} KB
-          </span>
-          <div className="h-1.5 w-24 overflow-hidden rounded-full bg-agent-border">
-            <div className="h-full bg-agent-foreground" style={{ width: `${ratio}%` }} />
-          </div>
-        </div>
-      </div>
-
-      {/* Scope tabs */}
-      <div className="flex items-center gap-2 border-b border-agent-border pb-2">
-        <button
-          type="button"
-          data-testid="memory-tab-user"
-          onClick={() => setScope('user')}
-          className={`rounded px-2.5 py-1 ${
-            scope === 'user' ? 'bg-agent-foreground/10 font-semibold' : 'text-agent-muted-foreground'
-          }`}
-        >
-          {t('Personal memory')}
-        </button>
-        <button
-          type="button"
-          data-testid="memory-tab-workspace"
-          onClick={() => setScope('workspace')}
-          className={`rounded px-2.5 py-1 ${
-            scope === 'workspace'
-              ? 'bg-agent-foreground/10 font-semibold'
-              : 'text-agent-muted-foreground'
-          }`}
-        >
-          {t('Project memory')}
-        </button>
-        {showTenantTab ? (
-          <button
-            type="button"
-            data-testid="memory-tab-tenant"
-            onClick={() => setScope('tenant')}
-            className={`rounded px-2.5 py-1 ${
-              scope === 'tenant'
-                ? 'bg-agent-foreground/10 font-semibold'
-                : 'text-agent-muted-foreground'
-            }`}
-          >
-            {t('Department shared rules')}
-          </button>
-        ) : null}
-      </div>
-
-      {/* Optimistic lock conflict banner */}
-      {conflictBanner ? (
-        <div
-          role="alert"
-          data-testid="memory-conflict-banner"
-          className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-900 dark:text-amber-200"
-        >
-          <span>{t('Memory changed in another session. Reload before saving.')}</span>
-          <button
-            type="button"
-            data-testid="memory-conflict-reload"
-            onClick={() => void loadScope(scope)}
-            className="rounded bg-amber-600 px-2 py-1 text-white"
-          >
-            {t('Reload')}
-          </button>
-        </div>
-      ) : null}
-
-      {/* MEMORY.md editor */}
-      <div className="space-y-2">
-        <textarea
-          rows={6}
-          readOnly={readOnly}
-          value={markdown}
-          onChange={(e) => setMarkdown(e.target.value)}
-          aria-label={t('Memory markdown editor')}
-          data-testid="memory-markdown-editor"
-          className="w-full rounded-lg border border-agent-border bg-agent-background p-2.5 font-mono text-xs"
+    <div data-testid="memory-settings-panel" className="space-y-6 text-xs">
+      {/* ───── 记忆模式（极简细分割线行 + 标准紧凑分段胶囊）───── */}
+      <SettingSection>
+        <SettingRow
+          title={t('Memory mode')}
+          description={modeDescription}
+          control={
+            <SettingSegmented
+              value={permissionMode}
+              onChange={(val) => void handleModeChange(val)}
+              ariaLabel={t('Memory mode')}
+              options={[
+                { value: 'off', label: t('Off'), testId: 'memory-mode-off' },
+                { value: 'ask', label: t('Ask before saving'), testId: 'memory-mode-ask' },
+                { value: 'auto', label: t('Remember automatically'), testId: 'memory-mode-auto' },
+              ]}
+            />
+          }
         />
-        {!readOnly ? (
-          <div className="flex justify-end">
+      </SettingSection>
+
+      {/* ───── MEMORY.md 作用域切换与编辑工作台 ───── */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center rounded-lg bg-agent-muted/70 p-0.5 ring-1 ring-inset ring-agent-border/60">
+            {scopeTabs.map((tab) => {
+              const active = scope === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={tab.testId}
+                  onClick={() => {
+                    setSavedOk(false);
+                    setScope(tab.id);
+                  }}
+                  className={[
+                    'h-7 rounded-md px-3 text-xs transition-all',
+                    active
+                      ? 'bg-agent-canvas font-medium text-agent-foreground shadow-2xs ring-1 ring-inset ring-agent-border/60'
+                      : 'text-agent-muted-foreground hover:text-agent-foreground',
+                  ].join(' ')}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2.5 text-[11px] text-agent-muted-foreground">
+            <span data-testid="memory-quota-label" className="tabular-nums">
+              {(bytesUsed / 1024).toFixed(1)} / {(maxBytes / 1024).toFixed(1)} KB
+            </span>
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-agent-border/80">
+              <div
+                className="h-full rounded-full bg-agent-foreground transition-all"
+                style={{ width: `${ratio}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <p className="text-xs leading-relaxed text-agent-muted-foreground">{scopeDescription}</p>
+
+        {/* Optimistic lock conflict banner */}
+        {conflictBanner ? (
+          <div
+            role="alert"
+            data-testid="memory-conflict-banner"
+            className="flex items-center justify-between gap-2 rounded-agent-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-900 dark:text-amber-200"
+          >
+            <span>{t('Memory changed in another session. Reload before saving.')}</span>
             <button
               type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              data-testid="memory-save-btn"
-              className="rounded-md bg-agent-foreground px-3 py-1.5 text-xs font-medium text-agent-background disabled:opacity-50"
+              data-testid="memory-conflict-reload"
+              onClick={() => void loadScope(scope)}
+              className="h-6 shrink-0 rounded-full bg-amber-600 px-2.5 text-xs font-medium text-white hover:bg-amber-700"
             >
-              {t('Save memory')}
+              {t('Reload')}
             </button>
           </div>
-        ) : (
-          <p className="text-[11px] text-agent-muted-foreground">
-            {t('Read-only: only administrators can edit department shared rules.')}
-          </p>
-        )}
+        ) : null}
+
+        {/* MEMORY.md editor */}
+        <div className="space-y-2.5">
+          <textarea
+            rows={10}
+            readOnly={readOnly}
+            value={markdown}
+            onChange={(e) => {
+              setMarkdown(e.target.value);
+              if (savedOk) setSavedOk(false);
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                void handleSave();
+              }
+            }}
+            placeholder={t(
+              '- Reply in Chinese with conclusions first\n- Use strict TypeScript and concise comments',
+            )}
+            aria-label={t('Memory markdown editor')}
+            data-testid="memory-markdown-editor"
+            className="w-full rounded-agent-md border border-agent-border bg-agent-canvas p-3 font-mono text-xs leading-relaxed text-agent-foreground placeholder:text-agent-muted-foreground/60 focus:border-agent-foreground/40 focus:outline-none focus:ring-2 focus:ring-agent-foreground/15"
+          />
+          {!readOnly ? (
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-[11px] text-agent-muted-foreground">
+                {isDirty ? (
+                  <span>{t('Unsaved changes · press ⌘S / Ctrl+S to save')}</span>
+                ) : savedOk ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                    <LuCheck className="h-3.5 w-3.5" />
+                    {t('Saved')}
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                data-testid="memory-save-btn"
+                className={[
+                  'inline-flex h-8 items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-all disabled:opacity-50',
+                  isDirty
+                    ? 'bg-agent-foreground text-agent-canvas hover:opacity-90'
+                    : 'border border-agent-border bg-agent-canvas text-agent-foreground hover:bg-agent-muted/60',
+                ].join(' ')}
+              >
+                {saving ? <LuLoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}
+                <span>{t('Save memory')}</span>
+              </button>
+            </div>
+          ) : (
+            <p className="text-[11px] text-agent-muted-foreground">
+              {t('Read-only: only administrators can edit department shared rules.')}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Active RSI refinement review queue */}
       {activeRefinements.length > 0 ? (
-        <div className="space-y-2 border-t border-agent-border pt-3">
+        <div className="space-y-2 border-t border-agent-border/60 pt-4">
           <div className="font-semibold text-agent-foreground">
             {t('Refinement notes pending review (30-day expiry)')}
           </div>
-          {activeRefinements.map((item) => (
-            <div
-              key={item.id}
-              data-testid={`memory-refinement-${item.id}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-agent-border p-2.5"
-            >
-              <div className="space-y-0.5">
-                <div className="text-agent-foreground">{item.content}</div>
-                <div className="font-mono text-[11px] text-agent-muted-foreground">
-                  {item.id}
-                  {item.expiresAt ? ` · ${t('Expires')} ${item.expiresAt.slice(0, 10)}` : ''}
+          <div className="divide-y divide-agent-border/60 border-t border-b border-agent-border/60">
+            {activeRefinements.map((item) => (
+              <div
+                key={item.id}
+                data-testid={`memory-refinement-${item.id}`}
+                className="flex flex-wrap items-center justify-between gap-3 py-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="text-agent-foreground">{item.content}</div>
+                  <div className="font-mono text-[11px] text-agent-muted-foreground">
+                    {item.id}
+                    {item.expiresAt ? ` · ${t('Expires')} ${item.expiresAt.slice(0, 10)}` : ''}
+                  </div>
                 </div>
+                {!readOnly ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid={`memory-renew-${item.id}`}
+                      onClick={() => void handleRefinementAction(item.id, 'renew')}
+                      className="h-7 rounded-full border border-agent-border bg-agent-canvas px-2.5 text-agent-foreground hover:bg-agent-muted/60"
+                    >
+                      {t('Renew 30d')}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`memory-convert-${item.id}`}
+                      onClick={() => void handleRefinementAction(item.id, 'convert')}
+                      className="h-7 rounded-full border border-agent-border bg-agent-canvas px-2.5 text-agent-foreground hover:bg-agent-muted/60"
+                    >
+                      {t('Make ordinary')}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`memory-withdraw-${item.id}`}
+                      onClick={() => void handleRefinementAction(item.id, 'withdraw')}
+                      className="h-7 rounded-full border border-agent-destructive/30 px-2.5 text-agent-destructive hover:bg-agent-destructive/10"
+                    >
+                      {t('Withdraw')}
+                    </button>
+                  </div>
+                ) : null}
               </div>
-              {!readOnly ? (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid={`memory-renew-${item.id}`}
-                    onClick={() => void handleRefinementAction(item.id, 'renew')}
-                    className="rounded border border-agent-border px-2 py-1 hover:bg-agent-foreground/5"
-                  >
-                    {t('Renew 30d')}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`memory-convert-${item.id}`}
-                    onClick={() => void handleRefinementAction(item.id, 'convert')}
-                    className="rounded border border-agent-border px-2 py-1 hover:bg-agent-foreground/5"
-                  >
-                    {t('Make ordinary')}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`memory-withdraw-${item.id}`}
-                    onClick={() => void handleRefinementAction(item.id, 'withdraw')}
-                    className="rounded border border-rose-500/40 px-2 py-1 text-rose-600 hover:bg-rose-500/10"
-                  >
-                    {t('Withdraw')}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       ) : null}
 

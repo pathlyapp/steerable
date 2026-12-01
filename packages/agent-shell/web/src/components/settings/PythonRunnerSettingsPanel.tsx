@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { LuCodeXml } from 'react-icons/lu';
 import { t } from '@/i18n';
 import {
   getHostBridge,
@@ -86,11 +85,10 @@ export function PythonRunnerSettingsPanel() {
 
   return (
     <section className="space-y-2" data-testid="settings-section-python-runner">
-      <h2 className="flex items-center gap-1.5 text-xs font-semibold text-agent-foreground">
-        <LuCodeXml className="h-3.5 w-3.5 text-agent-muted-foreground" />
+      <h2 className="text-xs font-semibold text-agent-foreground">
         {t('Python code runner')}
       </h2>
-      <div className="space-y-3 rounded-agent-md border border-agent-border bg-agent-card p-3 text-xs">
+      <div className="space-y-3 border-t border-b border-agent-border/60 py-3.5 text-xs">
         <p className="leading-relaxed text-agent-muted-foreground">
           {t(
             'run_code uses a separate Python interpreter. Downloading and configuring it does not block chat. Changes take effect after you restart the app.',

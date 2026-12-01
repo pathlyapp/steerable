@@ -34,6 +34,7 @@ import {
   type AttachmentFile,
 } from '@/lib/attachments';
 import { parseModeSlashCommand } from '@/lib/chat-mode-store';
+import { clearChatDraft, getChatDraft, setChatDraft } from '@/lib/chat-draft-store';
 
 /**
  * LocalChatPanel — the product chat shell.
@@ -183,6 +184,8 @@ export interface LocalChatPanelProps {
    */
   suggestedReplies?: string[];
   onSelectSuggestion?: (text: string) => void;
+  /** 切去设置页或切换会话时在内存中保留未发送草稿文本。 */
+  preserveDraft?: boolean;
 }
 
 export function LocalChatPanel({
@@ -246,8 +249,27 @@ export function LocalChatPanel({
   onShare,
   suggestedReplies,
   onSelectSuggestion,
+  preserveDraft = false,
 }: LocalChatPanelProps) {
-  const [inputValue, setInputValue] = useState('');
+  const [inputValue, setInputValueState] = useState(() =>
+    preserveDraft ? getChatDraft(chatId) : '',
+  );
+  const setInputValue = useCallback(
+    (next: string | ((prev: string) => string)) => {
+      setInputValueState((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        if (preserveDraft) {
+          setChatDraft(chatId, resolved);
+        }
+        return resolved;
+      });
+    },
+    [preserveDraft, chatId],
+  );
+  useEffect(() => {
+    if (!preserveDraft) return;
+    setInputValueState(getChatDraft(chatId));
+  }, [preserveDraft, chatId]);
   const [files, setFiles] = useState<AttachmentFile[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [mentionReferences, setMentionReferences] = useState<MentionReference[]>([]);
@@ -339,6 +361,9 @@ export function LocalChatPanel({
     const submittedMentions = mentionReferences;
     // 失败项留在输入框里，用户可以直接重试 / 移除；成功项随消息发出后清掉。
     const failedFiles = failures.map((f) => f.file);
+    if (preserveDraft) {
+      clearChatDraft(chatId);
+    }
     setInputValue('');
     setFiles(failedFiles);
     setMentionReferences([]);

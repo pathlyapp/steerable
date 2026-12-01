@@ -21,6 +21,7 @@ import type { AgentOutletContext } from '@/layouts/AgentLayout';
 import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
 import { resetProjectsStoreForTests } from '@/hooks/useProjects';
 import { clearChatModeStoreForTests } from '@/lib/chat-mode-store';
+import { resetChatDraftsForTests } from '@/lib/chat-draft-store';
 
 const electronState = { active: true };
 const bridgeRequest = vi.fn();
@@ -290,6 +291,7 @@ function pressEnter() {
 beforeEach(() => {
   resetProjectsStoreForTests();
   clearChatModeStoreForTests();
+  resetChatDraftsForTests();
   vi.clearAllMocks();
   localStorage.clear();
   sessionStorage.clear();

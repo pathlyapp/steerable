@@ -21,13 +21,19 @@
 
 @theme {
   --color-agent-canvas: hsl(0 0% 100%);
+  --color-agent-background: hsl(0 0% 100%);
+  --color-agent-card: hsl(0 0% 100%);
   --color-agent-foreground: hsl(240 10% 3.9%);
+  --color-agent-primary: hsl(240 10% 3.9%);
+  --color-agent-primary-foreground: hsl(0 0% 100%);
   --color-agent-muted: hsl(240 4.8% 95.9%);
   --color-agent-muted-foreground: hsl(240 5% 32%);
   --color-agent-border: hsl(240 5.9% 90%);
   --color-agent-accent: hsl(217 91% 42%);
   --color-agent-accent-foreground: hsl(0 0% 100%);
   --color-agent-destructive: hsl(0 75% 42%);
+  --color-agent-success: hsl(142 71% 30%);
+  --color-agent-warning: hsl(28 90% 40%);
   --color-agent-tool-read: hsl(142 71% 22%);
   --color-agent-tool-write: hsl(28 90% 28%);
   --color-agent-tool-destructive: hsl(0 75% 42%);
