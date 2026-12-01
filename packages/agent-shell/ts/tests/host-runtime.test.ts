@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   projectGet: vi.fn((): unknown => undefined),
   refreshAllEnabled: vi.fn(async () => {}),
   seedProductServers: vi.fn(),
+  setPhase9Store: vi.fn(),
   setTaskServices: vi.fn(),
   setLoopMonitor: vi.fn(),
   loopMonitorConstructed: vi.fn(),
@@ -65,6 +66,7 @@ vi.mock('../src/terminal-manager.js', () => ({
 }));
 vi.mock('../src/tool-router.js', () => ({
   ToolRouter: class {
+    setPhase9Store = mocks.setPhase9Store;
     setTaskServices = mocks.setTaskServices;
     setLoopMonitor = mocks.setLoopMonitor;
     registerToolContributions = mocks.registerToolContributions;
@@ -175,6 +177,7 @@ describe('createHostRuntime · 装配', () => {
     expect(rt.taskService).toBeDefined();
     expect(rt.localBackendRouter).toBeDefined();
     expect(rt.localBackendRouter.setAskReplay).toHaveBeenCalledOnce();
+    expect(mocks.setPhase9Store).toHaveBeenCalledOnce();
     expect(mocks.setTaskServices).toHaveBeenCalledOnce();
     expect(mocks.loopMonitorConstructed).toHaveBeenCalledOnce();
     expect(mocks.setLoopMonitor).toHaveBeenCalledOnce();

@@ -263,7 +263,10 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
       }
     }
     touchHostActivity();
-    const chatRecord = chatId && activeStore ? await activeStore.getChat(chatId) : null;
+    const chatRecord =
+      chatId && activeStore && typeof activeStore.getChat === 'function'
+        ? await activeStore.getChat(chatId)
+        : null;
     const isFork = Boolean(chatRecord?.forkedFrom);
     const isSubagent = Boolean(p.context?.isSubagent || p.context?.childId);
     const memoryWorkspaceId = chatId

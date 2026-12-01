@@ -40,6 +40,7 @@ function createFakeScopedStore(tenantId: string, userId: string): ScopedStore {
   return {
     scope: { tenantId, userId },
     addMessage: vi.fn(),
+    getChat: vi.fn(async () => null),
   } as unknown as ScopedStore;
 }
 
