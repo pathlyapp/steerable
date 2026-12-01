@@ -4,6 +4,8 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.6](https://github.com/pathlyapp/steerable/compare/v0.14.5...v0.14.6) - 2026-12-01
+
 ### Added
 
 - **shell-web, pack-sdk:** Codex-style Settings center redesign — in-place `SettingsSidebar` with 4-group taxonomy (`General`, `Extensions`, `Data & Security`, `About`), keyword filter (`/`), `⌘,` / `Ctrl+,` / `Escape` roundtrip navigation with unsent chat draft preservation (`chat-draft-store`), lazy single-subpage mounting, borderless `SettingSection` / `SettingRow` / `SettingSwitch` / `SettingSegmented` primitives, and optional `group` / `description` / `keywords` metadata on `PackSettingsPanelContribution`.
