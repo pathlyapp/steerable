@@ -1759,6 +1759,8 @@ function AgentChatView({
             chatSlots={ctx.chatSlots}
             rightPanel={ctx.rightPanel}
             openPanelIds={ctx.openPanelIds}
+            hiddenPanelCount={ctx.hiddenPanelCount}
+            hiddenPanelTitle={ctx.hiddenPanelTitle}
             onOpenRightPanel={ctx.onOpenRightPanel}
             showProject={showProjectsChrome}
             project={chatProject}
@@ -1778,7 +1780,7 @@ function AgentChatView({
             : undefined
         }
         onEditUserMessage={hasHostBridge() ? handleEditUserMessage : undefined}
-        inputPlaceholder={t("Message the local Agent…")}
+        inputPlaceholder={t("Message the Agent, type / for skills and commands…")}
         agents={ctx.agents}
         chats={ctx.chats}
         currentAgent={agent}
@@ -2107,8 +2109,9 @@ function EmptyChatGate() {
             placeholder={
               mode === "plan"
                 ? t("Describe your goal. The Agent will make a plan first…")
-                : t("Message the local Agent…")
+                : t("Ask anything, type / for skills and commands…")
             }
+            layoutVariant="hero"
             currentAgent={selectedAgent}
             agents={ctx.agents}
             chats={ctx.chats}
@@ -2119,7 +2122,7 @@ function EmptyChatGate() {
                 ? () => setLlmSettingsOpen(true)
                 : undefined
             }
-            toolbarExtras={
+            toolbarTrailing={
               <ModelPicker
                 model={modelOverride}
                 reasoningEffort={effortOverride}

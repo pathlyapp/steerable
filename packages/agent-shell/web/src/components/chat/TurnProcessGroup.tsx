@@ -137,6 +137,9 @@ export function TurnProcessGroup({
       isToolRunning={isActionRunning}
       isInteractiveRunningTool={isInteractiveRunningAction}
       isTrailingHousekeepingTool={isTerminalHousekeepingAction}
+      isBackgroundHousekeepingTool={(action) =>
+        action.tool === 'todo_write' || action.tool === 'update_plan'
+      }
       classifyFoldableRoundAction={classifyFoldableRoundAction}
       renderRoundFoldPreview={(actions, { expand }) => (
         <ImageRoundFoldStrip actions={actions} chatId={chatId} onExpand={expand} />

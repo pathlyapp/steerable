@@ -1,5 +1,5 @@
 /**
- * ChatProjectBadge / ProjectPickerButton：空列表可直接新建项目。
+ * ChatProjectBadge / ProjectPickerButton：空列表新建、实时搜索过滤、选择本地文件夹一步绑定。
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import type { LocalProject } from '@/lib/local-api';
 const createProject = vi.fn();
 const updateChatProject = vi.fn();
 const updateProject = vi.fn();
+const selectDirectory = vi.fn();
 
 vi.mock('@/lib/local-api', () => ({
   createProject: (...args: unknown[]) => createProject(...args),
@@ -18,7 +19,7 @@ vi.mock('@/lib/local-api', () => ({
 vi.mock('@/lib/host-bridge', () => ({
   hasHostBridge: () => true,
   getHostBridge: () => ({
-    local: { selectDirectory: vi.fn() },
+    local: { selectDirectory: (...args: unknown[]) => selectDirectory(...args) },
   }),
 }));
 
@@ -36,6 +37,7 @@ beforeEach(() => {
   createProject.mockReset();
   updateChatProject.mockReset();
   updateProject.mockReset();
+  selectDirectory.mockReset();
   createProject.mockResolvedValue({
     success: true,
     project: {
@@ -49,8 +51,25 @@ beforeEach(() => {
   updateChatProject.mockResolvedValue({});
 });
 
-describe('ChatProjectBadge 空项目', () => {
-  it('关联到项目标题旁和空态都有新建入口，创建后绑定当前会话', async () => {
+const SAMPLE_PROJECTS: LocalProject[] = [
+  {
+    id: 'proj-dufu',
+    name: '杜甫专题',
+    folderPath: '/Users/dev/dufu-slides',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'proj-libai',
+    name: '李白诗集',
+    folderPath: '/Users/dev/libai-poems',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+describe('ChatProjectBadge 空项目与菜单交互', () => {
+  it('关联到项目标题旁和底部都有新建入口，创建后绑定当前会话', async () => {
     const onProjectsChanged = vi.fn(async () => {});
     const onChatProjectChanged = vi.fn(async () => {});
     render(
@@ -87,13 +106,7 @@ describe('ChatProjectBadge 空项目', () => {
       <div>
         <ChatProjectBadge
           chatId="chat-1"
-          project={{
-            id: 'proj-1',
-            name: '杜甫专题',
-            folderPath: '/tmp/dufu',
-            createdAt: '2026-01-01T00:00:00.000Z',
-            updatedAt: '2026-01-01T00:00:00.000Z',
-          }}
+          project={SAMPLE_PROJECTS[0]}
           projects={[]}
           onProjectsChanged={vi.fn()}
           onChatProjectChanged={vi.fn()}
@@ -119,9 +132,66 @@ describe('ChatProjectBadge 空项目', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     expect(onNeighborClick).toHaveBeenCalledTimes(1);
   });
+
+  it('会话内选择本地文件夹：新目录自动创建同名项目并关联，已有目录直接复用', async () => {
+    const onProjectsChanged = vi.fn(async () => {});
+    const onChatProjectChanged = vi.fn(async () => {});
+    selectDirectory.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['/Users/dev/su-shi'],
+    });
+    createProject.mockResolvedValueOnce({
+      success: true,
+      project: {
+        id: 'proj-sushi',
+        name: 'su-shi',
+        folderPath: '/Users/dev/su-shi',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    });
+
+    render(
+      <ChatProjectBadge
+        chatId="chat-1"
+        project={null}
+        projects={SAMPLE_PROJECTS}
+        onProjectsChanged={onProjectsChanged}
+        onChatProjectChanged={onChatProjectChanged}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Choose a project/ }));
+    fireEvent.click(screen.getByTestId('pick-local-folder'));
+
+    await waitFor(() =>
+      expect(createProject).toHaveBeenCalledWith({
+        name: 'su-shi',
+        folderPath: '/Users/dev/su-shi',
+      }),
+    );
+    await waitFor(() =>
+      expect(updateChatProject).toHaveBeenCalledWith('chat-1', 'proj-sushi'),
+    );
+
+    // 已有目录直接复用，不重复创建项目
+    createProject.mockClear();
+    updateChatProject.mockClear();
+    selectDirectory.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['/Users/dev/dufu-slides/'],
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Choose a project/ }));
+    fireEvent.click(screen.getByTestId('pick-local-folder'));
+
+    await waitFor(() =>
+      expect(updateChatProject).toHaveBeenCalledWith('chat-1', 'proj-dufu'),
+    );
+    expect(createProject).not.toHaveBeenCalled();
+  });
 });
 
-describe('ProjectPickerButton 空项目', () => {
+describe('ProjectPickerButton 搜索过滤与本地目录选择', () => {
   it('空态点新建项目会打开弹窗并在创建后选中', async () => {
     const onChange = vi.fn();
     const onProjectsChanged = vi.fn(async () => {});
@@ -142,5 +212,51 @@ describe('ProjectPickerButton 空项目', () => {
     await waitFor(() => expect(createProject).toHaveBeenCalledWith({ name: '演示' }));
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('proj-new'));
     expect(onProjectsChanged).toHaveBeenCalled();
+  });
+
+  it('支持实时按项目名或路径搜索，无匹配时显示空提示，一步选择本地文件夹即选中', async () => {
+    const onChange = vi.fn();
+    const onProjectsChanged = vi.fn(async () => {});
+    selectDirectory.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['/Users/dev/wangwei'],
+    });
+    createProject.mockResolvedValueOnce({
+      success: true,
+      project: {
+        id: 'proj-wangwei',
+        name: 'wangwei',
+        folderPath: '/Users/dev/wangwei',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    });
+
+    render(
+      <ProjectPickerButton
+        projects={SAMPLE_PROJECTS}
+        value={null}
+        onChange={onChange}
+        onProjectsChanged={onProjectsChanged}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Choose a project/ }));
+    const search = screen.getByTestId('project-search-input');
+    fireEvent.change(search, { target: { value: 'libai' } });
+    expect(screen.getByRole('menuitem', { name: '李白诗集' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: '杜甫专题' })).toBeNull();
+
+    fireEvent.change(search, { target: { value: '不存在的目录' } });
+    expect(screen.getByText('No matching projects')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('pick-local-folder'));
+    await waitFor(() =>
+      expect(createProject).toHaveBeenCalledWith({
+        name: 'wangwei',
+        folderPath: '/Users/dev/wangwei',
+      }),
+    );
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('proj-wangwei'));
   });
 });

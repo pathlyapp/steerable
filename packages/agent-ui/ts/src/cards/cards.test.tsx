@@ -705,6 +705,49 @@ describe('ToolExecutionCard', () => {
     expect(screen.getByText('Failed')).toBeTruthy();
     expect(screen.getByText(/1\.4s/)).toBeTruthy();
   });
+
+  it('T-UI-01 omits duplicate sr-only status word when label already includes completion status', () => {
+    const { container, rerender } = render(
+      <ToolExecutionCard
+        variant="ghost"
+        quietSuccess
+        label="更新待办 · 5/5 已完成"
+        labels={{ succeeded: '已完成' }}
+        payload={{
+          id: 't-todo-zh',
+          name: 'todo_write',
+          status: 'succeeded',
+          summary: '',
+          args: null,
+          output: null,
+          error: null,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    expect(container.querySelector('.sr-only')).toBeNull();
+
+    rerender(
+      <ToolExecutionCard
+        variant="ghost"
+        quietSuccess
+        label="Update todos · 5/5 done"
+        payload={{
+          id: 't-todo-en',
+          name: 'todo_write',
+          status: 'succeeded',
+          summary: '',
+          args: null,
+          output: null,
+          error: null,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    expect(container.querySelector('.sr-only')).toBeNull();
+  });
 });
 
 describe('ActionSegmentCard', () => {

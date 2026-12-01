@@ -82,6 +82,10 @@ interface ChatHeaderProps {
   rightPanel?: string | null;
   /** 已经打开且正在显示的标签。缺省时只把 rightPanel 当作唯一打开项。 */
   openPanelIds?: readonly string[];
+  /** 右侧整栏收起时，当前会话后台已就绪待预览的标签数。 */
+  hiddenPanelCount?: number;
+  /** 右侧整栏收起时待预览的激活标签标题。 */
+  hiddenPanelTitle?: string | null;
   /** 右侧整栏关着时，点标题栏开关把它打开。 */
   onOpenRightPanel?: () => void;
   /** 产品打开项目入口时，summary 展示当前对话关联的目录。 */
@@ -114,6 +118,8 @@ export function ChatHeader({
   chatSlots = [],
   rightPanel = null,
   openPanelIds,
+  hiddenPanelCount = 0,
+  hiddenPanelTitle = null,
   onOpenRightPanel,
   showProject = false,
   project = null,
@@ -450,7 +456,12 @@ export function ChatHeader({
         </button>
       )}
       {chat && canTogglePanel && openIds.length === 0 && (
-        <PanelToggleButton pressed={false} onClick={() => onOpenRightPanel?.()} />
+        <PanelToggleButton
+          pressed={false}
+          hiddenTabCount={hiddenPanelCount}
+          hiddenActiveTitle={hiddenPanelTitle}
+          onClick={() => onOpenRightPanel?.()}
+        />
       )}
       {popoverNode}
       {chat && treeModalOpen && (

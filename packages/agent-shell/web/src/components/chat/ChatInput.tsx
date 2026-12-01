@@ -19,13 +19,13 @@ import {
   LuArrowUp,
   LuBot,
   LuChevronDown,
+  LuInfinity,
   LuSquare,
   LuBlocks,
   LuPlug,
   LuFile,
-  LuPaperclip,
+  LuPlus,
   LuX,
-  LuInfinity,
   LuListChecks,
   LuMessageSquare,
 } from 'react-icons/lu';
@@ -155,13 +155,20 @@ export interface ChatInputProps {
   onSelectAgent?: (agentId: string) => void | Promise<void>;
   /** Settings gear callback. When unset, the gear button is hidden. */
   onOpenSettings?: () => void;
-  /** Extra controls on the left toolbar (e.g. the model/effort picker).
-   * Rendered after the mode toggle and before the settings gear. */
+  /** Extra controls on the right toolbar (legacy alias for `toolbarTrailing`). */
   toolbarExtras?: ReactNode;
-  /** Slot in the composer meta row above the input box, before the agent
-   * picker (e.g. the project badge). */
+  /** Right-side toolbar controls rendered between the Plan switch and Send button (e.g. ModelPicker + ContextUsagePill). */
+  toolbarTrailing?: ReactNode;
+  /**
+   * Composer presentation variant:
+   * - `'hero'`: New-chat landing page with WorkBuddy-style two-tier white card + lower config tray;
+   * - `'chat'`: Active conversation single-card layout (collapses default single-agent meta row);
+   * - `undefined`: Standalone default preserving explicit `composer-meta-row` slots.
+   */
+  layoutVariant?: 'hero' | 'chat';
+  /** Slot for project picker/badge (in hero tray for `'hero'`, left toolbar for `'chat'`, or meta row when unset). */
   leadingChrome?: ReactNode;
-  /** Slot in the composer meta row above the input box, right-aligned (e.g. SessionTodoList). */
+  /** Slot in the composer meta row above the input box, right-aligned (e.g. SessionOrchestrationFlow). */
   trailingChrome?: ReactNode;
   /** Current chat mode. When unset the toggle is hidden (defaults to 'agent'). */
   mode?: ChatMode;
@@ -960,6 +967,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       onSelectAgent,
       onOpenSettings: _onOpenSettings,
       toolbarExtras,
+      toolbarTrailing,
+      layoutVariant,
       leadingChrome,
       trailingChrome,
       mode,
@@ -1025,6 +1034,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     // 工具栏"空间不足时优先隐藏快捷键提示"的测量 refs，见下方 useLayoutEffect。
     const toolbarRowRef = useRef<HTMLDivElement>(null);
     const toolbarLeftRef = useRef<HTMLDivElement>(null);
+    const toolbarControlsRightRef = useRef<HTMLDivElement>(null);
     const hintRef = useRef<HTMLDivElement>(null);
     const sendButtonRef = useRef<HTMLButtonElement>(null);
     const [hintsSuppressed, setHintsSuppressed] = useState(false);
@@ -1458,17 +1468,22 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       const check = () => {
         if (row.clientWidth === 0) return; // 无布局环境（happy-dom）不干预
         const hint = hintRef.current;
+        const rightControls = toolbarControlsRightRef.current;
         const send = sendButtonRef.current;
         const prevShrink = left.style.flexShrink;
+        const prevRightShrink = rightControls?.style.flexShrink ?? '';
         left.style.flexShrink = '0';
+        if (rightControls) rightControls.style.flexShrink = '0';
         const prevHintDisplay = hint?.style.display ?? '';
         if (hint) hint.style.display = 'block';
         const needed =
           left.getBoundingClientRect().width +
           (hint?.getBoundingClientRect().width ?? 0) +
+          (rightControls?.getBoundingClientRect().width ?? 0) +
           (send?.getBoundingClientRect().width ?? 0) +
-          16; // gap-2 ×2：左右组之间 + 提示与发送键之间
+          24; // 左右组间距 + 右侧组内间距
         left.style.flexShrink = prevShrink;
+        if (rightControls) rightControls.style.flexShrink = prevRightShrink;
         if (hint) hint.style.display = prevHintDisplay;
         const available = row.clientWidth - 16; // px-2 两侧
         const suppress = needed > available + 1;
@@ -2151,19 +2166,46 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       );
     }
 
+    const effectiveTrailing = toolbarTrailing ?? toolbarExtras;
+    const isHeroVariant = layoutVariant === 'hero';
+    const isChatVariant = layoutVariant === 'chat';
+    const hasMentionedAgents = mentionReferences.some(
+      (ref) => ref.type === 'agent' && ref.id !== selectedAgent?.id,
+    );
+    const isDefaultAgent = Boolean(
+      selectedAgent &&
+        sortedAgents.length > 0 &&
+        selectedAgent.id === sortedAgents[0]?.id,
+    );
+    const showMetaAgent = isHeroVariant
+      ? false
+      : isChatVariant
+        ? Boolean(selectedAgent && (!isDefaultAgent || hasMentionedAgents))
+        : Boolean(selectedAgent);
+    const showMetaLeading = !isHeroVariant && !isChatVariant && Boolean(leadingChrome);
+    const showMetaRow =
+      showMetaLeading || showMetaAgent || Boolean(trailingChrome);
+    const showHeroTray =
+      isHeroVariant &&
+      Boolean(
+        leadingChrome ||
+          (execPolicy && onExecPolicyChange) ||
+          selectedAgent,
+      );
+
     return (
       // @container：底栏元素的显隐/宽度用容器查询（@sm = 384px）而不是
       // 视口断点——侧边栏占宽后，视口够宽但输入框本身可能已经很窄。
       <div className="chat-input-container @container relative px-2.5 pb-2.5 pt-1">
-        {(leadingChrome || selectedAgent || trailingChrome) && (
+        {showMetaRow && (
           <div
             className="relative mb-1 flex min-w-0 items-end gap-1 pl-0.5"
             data-testid="composer-meta-row"
           >
-            {(leadingChrome || selectedAgent) && (
+            {(showMetaLeading || showMetaAgent) && (
               <div className="flex h-6 min-w-0 items-center gap-1">
-                {leadingChrome}
-                {selectedAgent && (
+                {showMetaLeading ? leadingChrome : null}
+                {showMetaAgent && selectedAgent && (
                   <AgentSelect
                     refEl={agentMenuRef}
                     agent={selectedAgent}
@@ -2333,13 +2375,22 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           </div>
         )}
         <div
+          className={
+            isHeroVariant
+              ? 'rounded-2xl border border-agent-border/50 bg-agent-muted/45 p-1 pb-1.5'
+              : undefined
+          }
+        >
+        <div
           ref={dropBoxRef}
-          className={`chat-input-box flex flex-col rounded-agent-lg border bg-agent-canvas shadow-sm transition-all duration-200 ${
+          className={`chat-input-box flex flex-col ${
+            isHeroVariant ? 'rounded-xl shadow-2xs' : 'rounded-agent-lg shadow-sm'
+          } border bg-agent-canvas transition-all duration-200 ${
             isDragging
               ? 'border-blue-500 ring-2 ring-blue-500/20'
               : mode === 'plan'
                 ? 'border-amber-400/70 ring-1 ring-amber-400/20'
-                : 'border-agent-border'
+                : 'border-agent-border/85'
           }`}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
@@ -2383,7 +2434,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           )}
           <div className="chat-input-surface relative overflow-hidden">
             <div
-              className="chat-input-placeholder pointer-events-none absolute inset-x-0 top-0 px-2.5 pt-2 text-xs text-agent-muted-foreground"
+              className="chat-input-placeholder pointer-events-none absolute inset-x-0 top-0 truncate px-2.5 pt-2 text-xs text-agent-muted-foreground"
               style={{ visibility: value ? 'hidden' : undefined }}
             >
               {placeholder}
@@ -2427,65 +2478,53 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           )}
           <div
             ref={toolbarRowRef}
-            className="flex items-center justify-between gap-1.5 px-2 py-1 text-[12px] leading-[1.45]"
+            className="flex items-center justify-between gap-2 px-2 py-1.5 text-[12px] leading-[1.45]"
           >
-            {/* Left toolbar: mode + exec sandbox + host extras + settings.
-                Agent picker lives in the meta row above the box, next to
-                the project badge. min-w-0 允许窄屏时胶囊截断收缩。 */}
+            {/* Left cluster: fixed [+] attachment anchor + active-chat permissions/project. */}
             <div ref={toolbarLeftRef} className="flex min-w-0 items-center gap-1">
-              {mode && onModeChange && getWebChatModes().length > 1 && (
-                <ModeToggle
-                  mode={mode}
-                  disabled={Boolean(disabled)}
-                  onChange={onModeChange}
-                />
+              {allowFileAttach && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handlePickFiles}
+                    disabled={disabled || isStreaming}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground transition-colors hover:bg-agent-foreground/8 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    title={t('Upload files, or paste images into the input box')}
+                    aria-label={t('Upload files')}
+                    data-testid="chat-attach"
+                  >
+                    <LuPlus className="h-4 w-4" />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    onChange={handleFileInputChange}
+                  />
+                </>
               )}
-              {execPolicy && onExecPolicyChange && (
+              {!isHeroVariant && execPolicy && onExecPolicyChange && (
                 <ExecPolicyPicker
                   policy={execPolicy}
                   disabled={disabled}
                   onChange={onExecPolicyChange}
                 />
               )}
-              {toolbarExtras}
-              {allowFileAttach && (
-                <>
-              <button
-                type="button"
-                onClick={handlePickFiles}
-                disabled={disabled || isStreaming}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                title={t('Upload files, or paste images into the input box')}
-                aria-label={t('Upload files')}
-                data-testid="chat-attach"
-              >
-                <LuPaperclip className="h-3 w-3" />
-              </button>
-              {/* 隐藏的原生多选文件输入：点击回形针按钮触发系统选择框。 */}
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                aria-hidden="true"
-                tabIndex={-1}
-                onChange={handleFileInputChange}
-              />
-                </>
-              )}
+              {isChatVariant && leadingChrome ? leadingChrome : null}
             </div>
-            {/* shrink-0：发送键是固定尺寸圆钮，窄容器下不允许被压扁；
-                收缩量由左侧可截断的选择器吸收。 */}
-            <div className="flex shrink-0 items-center gap-2">
-              {/* 快捷键提示：空闲态隐藏常规 Enter/Shift+Enter 教程以降噪；
-                  仅在流式期间提示低频高价值的排队/插队/停止，空间不足时优先收起 */}
+
+            {/* Right cluster: streaming shortcuts + Plan switch + ModelPicker/ContextRing + Send. */}
+            <div className="flex min-w-0 items-center gap-1.5">
               {isStreaming && (
                 <div
                   ref={hintRef}
-                  className={`${hintsSuppressed ? 'hidden' : 'block'} text-[11px] text-agent-muted-foreground/80`}
+                  className={`${hintsSuppressed ? 'hidden' : 'block'} shrink-0 text-[11px] text-agent-muted-foreground/80`}
                 >
                   {onFollowUp && (
-                    <span className="ml-2">
+                    <span className="ml-1.5">
                       <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
                         Enter
                       </kbd>
@@ -2493,7 +2532,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                     </span>
                   )}
                   {onSteer && (
-                    <span className="ml-2">
+                    <span className="ml-1.5">
                       <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
                         {MOD_KEY_LABEL}
                       </kbd>
@@ -2504,7 +2543,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                       <span className="ml-1">{t('Interject')}</span>
                     </span>
                   )}
-                  <span className="ml-2">
+                  <span className="ml-1.5">
                     <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
                       Esc
                     </kbd>
@@ -2512,6 +2551,19 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   </span>
                 </div>
               )}
+              <div
+                ref={toolbarControlsRightRef}
+                className="flex min-w-0 items-center gap-1"
+              >
+                {mode && onModeChange && getWebChatModes().length > 1 && (
+                  <ModePlanToggle
+                    mode={mode}
+                    disabled={Boolean(disabled)}
+                    onChange={onModeChange}
+                  />
+                )}
+                {effectiveTrailing}
+              </div>
               <button
                 ref={sendButtonRef}
                 type="button"
@@ -2519,10 +2571,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 disabled={!isStreaming && !canSend}
                 className={
                   isStreaming
-                    ? 'flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-agent-destructive text-white transition hover:opacity-90'
+                    ? 'flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-agent-destructive text-white transition hover:opacity-90'
                     : canSend
-                      ? 'flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-agent-foreground text-agent-canvas transition hover:opacity-90'
-                      : 'flex h-6 w-6 shrink-0 cursor-not-allowed items-center justify-center rounded-full bg-agent-muted text-agent-muted-foreground'
+                      ? 'flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-agent-foreground text-agent-canvas transition hover:opacity-90'
+                      : 'flex h-7 w-7 shrink-0 cursor-not-allowed items-center justify-center rounded-full bg-agent-muted text-agent-muted-foreground'
                 }
                 title={
                   isStreaming
@@ -2546,6 +2598,34 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             </div>
           </div>
         </div>
+        {showHeroTray && (
+          <div
+            className="flex flex-wrap items-center gap-1.5 px-2 pt-1.5"
+            data-testid="composer-hero-tray"
+          >
+            {leadingChrome}
+            {execPolicy && onExecPolicyChange && (
+              <ExecPolicyPicker
+                policy={execPolicy}
+                disabled={disabled}
+                onChange={onExecPolicyChange}
+              />
+            )}
+            {selectedAgent && (
+              <AgentSelect
+                refEl={agentMenuRef}
+                agent={selectedAgent}
+                agents={sortedAgents}
+                open={agentMenuOpen}
+                disabled={disabled || isStreaming || !onSelectAgent}
+                onOpenChange={setAgentMenuOpen}
+                onSelect={handleSelectAgent}
+                mentionReferences={mentionReferences}
+              />
+            )}
+          </div>
+        )}
+        </div>
       </div>
     );
   },
@@ -2556,10 +2636,10 @@ function agentInitial(agent: LocalChatAgent): string {
 }
 
 /**
- * ModeToggle — segmented Agent / Plan switch (类 Cursor 的 mode 切换).
- * Plan 模式下后端只暴露只读工具并引导模型先出结构化计划。
+ * ModePlanToggle — single lightweight switch for Plan mode (WorkBuddy / DeepSeek style).
+ * Off = default Agent execution mode; On = read-only Plan mode with amber highlight.
  */
-function ModeToggle({
+function ModePlanToggle({
   mode,
   disabled,
   onChange,
@@ -2568,52 +2648,30 @@ function ModeToggle({
   disabled: boolean;
   onChange: (mode: ChatMode) => void;
 }) {
+  const isPlan = mode === 'plan';
   return (
-    // shrink-0：分段控件被 flex 压缩会压扁文字；极窄容器（<@sm）退化为
-    // 纯图标（title 兜底语义），把收缩量让给可截断的选择器。
-    <div
-      className="inline-flex h-6 shrink-0 items-center rounded-full border border-agent-border bg-agent-canvas p-0.5"
-      role="radiogroup"
-      aria-label={t('Chat mode')}
-      data-testid="mode-toggle"
+    <button
+      type="button"
+      role="switch"
+      aria-checked={isPlan}
+      disabled={disabled}
+      onClick={() => onChange(isPlan ? 'agent' : 'plan')}
+      title={
+        isPlan
+          ? t('Plan mode is on. Click or press Shift+Tab to return to Agent mode')
+          : t('Turn on Plan mode: explore read-only and make a plan first (Shift+Tab)')
+      }
+      data-testid="mode-plan"
+      className={[
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+        isPlan
+          ? 'border-amber-400/55 bg-amber-400/15 font-medium text-amber-700 dark:text-amber-300'
+          : 'border-transparent bg-transparent text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+      ].join(' ')}
     >
-      <button
-        type="button"
-        role="radio"
-        aria-checked={mode === 'agent'}
-        disabled={disabled}
-        onClick={() => onChange('agent')}
-        title={t('Agent mode: carry out the task directly (Shift+Tab)')}
-        data-testid="mode-agent"
-        className={[
-          'inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
-          mode === 'agent'
-            ? 'bg-agent-foreground/10 text-agent-foreground font-medium'
-            : 'text-agent-muted-foreground hover:text-agent-foreground',
-        ].join(' ')}
-      >
-        <LuInfinity className="h-3 w-3" />
-        <span className="@max-sm:hidden">{t('Agent')}</span>
-      </button>
-      <button
-        type="button"
-        role="radio"
-        aria-checked={mode === 'plan'}
-        disabled={disabled}
-        onClick={() => onChange('plan')}
-        title={t('Plan mode: explore read-only and make a plan first (Shift+Tab)')}
-        data-testid="mode-plan"
-        className={[
-          'inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
-          mode === 'plan'
-            ? 'bg-amber-400/20 text-amber-700 dark:text-amber-300 font-medium'
-            : 'text-agent-muted-foreground hover:text-agent-foreground',
-        ].join(' ')}
-      >
-        <LuListChecks className="h-3 w-3" />
-        <span className="@max-sm:hidden">{t('Plan')}</span>
-      </button>
-    </div>
+      <LuListChecks className="h-3.5 w-3.5 shrink-0" />
+      <span className="@max-sm:hidden">{t('Plan')}</span>
+    </button>
   );
 }
 

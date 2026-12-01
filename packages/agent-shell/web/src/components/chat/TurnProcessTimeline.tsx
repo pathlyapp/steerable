@@ -400,6 +400,7 @@ function selectFeaturedToolIndex<TTool>(
   actions: readonly TTool[],
   isToolRunning?: (action: TTool) => boolean,
   isInteractiveRunningTool?: (action: TTool) => boolean,
+  isBackgroundHousekeepingTool?: (action: TTool) => boolean,
 ): number {
   if (isInteractiveRunningTool) {
     for (let i = actions.length - 1; i >= 0; i -= 1) {
@@ -409,6 +410,11 @@ function selectFeaturedToolIndex<TTool>(
   if (isToolRunning) {
     for (let i = actions.length - 1; i >= 0; i -= 1) {
       if (isToolRunning(actions[i]!)) return i;
+    }
+  }
+  if (isBackgroundHousekeepingTool && actions.length > 1) {
+    for (let i = actions.length - 1; i >= 0; i -= 1) {
+      if (!isBackgroundHousekeepingTool(actions[i]!)) return i;
     }
   }
   return actions.length - 1;
@@ -430,6 +436,7 @@ function partitionNonTextTail<TTool>(
   options?: {
     isToolRunning?: (action: TTool) => boolean;
     isInteractiveRunningTool?: (action: TTool) => boolean;
+    isBackgroundHousekeepingTool?: (action: TTool) => boolean;
   },
 ): ProcessStageSegment<TTool>[] {
   if (tail.length === 0) return [];
@@ -456,6 +463,7 @@ function partitionNonTextTail<TTool>(
       lastEntry.block.actions,
       options?.isToolRunning,
       options?.isInteractiveRunningTool,
+      options?.isBackgroundHousekeepingTool,
     );
     const featured = lastEntry.block.actions[featuredIdx]!;
     const otherActions = lastEntry.block.actions.filter((_, idx) => idx !== featuredIdx);
@@ -502,6 +510,7 @@ export function partitionProcessSegments<TTool>(
   options?: {
     isToolRunning?: (action: TTool) => boolean;
     isInteractiveRunningTool?: (action: TTool) => boolean;
+    isBackgroundHousekeepingTool?: (action: TTool) => boolean;
   },
 ): ProcessStageSegment<TTool>[] {
   if (visibleProcess.length === 0) return [];
@@ -558,6 +567,8 @@ export interface TurnProcessTimelineProps<TTool = unknown> {
   isInteractiveRunningTool?: (action: TTool) => boolean;
   /** Predicate identifying terminal housekeeping tools (`todo_write` all done, `present_files`) after final text. */
   isTrailingHousekeepingTool?: (action: TTool) => boolean;
+  /** Predicate identifying progress bookkeeping tools (`todo_write`) deprioritized behind substantive sibling tools in a settled multi-tool batch. */
+  isBackgroundHousekeepingTool?: (action: TTool) => boolean;
   /** Classifier folding consecutive settled routine or `view_image` rounds into a single expandable row. */
   classifyFoldableRoundAction?: (action: TTool) => FoldableRoundActionKind | null;
   /** Optional inline preview rendered underneath a collapsed `round-fold` summary (e.g. viewed image strip). */
@@ -596,6 +607,7 @@ export function TurnProcessTimeline<TTool = unknown>({
   isToolRunning,
   isInteractiveRunningTool,
   isTrailingHousekeepingTool,
+  isBackgroundHousekeepingTool,
   classifyFoldableRoundAction,
   renderRoundFoldPreview,
   compactHiddenProcess = true,
@@ -697,6 +709,7 @@ export function TurnProcessTimeline<TTool = unknown>({
     ? partitionProcessSegments(visibleProcess, {
         isToolRunning,
         isInteractiveRunningTool,
+        isBackgroundHousekeepingTool,
       })
     : null;
 

@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "artifactVersion": "1.0.13",
+  "artifactVersion": "1.0.14",
   "license": "LicenseRef-DeepPath-Steerable-Engine",
   "release": {
     "repository": "pathlyapp/steerable",
-    "tag": "rust-v1.0.13",
-    "manifest": "steerable-rust-artifacts-1.0.13-manifest.json",
-    "sha256": "4217b618bdaa8d37cedb0f41e6b07d08e559cd87e05db47c2888a877ab1f8104"
+    "tag": "rust-v1.0.14",
+    "manifest": "steerable-rust-artifacts-1.0.14-manifest.json",
+    "sha256": "31d107450dabe89f16f1a4f8766ab3035686fcd84f2f0779160d419a5b532ce7"
   },
   "native": {
     "package": "steerable-agent-runtime-native",
-    "version": "1.0.13"
+    "version": "1.0.14"
   },
   "compatibility": {
     "coreloopApi": 1,

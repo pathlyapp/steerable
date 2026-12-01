@@ -141,6 +141,24 @@ describe('processStatusLabel', () => {
       'Completed 2 steps · 1 failed',
     );
   });
+
+  it('T-WEB-06 appends up to 2 dominant stage categories when 3 or more steps are folded', () => {
+    const multiStage: TurnBlock[] = [
+      {
+        type: 'tools',
+        actions: [
+          { tool: 'load_skill', arguments: { name: 'pptx' }, result: { success: true } },
+          { tool: 'local_write_file', arguments: { path: 'build.py' }, result: { success: true } },
+          { tool: 'local_edit_file', arguments: { path: 'build.py' }, result: { success: true } },
+          { tool: 'view_image', arguments: { path: 's1.png' }, result: { success: true } },
+          { tool: 'view_image', arguments: { path: 's2.png' }, result: { success: true } },
+        ],
+      },
+    ];
+    expect(completedHistoryLabel(multiStage)).toBe(
+      'Completed 5 steps · edited files, viewed images',
+    );
+  });
 });
 
 describe('thinkingFoldLabel', () => {

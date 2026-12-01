@@ -186,7 +186,7 @@ describe('ToolsFlow / declared view', () => {
 
 describe('ToolsFlow / todo_write', () => {
   it('keeps the compact tool row in the turn process, not a checklist', () => {
-    render(
+    const { container } = render(
       <ToolsFlow
         actions={[
           {
@@ -205,7 +205,7 @@ describe('ToolsFlow / todo_write', () => {
 
     expect(screen.getByText('Updated plan · 1/2 done')).toBeTruthy();
     expect(screen.getByText('写补丁')).toBeTruthy();
-    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(container.querySelector('.text-emerald-700')).toBeTruthy();
     expect(screen.queryByTestId('todo-write-card')).toBeNull();
     expect(screen.queryByTestId('todo-item-a')).toBeNull();
     expect(screen.queryByText('调研仓库')).toBeNull();

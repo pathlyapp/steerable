@@ -10,6 +10,7 @@ import {
   followRightPanelTab,
   openRightPanelTab,
   parseRightPanelMap,
+  revealDeliverableRightPanelTab,
   revealRightPanelTab,
   serializeRightPanelMap,
   shouldMountRightPanelTab,
@@ -202,5 +203,30 @@ describe('右侧标签开关', () => {
     expect(shouldMountRightPanelTab('active', 'active', false)).toBe(true);
     expect(shouldMountRightPanelTab('hidden', 'active', false)).toBe(false);
     expect(shouldMountRightPanelTab('hidden', 'active', true)).toBe(true);
+  });
+
+  it('T-WEB-01 新交付物自动展开：未开栏自动打开，正在看终端不抢焦点，手动收起后保持收起', () => {
+    expect(revealDeliverableRightPanelTab(null, ppt)).toEqual({
+      tabs: [ppt],
+      activeTabId: ppt.id,
+    });
+    expect(
+      revealDeliverableRightPanelTab({ tabs: [markdown], activeTabId: markdown.id }, ppt),
+    ).toEqual({
+      tabs: [markdown, ppt],
+      activeTabId: ppt.id,
+    });
+    expect(
+      revealDeliverableRightPanelTab({ tabs: [terminal], activeTabId: terminal.id }, ppt),
+    ).toEqual({
+      tabs: [terminal, ppt],
+      activeTabId: terminal.id,
+    });
+    const collapsed = collapseRightPanel({ tabs: [markdown], activeTabId: markdown.id });
+    expect(revealDeliverableRightPanelTab(collapsed, ppt)).toEqual({
+      tabs: [markdown, ppt],
+      activeTabId: ppt.id,
+      collapsed: true,
+    });
   });
 });

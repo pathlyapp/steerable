@@ -144,6 +144,8 @@ export function ContextUsagePill({
   const rawPct = Math.round(dominantRatio * 100);
   const dominantPct = estTokens > 0 || estBytes > 0 ? Math.max(1, rawPct) : 0;
   const isElevated = dominantRatio >= 0.7;
+  const isQuietLow = dominantRatio < 0.5;
+  const showByteDominantHint = isByteDominant && byteRatio - tokenRatio >= 0.25;
   const dominantSummary = isByteDominant
     ? formatMegabytes(estBytes)
     : formatCompactCount(estTokens);
@@ -156,7 +158,9 @@ export function ContextUsagePill({
       ? 'border-red-500/40 bg-red-500/10 px-2 text-red-600 dark:text-red-400'
       : isElevated
         ? 'border-amber-500/40 bg-amber-500/10 px-2 text-amber-600 dark:text-amber-400'
-        : 'border-transparent bg-transparent px-1.5 text-agent-muted-foreground/80 hover:bg-agent-foreground/5 hover:text-agent-foreground';
+        : isQuietLow
+          ? 'border-transparent bg-transparent px-1 text-agent-muted-foreground/75 hover:bg-agent-foreground/5 hover:text-agent-foreground'
+          : 'border-transparent bg-transparent px-1.5 text-agent-muted-foreground/80 hover:bg-agent-foreground/5 hover:text-agent-foreground';
 
   const barColor =
     dominantRatio >= 0.85
@@ -196,19 +200,22 @@ export function ContextUsagePill({
         type="button"
         data-testid="context-usage-pill"
         onClick={() => setOpen((prev) => !prev)}
+        aria-label={`${t('Context window and payload usage')} (${dominantPct}%)`}
         title={`${t('Context window and payload usage')} (${tooltipDetail})`}
         className={`inline-flex h-6 items-center gap-1 rounded-full border text-[11px] leading-tight tabular-nums transition-colors ${toneClass}`}
       >
         <ContextRing ratio={dominantRatio} />
-        <span>
-          {isElevated ? `${dominantSummary} · ${dominantPct}%` : `${dominantPct}%`}
-        </span>
+        {!isQuietLow && (
+          <span>
+            {isElevated ? `${dominantSummary} · ${dominantPct}%` : `${dominantPct}%`}
+          </span>
+        )}
       </button>
 
       {open && (
         <div
           data-testid="context-usage-popover"
-          className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-agent-lg border border-agent-border bg-agent-canvas p-3 text-xs shadow-lg"
+          className="absolute bottom-full right-0 z-50 mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-agent-lg border border-agent-border bg-agent-canvas p-3 text-xs shadow-lg"
         >
           <div className="font-medium text-agent-foreground">
             {t('Context budget')}
@@ -245,6 +252,14 @@ export function ContextUsagePill({
                   style={{ width: `${Math.max(2, Math.round(byteRatio * 100))}%` }}
                 />
               </div>
+              {showByteDominantHint && (
+                <div
+                  data-testid="context-byte-dominant-hint"
+                  className="mt-1 text-[11px] text-agent-muted-foreground"
+                >
+                  {t('Primarily used by embedded images or attachments.')}
+                </div>
+              )}
             </div>
 
             {cacheHitPct !== null && (
