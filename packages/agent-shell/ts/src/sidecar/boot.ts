@@ -58,6 +58,8 @@ export interface HostSidecarDeps {
    * 额外可写根（项目源文件夹）。放宽写入、编辑和命令 cwd，含各自子目录。
    */
   resolveAdditionalWriteRoots?: (chatId: string) => string[] | Promise<string[]>;
+  /** 长期记忆工作区 scopeId：绑定项目取 folderPath，未绑定取 `'default'`。 */
+  resolveMemoryWorkspaceId?: (chatId: string) => string | undefined | Promise<string | undefined>;
   /** W4-1 审批反向通道处理器（宿主审批弹窗的应答入口）。 */
   approvalHandler: ReturnType<typeof createApprovalBridge>['handler'];
   /**
@@ -374,6 +376,7 @@ export async function startHostSidecar(deps: HostSidecarDeps): Promise<void> {
         resolveProjectRoot: deps.resolveProjectRoot,
         resolveAdditionalReadRoots: deps.resolveAdditionalReadRoots,
         resolveAdditionalWriteRoots: deps.resolveAdditionalWriteRoots,
+        resolveMemoryWorkspaceId: deps.resolveMemoryWorkspaceId,
       }),
     );
 

@@ -139,6 +139,8 @@ export interface ToolExecContext {
   isSubagent?: boolean;
   /** True when executing inside a forked conversation. */
   isFork?: boolean;
+  /** Canonical workspace memory scopeId (`project.folderPath` when bound, `'default'` otherwise). */
+  memoryWorkspaceId?: string;
 }
 
 export interface ToolSchema {
@@ -1402,7 +1404,7 @@ export class ToolRouter {
         return await executeMemoryTool(call.name, args, {
           store: activeStore,
           chatId: context?.chatId,
-          workspaceId: projectRoot ?? undefined,
+          workspaceId: context?.memoryWorkspaceId ?? (projectRoot ?? undefined),
           principal: context?.principal,
           isSubagent: context?.isSubagent,
           isFork: context?.isFork,

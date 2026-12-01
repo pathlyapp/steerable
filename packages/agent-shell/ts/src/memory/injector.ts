@@ -12,6 +12,7 @@
  *    strips free-text transcripts whenever private memory entered a session.
  */
 import { LOCAL_DEFAULT_PRINCIPAL, type Principal } from '../auth/index.js';
+import { getUserDataDir } from '../runtime.js';
 import {
   MemoryStore,
   TENANT_INJECT_BUDGET_BYTES,
@@ -20,6 +21,7 @@ import {
 } from './store.js';
 
 interface AnchoredSessionMemory {
+  userDataDir: string;
   snapshotBlock: string;
   compactionEpoch: number;
   pendingDeltas: string[];
@@ -60,7 +62,10 @@ export async function buildMemoryTurnInjection(options: {
 }): Promise<MemoryTurnInjection> {
   const mode = await options.memoryStore.getPermissionMode();
   const epoch = options.compactionEpoch ?? getSessionCompactionEpoch(options.chatId);
-  const existing = sessionMemoryMap.get(options.chatId);
+  const currentUserDataDir = getUserDataDir();
+  const rawExisting = sessionMemoryMap.get(options.chatId);
+  const existing =
+    rawExisting && rawExisting.userDataDir === currentUserDataDir ? rawExisting : undefined;
 
   if (mode === 'off') {
     return {
@@ -120,6 +125,7 @@ export async function buildMemoryTurnInjection(options: {
 
   const contributed = Boolean(snapshotBlock) || (existing?.memoryContributed ?? false);
   sessionMemoryMap.set(options.chatId, {
+    userDataDir: currentUserDataDir,
     snapshotBlock,
     compactionEpoch: epoch,
     pendingDeltas: [],
@@ -135,15 +141,17 @@ export async function buildMemoryTurnInjection(options: {
 
 export function recordMidSessionMemoryDelta(chatId: string | undefined, deltaSummary: string): void {
   if (!chatId) return;
+  const currentUserDataDir = getUserDataDir();
   const entry = sessionMemoryMap.get(chatId);
   const formatted = deltaSummary.startsWith('[memory delta]')
     ? deltaSummary
     : `[memory delta] ${deltaSummary}`;
-  if (entry) {
+  if (entry && entry.userDataDir === currentUserDataDir) {
     entry.pendingDeltas.push(formatted);
     entry.memoryContributed = true;
   } else {
     sessionMemoryMap.set(chatId, {
+      userDataDir: currentUserDataDir,
       snapshotBlock: '',
       compactionEpoch: 0,
       pendingDeltas: [formatted],

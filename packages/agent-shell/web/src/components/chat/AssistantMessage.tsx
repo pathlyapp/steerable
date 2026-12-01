@@ -12,10 +12,11 @@ import {
   LuTriangleAlert,
 } from 'react-icons/lu';
 import type { ChatMessage } from '@steerable/agent-protocol';
-import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
+import type { LocalChat, LocalChatAgent, SavedMemoryNotice } from '@/lib/local-api';
 import { t } from '@/i18n';
 import { CurrentMessageIdContext } from '@/lib/chat-mode-store';
 import { Markdown } from './Markdown';
+import { MemorySaveNoticeBar } from './MemorySaveNoticeBar';
 import { ExecutedActionsCard, type ExecutedAction } from './ExecutedActionsCard';
 import type { ChildInfo } from './OrchestrationChildrenCard';
 import {
@@ -181,6 +182,11 @@ interface AssistantMessageProps {
    * from inline Markdown so suggestions are not shown twice.
    */
   hideInlineNextSteps?: boolean;
+  /** Open the Memory settings tab pre-focused on a saved memory's scope/workspace. */
+  onOpenMemorySettings?: (target: {
+    scope: 'user' | 'workspace' | 'tenant';
+    scopeId: string;
+  }) => void;
 }
 
 function agentInitial(name: string): string {
@@ -356,6 +362,36 @@ function readPersistedAgentId(message: ChatMessage): string | undefined {
   }
 }
 
+export function readSavedMemories(message: ChatMessage): SavedMemoryNotice[] {
+  const raw = (message as { messageMetadata?: unknown }).messageMetadata;
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as { savedMemories?: unknown };
+    if (!Array.isArray(parsed.savedMemories)) return [];
+    const out: SavedMemoryNotice[] = [];
+    for (const item of parsed.savedMemories) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.refinementId !== 'string' || !rec.refinementId) continue;
+      const scope =
+        rec.scope === 'workspace' || rec.scope === 'tenant' ? rec.scope : 'user';
+      const scopeId = typeof rec.scopeId === 'string' ? rec.scopeId : 'default';
+      out.push({
+        refinementId: rec.refinementId,
+        scope,
+        scopeId,
+        ...(typeof rec.summary === 'string' && rec.summary
+          ? { summary: rec.summary }
+          : {}),
+        ...(rec.withdrawn === true ? { withdrawn: true } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function TurnErrorBubble({
   failure,
   completedSteps,
@@ -499,8 +535,10 @@ export function AssistantMessage({
   onContinueChild,
   onStopChild,
   hideInlineNextSteps = false,
+  onOpenMemorySettings,
 }: AssistantMessageProps) {
   const content = message.content || '';
+  const savedMemories = readSavedMemories(message);
   const failure = readTurnFailure(message, content);
   const stopped = !failure && readTurnStatus(message) === 'cancelled';
   const stoppedDuringRetry = stopped && readStoppedDuringRetry(message);
@@ -754,6 +792,27 @@ export function AssistantMessage({
         {!isStreaming && turnFiles && turnFiles.length > 0 && (
           <div className="mt-2.5 mb-1">
             <TurnFilesCard files={turnFiles} executedActions={executedActions} chatId={chatId} />
+          </div>
+        )}
+        {!isStreaming && savedMemories.length > 0 && (
+          <div className="mt-2 space-y-1" data-testid="assistant-saved-memories">
+            {savedMemories.map((mem) => (
+              <MemorySaveNoticeBar
+                key={mem.refinementId}
+                refinementId={mem.refinementId}
+                scope={mem.scope}
+                summary={mem.summary}
+                chatId={chatId ?? undefined}
+                messageId={message.id}
+                workspaceId={mem.scope === 'workspace' ? mem.scopeId : undefined}
+                initialWithdrawn={mem.withdrawn}
+                onEdit={
+                  onOpenMemorySettings
+                    ? () => onOpenMemorySettings({ scope: mem.scope, scopeId: mem.scopeId })
+                    : undefined
+                }
+              />
+            ))}
           </div>
         )}
         <div className="mt-2 flex items-center gap-2 text-[11px] text-agent-muted-foreground/80">

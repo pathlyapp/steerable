@@ -90,17 +90,29 @@ async function requestMemoryApi(
 }
 
 export interface MemorySettingsPanelProps {
+  initialScope?: MemoryScopeTab;
   workspaceId?: string;
+  defaultProjectId?: string;
   showTenantTab?: boolean;
   isAdmin?: boolean;
 }
 
+interface WorkspaceProjectOption {
+  id: string;
+  name: string;
+  folderPath: string;
+}
+
 export function MemorySettingsPanel({
+  initialScope,
   workspaceId = 'default',
+  defaultProjectId,
   showTenantTab = false,
   isAdmin = true,
 }: MemorySettingsPanelProps) {
-  const [scope, setScope] = useState<MemoryScopeTab>('user');
+  const [scope, setScope] = useState<MemoryScopeTab>(initialScope ?? 'user');
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(workspaceId || 'default');
+  const [projects, setProjects] = useState<WorkspaceProjectOption[]>([]);
   const [permissionMode, setPermissionMode] = useState<MemoryPermissionMode>('ask');
   const [markdown, setMarkdown] = useState('');
   const [savedMarkdown, setSavedMarkdown] = useState('');
@@ -113,10 +125,56 @@ export function MemorySettingsPanel({
   const [saving, setSaving] = useState(false);
   const [savedOk, setSavedOk] = useState(false);
 
+  useEffect(() => {
+    if (initialScope) {
+      setScope(initialScope);
+    }
+  }, [initialScope]);
+
+  useEffect(() => {
+    if (workspaceId) {
+      setSelectedWorkspaceId(workspaceId);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void requestMemoryApi('GET', '/api/v2/projects').then((res) => {
+      if (cancelled || res.status !== 200) return;
+      const rawProjects = res.data.projects;
+      if (!Array.isArray(rawProjects)) return;
+      const valid = rawProjects
+        .filter(
+          (item): item is WorkspaceProjectOption =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof (item as { folderPath?: unknown }).folderPath === 'string' &&
+                (item as { folderPath: string }).folderPath.trim().length > 0,
+            ),
+        )
+        .map((item) => ({
+          id: String(item.id ?? item.folderPath),
+          name: String(item.name || item.folderPath),
+          folderPath: item.folderPath,
+        }));
+      setProjects(valid);
+      if (workspaceId === 'default' && defaultProjectId) {
+        const matched = valid.find((p) => p.id === defaultProjectId);
+        if (matched?.folderPath) {
+          setSelectedWorkspaceId((cur) => (cur === 'default' ? matched.folderPath : cur));
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultProjectId, workspaceId]);
+
   const loadScope = useCallback(
-    async (targetScope: MemoryScopeTab) => {
+    async (targetScope: MemoryScopeTab, targetWorkspaceId = selectedWorkspaceId) => {
       const scopeParam =
-        targetScope === 'workspace' ? `&scopeId=${encodeURIComponent(workspaceId)}` : '';
+        targetScope === 'workspace' ? `&scopeId=${encodeURIComponent(targetWorkspaceId)}` : '';
       const res = await requestMemoryApi(
         'GET',
         `/api/v2/memory?scope=${targetScope}${scopeParam}`,
@@ -135,12 +193,12 @@ export function MemorySettingsPanel({
         setConflictBanner(false);
       }
     },
-    [workspaceId],
+    [selectedWorkspaceId],
   );
 
   useEffect(() => {
-    void loadScope(scope);
-  }, [scope, loadScope]);
+    void loadScope(scope, selectedWorkspaceId);
+  }, [scope, selectedWorkspaceId, loadScope]);
 
   const handleModeChange = async (nextMode: MemoryPermissionMode) => {
     setPermissionMode(nextMode);
@@ -157,7 +215,7 @@ export function MemorySettingsPanel({
     try {
       const res = await requestMemoryApi('PUT', '/api/v2/memory', {
         scope,
-        ...(scope === 'workspace' ? { scopeId: workspaceId } : {}),
+        ...(scope === 'workspace' ? { scopeId: selectedWorkspaceId } : {}),
         contentMarkdown: markdown,
         baseHash,
       });
@@ -166,7 +224,7 @@ export function MemorySettingsPanel({
         return;
       }
       if (res.status === 200) {
-        await loadScope(scope);
+        await loadScope(scope, selectedWorkspaceId);
         setSavedOk(true);
       }
     } finally {
@@ -179,9 +237,9 @@ export function MemorySettingsPanel({
     action: 'renew' | 'convert' | 'withdraw',
   ) => {
     await requestMemoryApi('POST', `/api/v2/memory/refinements/${encodeURIComponent(id)}/${action}`, {
-      workspaceId,
+      workspaceId: selectedWorkspaceId,
     });
-    await loadScope(scope);
+    await loadScope(scope, selectedWorkspaceId);
   };
 
   const activeRefinements = refinements.filter((r) => r.status === 'active');
@@ -259,7 +317,31 @@ export function MemorySettingsPanel({
             })}
           </div>
 
-          <div className="flex items-center gap-2.5 text-[11px] text-agent-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-agent-muted-foreground">
+            {scope === 'workspace' &&
+            (projects.length > 0 || selectedWorkspaceId !== 'default') ? (
+              <select
+                data-testid="memory-workspace-select"
+                aria-label={t('Select project workspace')}
+                value={selectedWorkspaceId}
+                onChange={(e) => {
+                  setSavedOk(false);
+                  setSelectedWorkspaceId(e.target.value);
+                }}
+                className="h-7 max-w-[14rem] truncate rounded-md border border-agent-border bg-agent-canvas px-2 text-xs text-agent-foreground focus:border-agent-foreground/40 focus:outline-none"
+              >
+                <option value="default">{t('Unlinked workspace (default)')}</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.folderPath}>
+                    {p.name}
+                  </option>
+                ))}
+                {selectedWorkspaceId !== 'default' &&
+                !projects.some((p) => p.folderPath === selectedWorkspaceId) ? (
+                  <option value={selectedWorkspaceId}>{selectedWorkspaceId}</option>
+                ) : null}
+              </select>
+            ) : null}
             <span data-testid="memory-quota-label" className="tabular-nums">
               {(bytesUsed / 1024).toFixed(1)} / {(maxBytes / 1024).toFixed(1)} KB
             </span>

@@ -243,6 +243,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
     mcpServerRegistry,
     projectRegistry,
   );
+  toolRouter.setPhase9Store(defaultStore);
   // 4.6a/4.6b：跨 turn 后台任务 + git worktree 隔离。任务流由宿主独立驱动
   // （不绑父 turn 生命周期，见 task-service.ts 模块头）；终态经广播推到
   // 用户面任务面板。
@@ -461,6 +462,8 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
         broadcast,
         resolveProjectRoot: async (chatId) =>
           localBackendRouter.resolveChatWorkspaceRoot(chatId),
+        resolveMemoryWorkspaceId: async (chatId) =>
+          (await localBackendRouter.resolveChatProject(chatId))?.folderPath ?? 'default',
         // 读：附件目录、源文件夹、包声明的可写根，以及只读参考面（技能根 /
         // spill 根）。凡运行时"会写进去、模型需要读回来"的目录都必须可读；
         // 否则 local_read_file 一律「路径越界」，模型只能退回 shell cat 绕行。

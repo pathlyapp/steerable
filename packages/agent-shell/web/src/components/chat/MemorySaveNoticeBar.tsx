@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { t } from '@/i18n';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
 
 export interface MemorySaveNoticeBarProps {
   refinementId: string;
   scope?: 'user' | 'workspace' | 'tenant';
+  summary?: string;
   chatId?: string;
+  messageId?: string;
   workspaceId?: string;
+  initialWithdrawn?: boolean;
   onEdit?: () => void;
   onWithdrawn?: (refinementId: string) => void;
 }
@@ -14,17 +17,27 @@ export interface MemorySaveNoticeBarProps {
 export function MemorySaveNoticeBar({
   refinementId,
   scope = 'workspace',
+  summary,
   chatId,
+  messageId,
   workspaceId,
+  initialWithdrawn = false,
   onEdit,
   onWithdrawn,
 }: MemorySaveNoticeBarProps) {
-  const [withdrawn, setWithdrawn] = useState(false);
+  const [withdrawn, setWithdrawn] = useState(initialWithdrawn);
+
+  useEffect(() => {
+    if (initialWithdrawn) {
+      setWithdrawn(true);
+    }
+  }, [initialWithdrawn]);
 
   const handleWithdraw = async () => {
     const path = `/api/v2/memory/refinements/${encodeURIComponent(refinementId)}/withdraw`;
     const body = {
       ...(chatId ? { chatId } : {}),
+      ...(messageId ? { messageId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
     };
     if (hasHostBridge()) {
@@ -61,7 +74,15 @@ export function MemorySaveNoticeBar({
       data-testid="memory-save-notice-bar"
       className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-agent-muted-foreground"
     >
-      <span>{label}</span>
+      <span>{summary ? `${label}:` : label}</span>
+      {summary ? (
+        <span
+          data-testid="memory-notice-summary"
+          className="max-w-[32rem] truncate text-agent-foreground/85"
+        >
+          {summary}
+        </span>
+      ) : null}
       <span>·</span>
       {onEdit ? (
         <button

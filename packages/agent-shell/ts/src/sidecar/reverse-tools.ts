@@ -50,6 +50,10 @@ export interface ReverseToolDeps {
    * 附件目录不进这里。
    */
   resolveAdditionalWriteRoots?: (chatId: string) => string[] | Promise<string[]>;
+  /**
+   * 长期记忆工作区 scopeId 解析：绑定项目返回 `project.folderPath`，无项目返回 `'default'`。
+   */
+  resolveMemoryWorkspaceId?: (chatId: string) => string | undefined | Promise<string | undefined>;
 }
 
 /**
@@ -111,6 +115,8 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
         chatId?: string;
         workspaceRoot?: string;
         toolPolicy?: unknown;
+        isSubagent?: boolean;
+        childId?: string;
       } | null;
     };
     const name = typeof p.name === 'string' ? p.name : '';
@@ -257,15 +263,25 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
       }
     }
     touchHostActivity();
+    const chatRecord = chatId && activeStore ? await activeStore.getChat(chatId) : null;
+    const isFork = Boolean(chatRecord?.forkedFrom);
+    const isSubagent = Boolean(p.context?.isSubagent || p.context?.childId);
+    const memoryWorkspaceId = chatId
+      ? await Promise.resolve(deps.resolveMemoryWorkspaceId?.(chatId))
+      : undefined;
     const execContext = {
       projectRoot,
       chatId,
       principal,
       originChannel,
+      ...(activeStore ? { store: activeStore } : {}),
       ...(turnSec?.credentials ? { credentials: turnSec.credentials } : {}),
       ...(toolPolicy ? { toolPolicy } : {}),
       ...(additionalReadRoots.length > 0 ? { additionalReadRoots } : {}),
       ...(additionalWriteRoots.length > 0 ? { additionalWriteRoots } : {}),
+      ...(memoryWorkspaceId !== undefined ? { memoryWorkspaceId } : {}),
+      ...(isFork ? { isFork: true } : {}),
+      ...(isSubagent ? { isSubagent: true } : {}),
     };
     const isNonIdempotent = schema?.idempotent === false;
     const recordUnknownOutcome = async (errorText: string): Promise<Record<string, unknown>> => {

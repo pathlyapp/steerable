@@ -95,7 +95,7 @@ import {
   LuX,
 } from "react-icons/lu";
 import { RiPushpin2Fill, RiPushpin2Line } from "react-icons/ri";
-import { parseChatTitle } from "@/lib/chat-title";
+import { parseChatTitle, resolveChatDisplayTitle } from "@/lib/chat-title";
 import { chatRowKeys } from "@/lib/chat-row-keys";
 import { getDateGroupLabel, getDateGroupPriority } from "@/lib/date-groups";
 import { getHostBridge, hasHostBridge } from "@/lib/host-bridge";
@@ -938,7 +938,11 @@ export function AgentSidebar({
         const { displayTitle, isAutomation } = parseChatTitle(chat.title);
         return {
           id: chat.id,
-          title: displayTitle || t("New conversation"),
+          title: resolveChatDisplayTitle(
+            displayTitle,
+            t("New conversation"),
+            chat.titleSource,
+          ),
           isAutomation,
           isPinned: chat.isPinned,
           sortDate: new Date(

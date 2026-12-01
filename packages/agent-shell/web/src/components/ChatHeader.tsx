@@ -51,6 +51,7 @@ import {
 import { hostToolChrome } from '@/lib/host-tools';
 import { PanelToggleButton } from '@/layouts/PanelToggleButton';
 import { t } from '@/i18n';
+import { parseChatTitle, resolveChatDisplayTitle } from '@/lib/chat-title';
 import { forkSourceTime } from './chat/timestamp';
 import {
   getTurnFileCategory,
@@ -392,9 +393,23 @@ export function ChatHeader({
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span
           className="break-words text-xs font-medium text-agent-foreground"
-          title={chat?.title}
+          title={
+            chat
+              ? resolveChatDisplayTitle(
+                  parseChatTitle(chat.title).displayTitle,
+                  t('New conversation'),
+                  chat.titleSource,
+                )
+              : undefined
+          }
         >
-          {chat?.title ?? t('No chat selected')}
+          {chat
+            ? resolveChatDisplayTitle(
+                parseChatTitle(chat.title).displayTitle,
+                t('New conversation'),
+                chat.titleSource,
+              )
+            : t('No chat selected')}
         </span>
         {forkedFrom ? (
           <span

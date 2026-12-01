@@ -236,7 +236,14 @@ export function SettingsPage() {
         </SettingPageShell>
       );
 
-    case 'memory':
+    case 'memory': {
+      const rawScope = searchParams.get('scope');
+      const initialScope =
+        rawScope === 'user' || rawScope === 'workspace' || rawScope === 'tenant'
+          ? rawScope
+          : undefined;
+      const paramWorkspaceId = searchParams.get('workspaceId')?.trim() || undefined;
+      const latestChatProjectId = catalog?.chats?.[0]?.projectId ?? undefined;
       return (
         <SettingPageShell
           title={t('Memory')}
@@ -245,9 +252,14 @@ export function SettingsPage() {
           banner={previewBanner}
           testId="settings-section-memory"
         >
-          <MemorySettingsPanel />
+          <MemorySettingsPanel
+            initialScope={initialScope}
+            workspaceId={paramWorkspaceId ?? 'default'}
+            defaultProjectId={paramWorkspaceId ? undefined : latestChatProjectId}
+          />
         </SettingPageShell>
       );
+    }
 
     case 'usage':
       return (

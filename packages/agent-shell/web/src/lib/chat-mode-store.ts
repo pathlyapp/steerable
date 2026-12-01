@@ -161,6 +161,33 @@ export function parseModeSlashCommand(rawText: string): ParsedModeSlashCommand |
   return null;
 }
 
+export type ParsedMemorySlashCommand =
+  | { kind: 'open-settings' }
+  | { kind: 'propose'; content: string }
+  | { kind: 'missing-content' };
+
+/**
+ * Parse built-in `/memory` and `/refine` composer commands:
+ * - `/memory` -> open long-term memory settings without spending an LLM turn
+ * - `/memory <rule>` -> propose `<rule>` directly into long-term memory
+ * - `/refine <rule>` -> propose `<rule>` directly into long-term memory
+ * - `/refine` (empty) -> report missing content without sending to LLM
+ */
+export function parseMemorySlashCommand(rawText: string): ParsedMemorySlashCommand | null {
+  const trimmed = rawText.trim();
+  const memoryMatch = trimmed.match(/^\/memory(?:\s+([\s\S]*))?$/i);
+  if (memoryMatch) {
+    const rest = (memoryMatch[1] ?? '').trim();
+    return rest ? { kind: 'propose', content: rest } : { kind: 'open-settings' };
+  }
+  const refineMatch = trimmed.match(/^\/refine(?:\s+([\s\S]*))?$/i);
+  if (refineMatch) {
+    const rest = (refineMatch[1] ?? '').trim();
+    return rest ? { kind: 'propose', content: rest } : { kind: 'missing-content' };
+  }
+  return null;
+}
+
 export interface ActionablePlanState {
   messageId: string;
   plan: ParsedProposedPlan;

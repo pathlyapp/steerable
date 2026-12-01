@@ -396,6 +396,8 @@ class WorkspaceAutoApprover:
             return ApprovalDecision("allow_once", "path is inside a writable project root")
         if request.mode == "read" and paths is None:
             return ApprovalDecision("allow_once", "declared read-only tool")
+        if request.mode == "auto_local":
+            return ApprovalDecision("allow_once", "declared auto_local host tool")
         if self._sandbox_enforced and shell_stays_in_workspace(
             request, self._roots, base=self._path_base
         ):
