@@ -31,6 +31,7 @@ export const SHELL_BUILTIN_SKILLS = [
   { dir: '10-goal', name: 'goal' },
   { dir: '11-loop', name: 'loop' },
   { dir: '12-create-skill', name: 'create-skill' },
+  { dir: '15-memory', name: 'memory' },
   { dir: '70-plan-mode', name: 'plan-mode' },
   { dir: '80-tool-usage', name: 'tool-usage' },
   { dir: '81-anti-deferred', name: 'anti-deferred-execution' },

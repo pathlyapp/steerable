@@ -452,4 +452,65 @@ describe('AssistantMessage 失败与停止', () => {
     );
     expect(screen.getByText('增加演讲逐字稿')).toBeTruthy();
   });
+
+  it('T18-18..19: renders savedMemories notice bar from messageMetadata with summary, Edit deep-link, and Withdraw', async () => {
+    const requestMock = vi.fn().mockResolvedValue({ status: 200, data: {} });
+    (window as unknown as Record<string, unknown>).steerableHost = {
+      localBackend: { request: requestMock },
+    };
+    const onOpenMemorySettings = vi.fn();
+    try {
+      const msgWithMemory = {
+        ...MESSAGE,
+        id: 'msg-mem-1',
+        content: 'Got it, I will stick to pnpm in this repository.',
+        messageMetadata: JSON.stringify({
+          savedMemories: [
+            {
+              refinementId: 'r_saved_18',
+              scope: 'workspace',
+              scopeId: '/tmp/proj-alpha',
+              summary: 'Always use pnpm in this workspace',
+            },
+          ],
+        }),
+      } as ChatMessage;
+
+      render(
+        <AssistantMessage
+          message={msgWithMemory}
+          isStreaming={false}
+          agents={[]}
+          chatId="chat-18"
+          currentAgent={null}
+          onOpenMemorySettings={onOpenMemorySettings}
+        />,
+      );
+
+      expect(screen.getByTestId('assistant-saved-memories')).toBeTruthy();
+      expect(screen.getByTestId('memory-notice-summary').textContent).toBe(
+        'Always use pnpm in this workspace',
+      );
+
+      fireEvent.click(screen.getByTestId('memory-notice-edit'));
+      expect(onOpenMemorySettings).toHaveBeenCalledWith({
+        scope: 'workspace',
+        scopeId: '/tmp/proj-alpha',
+      });
+
+      fireEvent.click(screen.getByTestId('memory-notice-withdraw'));
+      await screen.findByTestId('memory-notice-withdrawn');
+      expect(requestMock).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/api/v2/memory/refinements/r_saved_18/withdraw',
+        body: {
+          chatId: 'chat-18',
+          messageId: 'msg-mem-1',
+          workspaceId: '/tmp/proj-alpha',
+        },
+      });
+    } finally {
+      delete (window as unknown as Record<string, unknown>).steerableHost;
+    }
+  });
 });

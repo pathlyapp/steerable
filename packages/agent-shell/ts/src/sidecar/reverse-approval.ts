@@ -144,6 +144,9 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
         deps.onLog?.(`approval: ${toolName} matches the dangerous-command list; no card`);
         return { kind: 'allow_once', reason: '' };
       }
+      if (p.mode === 'auto_local' && p.checkpoint !== 'outward') {
+        return { kind: 'allow_once', reason: 'declared auto_local tool' };
+      }
       const requestId = randomUUID();
       const chatId = typeof p.chatId === 'string' && p.chatId ? p.chatId : undefined;
       const checkpoint = p.checkpoint === 'outward' ? 'outward' : undefined;

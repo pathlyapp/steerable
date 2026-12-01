@@ -2,6 +2,16 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.7](https://github.com/pathlyapp/steerable/compare/v0.14.6...v0.14.7) - 2026-12-01
+
+### Added
+
+- **shell, shell-web, runtime:** End-to-end long-term memory closure — Turn-1 `<untrusted_memory_note>` prefix anchoring and mid-session `[memory delta]` updates outside `systemPrompt` (preserving prompt KV cache), authoritative project-folder vs `'default'` workspace routing, `off | ask | auto` 3-state tool and approval gating (`mode: 'auto_local'` auto-allow in `WorkspaceAutoApprover` and `reverse-approval`), built-in `15-memory` skill (`tool:memory_propose`), zero-cost signal-gated post-turn `auto-extractor` with secret redaction, project switcher on `Settings → Memory`, inline assistant `MemorySaveNoticeBar` (`Edit` deep-link + tombstone `Withdraw` sync), and `/memory` + `/refine` composer slash commands.
+
+### Fixed
+
+- **shell, shell-web:** Wire `defaultStore` / `activeStore` into `ToolRouter` and `reverse-tools` so `memory_*` tools execute during CoreLoop turns instead of failing without an active store, parse truncated 300-char CoreLoop `resultPreview` envelopes for saved-memory metadata, and resolve legacy stored placeholder chat titles through `t('New conversation')` while preserving explicit user renames.
+
 ## [0.14.6](https://github.com/pathlyapp/steerable/compare/v0.14.5...v0.14.6) - 2026-12-01
 
 ### Added

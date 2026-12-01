@@ -211,6 +211,10 @@ interface MessageListProps {
    */
   suggestedReplies?: string[];
   onSelectSuggestion?: (text: string) => void;
+  onOpenMemorySettings?: (target: {
+    scope: 'user' | 'workspace' | 'tenant';
+    scopeId: string;
+  }) => void;
 }
 
 const COMPACTED_SUMMARY_PREFIX = '[context compacted: earlier conversation summarized]';
@@ -284,6 +288,7 @@ export function MessageList({
   onShare,
   suggestedReplies,
   onSelectSuggestion,
+  onOpenMemorySettings,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -740,6 +745,7 @@ export function MessageList({
                           (message.id === lastAssistantId &&
                             Boolean(suggestedReplies && suggestedReplies.length > 0 && onSelectSuggestion))
                         }
+                        onOpenMemorySettings={onOpenMemorySettings}
                       />
                       {!isStreaming &&
                       message.id === lastAssistantId &&

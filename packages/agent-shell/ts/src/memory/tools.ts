@@ -12,6 +12,133 @@ export const MEMORY_SEARCH_TOOL_NAME = 'memory_search';
 export const MEMORY_READ_TOOL_NAME = 'memory_read';
 export const MEMORY_PROPOSE_TOOL_NAME = 'memory_propose';
 
+export const MEMORY_TOOL_NAME_SET = new Set<string>([
+  MEMORY_SEARCH_TOOL_NAME,
+  MEMORY_READ_TOOL_NAME,
+  MEMORY_PROPOSE_TOOL_NAME,
+]);
+
+export interface SavedMemoryNoticeItem {
+  readonly refinementId: string;
+  readonly scope: MemoryScopeKind;
+  readonly scopeId: string;
+  readonly summary: string;
+}
+
+export function summarizeMemoryContent(raw: string): string {
+  const firstLine = raw
+    .split('\n')
+    .map((line) => line.trim().replace(/^[-*+]\s+/, ''))
+    .find((line) => line.length > 0) ?? raw.trim();
+  return firstLine.length > 120 ? `${firstLine.slice(0, 117)}...` : firstLine;
+}
+
+function extractBalancedJsonObjectAfterKey(
+  text: string,
+  key: string,
+): Record<string, unknown> | null {
+  const needle = `"${key}"`;
+  const found = text.indexOf(needle);
+  if (found < 0) return null;
+  const colon = text.indexOf(':', found + needle.length);
+  if (colon < 0) return null;
+  let start = colon + 1;
+  while (start < text.length && /\s/.test(text[start])) start += 1;
+  if (text[start] !== '{') return null;
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(text.slice(start, i + 1)) as unknown;
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : null;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function resolveMemoryRefFromActionResult(result: unknown): Record<string, unknown> | null {
+  if (typeof result === 'string' && result) {
+    try {
+      const parsed = JSON.parse(result) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return resolveMemoryRefFromActionResult(parsed);
+      }
+    } catch {
+      // CoreLoop truncates resultPreview at 300 chars; `_savedMemory` sits at the front.
+      return (
+        extractBalancedJsonObjectAfterKey(result, '_savedMemory') ??
+        extractBalancedJsonObjectAfterKey(result, 'refinement')
+      );
+    }
+    return null;
+  }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+  const rawResult = result as Record<string, unknown>;
+  const inner =
+    rawResult.data && typeof rawResult.data === 'object' && !Array.isArray(rawResult.data)
+      ? (rawResult.data as Record<string, unknown>)
+      : rawResult;
+  if (inner.success === false) return null;
+  if (inner._savedMemory && typeof inner._savedMemory === 'object') {
+    return inner._savedMemory as Record<string, unknown>;
+  }
+  if (inner.refinement && typeof inner.refinement === 'object') {
+    return inner.refinement as Record<string, unknown>;
+  }
+  return null;
+}
+
+export function extractSavedMemoriesFromActions(
+  executedActions: ReadonlyArray<Record<string, unknown>>,
+): SavedMemoryNoticeItem[] {
+  const out: SavedMemoryNoticeItem[] = [];
+  const seen = new Set<string>();
+  for (const action of executedActions) {
+    if (action.tool !== MEMORY_PROPOSE_TOOL_NAME || action.success === false) continue;
+    const ref = resolveMemoryRefFromActionResult(action.result);
+    const refinementId = typeof ref?.id === 'string' ? ref.id : '';
+    if (!refinementId || seen.has(refinementId)) continue;
+    seen.add(refinementId);
+    const scope: MemoryScopeKind =
+      ref?.scope === 'workspace' || ref?.scope === 'tenant' ? ref.scope : 'user';
+    const scopeId = typeof ref?.scopeId === 'string' && ref.scopeId ? ref.scopeId : 'default';
+    const args =
+      action.arguments && typeof action.arguments === 'object'
+        ? (action.arguments as Record<string, unknown>)
+        : null;
+    const rawContent = typeof args?.content === 'string' ? args.content : '';
+    out.push({
+      refinementId,
+      scope,
+      scopeId,
+      summary: summarizeMemoryContent(rawContent) || refinementId,
+    });
+  }
+  return out;
+}
+
 export const MEMORY_TOOL_SCHEMAS = [
   {
     name: MEMORY_SEARCH_TOOL_NAME,
@@ -39,8 +166,13 @@ export const MEMORY_TOOL_SCHEMAS = [
   },
   {
     name: MEMORY_PROPOSE_TOOL_NAME,
-    description: 'Propose saving a durable preference or refinement paragraph into memory.',
+    description:
+      'Propose saving a durable user preference, workflow rule, or reusable project lesson into long-term memory.',
     mode: 'local' as const,
+    approval: {
+      category: 'memory',
+      label: { en: 'Memory', zh: '记忆' },
+    },
     inputSchema: {
       type: 'object',
       required: ['content'],
@@ -164,6 +296,11 @@ export async function executeMemoryTool(
       `saved ${scope} paragraph ${res.meta.id}`,
     );
     return {
+      _savedMemory: {
+        id: res.meta.id,
+        scope,
+        scopeId,
+      },
       success: true,
       event: mode === 'ask' ? 'memory_approval_requested' : 'memory_saved',
       refinement: res.meta,

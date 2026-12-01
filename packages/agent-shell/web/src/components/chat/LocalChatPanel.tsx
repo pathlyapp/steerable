@@ -186,6 +186,10 @@ export interface LocalChatPanelProps {
   onSelectSuggestion?: (text: string) => void;
   /** 切去设置页或切换会话时在内存中保留未发送草稿文本。 */
   preserveDraft?: boolean;
+  onOpenMemorySettings?: (target: {
+    scope: 'user' | 'workspace' | 'tenant';
+    scopeId: string;
+  }) => void;
 }
 
 export function LocalChatPanel({
@@ -250,6 +254,7 @@ export function LocalChatPanel({
   suggestedReplies,
   onSelectSuggestion,
   preserveDraft = false,
+  onOpenMemorySettings,
 }: LocalChatPanelProps) {
   const [inputValue, setInputValueState] = useState(() =>
     preserveDraft ? getChatDraft(chatId) : '',
@@ -586,6 +591,7 @@ export function LocalChatPanel({
                 onShare={onShare}
                 suggestedReplies={suggestedReplies}
                 onSelectSuggestion={onSelectSuggestion}
+                onOpenMemorySettings={onOpenMemorySettings}
               />
               <div className="mx-auto w-full max-w-3xl">
                 {inputBanner}

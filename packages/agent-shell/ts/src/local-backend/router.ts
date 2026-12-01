@@ -197,10 +197,18 @@ import {
 } from './ui-surface.js';
 import { assembleFactChainGraph } from './fact-chain.js';
 import {
+  buildMemoryTurnInjection,
   bumpSessionCompactionEpoch,
   getSessionCompactionEpoch,
 } from '../memory/injector.js';
+import { autoExtractTurnMemory } from '../memory/auto-extractor.js';
 import { handleMemoryHttpRoute } from '../memory/routes.js';
+import { MemoryStore } from '../memory/store.js';
+import {
+  extractSavedMemoriesFromActions,
+  MEMORY_PROPOSE_TOOL_NAME,
+  MEMORY_TOOL_NAME_SET,
+} from '../memory/tools.js';
 
 export interface LocalBackendRequest {
   method: string;
@@ -3871,10 +3879,25 @@ export class LocalBackendRouter {
     // Wave 2 工具分层：模型可见列表只出 direct 层（内置工具 + tool_search
     // 发现缝）；MCP 动态工具全在 deferred 层，经 tool_search 命中即调。
     // 附带收益：MCP 目录增删不再改动系统提示词里的工具名录，前缀更稳。
+    const memoryMode = await new MemoryStore(turnSec.store).getPermissionMode();
+    const isForkChat = Boolean(chat.forkedFrom);
     const turnTools = this.toolRouter
       .listModelSchemas(turnAgents.capability.toolPolicy)
-      .filter(schema => chatMode !== 'plan' || schema.mode === 'read')
-      .map(schema => toTurnTool(schema));
+      .filter((schema) => {
+        if (memoryMode === 'off' && MEMORY_TOOL_NAME_SET.has(schema.name)) return false;
+        if (isForkChat && schema.name === MEMORY_PROPOSE_TOOL_NAME) return false;
+        return chatMode !== 'plan' || schema.mode === 'read';
+      })
+      .map((schema) => {
+        const wire = toTurnTool(schema);
+        if (schema.name === MEMORY_PROPOSE_TOOL_NAME && memoryMode === 'auto') {
+          return {
+            ...wire,
+            mode: 'auto_local',
+          };
+        }
+        return wire;
+      });
 
     // 用户通过 "/" 显式指定的 MCP 工具：从注册表补齐元信息，available 取决于
     // 该工具本轮是否真的在 turnTools 里（未启用/未连接/被 plan 模式过滤都算
@@ -4449,10 +4472,16 @@ export class LocalBackendRouter {
       // 它们按目录序拼在 70-plan-mode 之后，会顶掉"禁止执行"的约束，导致
       // 模型先试图执行、被拦后才改口写计划。同一份排除清单也下发给 sidecar
       // 的 catalog——plan 模式下执行类技能连目录条目都不出现。
-      const modeExcludes =
+      const hasMemoryProposeTool = toolNames.includes(MEMORY_PROPOSE_TOOL_NAME);
+      const baseModeExcludes =
         chatMode === 'plan'
-          ? ['anti-deferred-execution', 'data-grounding', 'local-exec', 'proactive-coding']
+          ? ['anti-deferred-execution', 'data-grounding', 'local-exec', 'proactive-coding', 'memory']
           : ['plan-mode'];
+      const modeExcludes = hasMemoryProposeTool
+        ? baseModeExcludes
+        : baseModeExcludes.includes('memory')
+          ? baseModeExcludes
+          : [...baseModeExcludes, 'memory'];
       // 智能体关闭「允许其他技能」时，未勾选的技能要在注入、sidecar 目录、
       // "/技能名" 显式触发三处同时消失，所以这里一次解析出完整排除清单，
       // 三处共用——任何一处漏掉都会让白名单变成假象。
@@ -4567,6 +4596,16 @@ export class LocalBackendRouter {
       chatId,
     );
 
+    // 长期记忆首轮快照锚定与回合间增量（严禁拼入 systemPrompt，保持静态前缀缓存稳定）。
+    const activeTurnSec = getTurnSecurityContext(chatId);
+    const memoryWorkspaceId = chatProject?.folderPath ?? 'default';
+    const memoryInjection = await buildMemoryTurnInjection({
+      memoryStore: new MemoryStore(activeTurnSec?.store ?? this.store),
+      chatId,
+      principal: activeTurnSec?.principal,
+      workspaceId: memoryWorkspaceId,
+    });
+
     // "/技能名" 显式触发(A6):一次性注入——指令头 + 技能正文并入本轮最后一
     // 条用户消息,不再塞系统提示词尾部。系统提示词逐轮稳定(prompt cache
     // 净收益),历史消息也不残留技能正文;显式覆盖系统提示词的回合维持技能
@@ -4582,6 +4621,9 @@ export class LocalBackendRouter {
           ...collectPackForcedSkillVars(chatId),
         })}\n\n---\n\n${latestUserMessage}`;
       }
+    }
+    if (memoryInjection.tailDeltaNotice) {
+      finalUserContent = `${memoryInjection.tailDeltaNotice}\n\n${finalUserContent}`;
     }
 
     // W6-3 多模态：渲染进程把图片附件以 metadata.images（{path,name}）传上来，
@@ -4611,6 +4653,9 @@ export class LocalBackendRouter {
       // enforced sidecar-side), not as a leading system message.
       systemPrompt,
       messages: [
+        ...(memoryInjection.anchoredPrefixNote
+          ? [{ role: 'user' as const, content: memoryInjection.anchoredPrefixNote }]
+          : []),
         ...referencedChatMessages,
         ...history,
         {
@@ -5743,6 +5788,7 @@ export class LocalBackendRouter {
     const safeAssistantText = activeSec?.redactor.hasSecrets
       ? activeSec.redactor.redactString(assistantText)
       : assistantText;
+    const savedMemories = extractSavedMemoriesFromActions(executedActions);
     const rawAssistantMeta = {
       completionStatus,
       completionReason,
@@ -5756,6 +5802,7 @@ export class LocalBackendRouter {
       ...(durationMs != null ? { durationMs } : {}),
       ...(autoContinuations > 0 ? { autoContinuations } : {}),
       ...(turnFiles.length > 0 ? { turnFiles } : {}),
+      ...(savedMemories.length > 0 ? { savedMemories } : {}),
       // R6: the turn's bill, kept on the row so a replayed message shows
       // the same figures the live turn did — the child rows only carry
       // their own slice, and the per-turn total is not derivable from
@@ -5922,6 +5969,19 @@ export class LocalBackendRouter {
         assistantText,
         completionStatus,
       });
+      if (chatMode !== 'plan' && savedMemories.length === 0) {
+        this.runMemoryExtractionInBackground({
+          chatId,
+          messageId: assistant.id,
+          userText: firstUserMessageForTitle,
+          assistantText,
+          completionStatus,
+          executedActions,
+          store: activeSec?.store ?? this.store,
+          principal: activeSec?.principal,
+          redactor: activeSec?.redactor ?? null,
+        });
+      }
     }
     return {
       status: 200,
@@ -5972,6 +6032,52 @@ export class LocalBackendRouter {
       console.warn('[local-backend] suggested-replies persist failed', { chatId, messageId, err });
     }
     this.broadcast?.('suggested-replies', { chatId, messageId, suggestions });
+  }
+
+  private runMemoryExtractionInBackground(args: {
+    chatId: string;
+    messageId: string;
+    userText: string;
+    assistantText: string;
+    completionStatus: string;
+    executedActions: ReadonlyArray<Record<string, unknown>>;
+    store: ScopedStore;
+    principal?: Principal;
+    redactor?: { hasSecrets: boolean; redactString: (raw: string) => string } | null;
+  }): void {
+    void (async () => {
+      try {
+        const chatRow = await args.store.getChat(args.chatId);
+        if (!chatRow || chatRow.forkedFrom) return;
+        const chatProject = await this.resolveChatProject(args.chatId);
+        const workspaceId = chatProject?.folderPath ?? 'default';
+        const result = await autoExtractTurnMemory({
+          memoryStore: new MemoryStore(args.store),
+          chatId: args.chatId,
+          turnId: args.messageId,
+          workspaceId,
+          hasBoundProject: Boolean(chatProject),
+          principal: args.principal,
+          isFork: Boolean(chatRow.forkedFrom),
+          userText: args.userText,
+          assistantText: args.assistantText,
+          completionStatus: args.completionStatus,
+          executedActions: args.executedActions,
+          redactor: args.redactor,
+        });
+        if (result.saved.length === 0) return;
+        await args.store.patchMessageMetadata(args.chatId, args.messageId, {
+          savedMemories: result.saved,
+        });
+        this.broadcast?.('memory:saved', {
+          chatId: args.chatId,
+          messageId: args.messageId,
+          savedMemories: result.saved,
+        });
+      } catch (err) {
+        console.warn('[local-backend] memory auto-extractor failed', { chatId: args.chatId, err });
+      }
+    })();
   }
 
   /**

@@ -1216,16 +1216,28 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         const builtinCommandSkills: SkillItem[] = [
           {
             name: 'compact',
-            displayName: 'Compact context',
+            displayName: t('Compact context'),
             description: t('Summarize earlier messages to free up context window space'),
+            isBuiltin: true,
+          },
+          {
+            name: 'memory',
+            displayName: t('Memory settings'),
+            description: t('View or edit personal preferences and project memory'),
+            isBuiltin: true,
+          },
+          {
+            name: 'refine',
+            displayName: t('Remember rule'),
+            description: t('Save a durable preference or project convention directly to memory'),
             isBuiltin: true,
           },
         ];
         const allSkills = [
-          ...builtinCommandSkills.filter(
-            (b) => !skills.some((s) => s.name.toLowerCase() === b.name),
+          ...builtinCommandSkills,
+          ...skills.filter(
+            (s) => !builtinCommandSkills.some((b) => b.name === s.name.toLowerCase()),
           ),
-          ...skills,
         ];
         const skillMatches: SlashSuggestion[] = allSkills
           .filter(

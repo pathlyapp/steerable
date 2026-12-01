@@ -62,11 +62,15 @@ import {
   compactChat,
   getChatContextStatus,
   getChatLiveStream,
+  proposeMemoryRefinement,
   type ChatLiveStream,
   type LocalChatMessage,
+  type SavedMemoryNotice,
 } from "@/lib/local-api";
+import { MemorySaveNoticeBar } from "@/components/chat/MemorySaveNoticeBar";
 import {
   dismissPlanMessage,
+  parseMemorySlashCommand,
   parseModeSlashCommand,
   PlanActionContext,
   readChatModeForSession,
@@ -112,6 +116,59 @@ import {
 function chronological(messages: ChatMessage[] | undefined): ChatMessage[] {
   if (!messages || messages.length === 0) return [];
   return [...messages].reverse();
+}
+
+function buildMemorySettingsUrl(target?: {
+  scope?: "user" | "workspace" | "tenant";
+  scopeId?: string;
+}): string {
+  const params = new URLSearchParams({ tab: "memory" });
+  if (target?.scope) {
+    params.set("scope", target.scope);
+  }
+  if (
+    target?.scope === "workspace" &&
+    target.scopeId &&
+    target.scopeId !== "default"
+  ) {
+    params.set("workspaceId", target.scopeId);
+  }
+  return `/settings?${params.toString()}`;
+}
+
+function mergeSavedMemoriesJson(
+  rawJson: string | null | undefined,
+  incoming: SavedMemoryNotice[],
+): string {
+  let base: Record<string, unknown> = {};
+  if (typeof rawJson === "string" && rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        base = parsed as Record<string, unknown>;
+      }
+    } catch {
+      base = {};
+    }
+  }
+  const existing = Array.isArray(base.savedMemories)
+    ? (base.savedMemories as SavedMemoryNotice[])
+    : [];
+  const byId = new Map<string, SavedMemoryNotice>();
+  for (const item of existing) {
+    if (item && typeof item.refinementId === "string" && item.refinementId) {
+      byId.set(item.refinementId, item);
+    }
+  }
+  for (const item of incoming) {
+    if (item && typeof item.refinementId === "string" && item.refinementId) {
+      byId.set(item.refinementId, { ...byId.get(item.refinementId), ...item });
+    }
+  }
+  return JSON.stringify({
+    ...base,
+    savedMemories: Array.from(byId.values()),
+  });
 }
 
 type ChatMessageWithMetadata = ChatMessage & LocalChatMessage;
@@ -687,6 +744,15 @@ function AgentChatView({
   const [tailAssistantDbId, setTailAssistantDbId] = useState<string | null>(
     initialSuggestedReplies?.messageId ?? null,
   );
+  const tailAssistantDbIdRef = useRef<string | null>(tailAssistantDbId);
+  tailAssistantDbIdRef.current = tailAssistantDbId;
+  const [manualMemoryNotice, setManualMemoryNotice] = useState<SavedMemoryNotice | null>(null);
+  const handleOpenMemorySettings = useCallback(
+    (target: { scope: "user" | "workspace" | "tenant"; scopeId: string }) => {
+      navigate(buildMemorySettingsUrl(target));
+    },
+    [navigate],
+  );
 
   const handleModeChange = useCallback(
     (next: ChatMode) => {
@@ -927,9 +993,62 @@ function AgentChatView({
         if (response.messages) setMessages(chronological(response.messages));
       });
     });
+    const offMemorySaved = bridge.onPackEvent("memory:saved", (value) => {
+      const payload = value as {
+        chatId?: string;
+        messageId?: string;
+        savedMemories?: SavedMemoryNotice[];
+      };
+      if (payload.chatId !== chatId || !payload.messageId) return;
+      if (!Array.isArray(payload.savedMemories) || payload.savedMemories.length === 0) return;
+      const incoming = payload.savedMemories;
+      const targetId = payload.messageId;
+      const isTail = targetId === tailAssistantDbIdRef.current;
+      if (isTail) {
+        const mergedTail = mergeSavedMemoriesJson(tailLiveMetadataRef.current, incoming);
+        tailLiveMetadataRef.current = mergedTail;
+        setTailLiveMetadata(mergedTail);
+      }
+      setLiveMetadataByMessageId((prev) => {
+        const next = {
+          ...prev,
+          [targetId]: mergeSavedMemoriesJson(prev[targetId], incoming),
+        };
+        if (isTail) {
+          const last = latestMessagesRef.current[latestMessagesRef.current.length - 1];
+          if (last?.role === "assistant") {
+            next[last.id] = mergeSavedMemoriesJson(
+              next[last.id] ?? tailLiveMetadataRef.current,
+              incoming,
+            );
+          }
+        }
+        return next;
+      });
+      const currentList = latestMessagesRef.current;
+      let changed = false;
+      const nextMessages = currentList.map((m, idx) => {
+        const matchesTail =
+          isTail && idx === currentList.length - 1 && m.role === "assistant";
+        if (m.id !== targetId && !matchesTail) return m;
+        const currentMeta = (m as ChatMessageWithMetadata).messageMetadata;
+        changed = true;
+        return {
+          ...m,
+          messageMetadata: mergeSavedMemoriesJson(
+            typeof currentMeta === "string" ? currentMeta : null,
+            incoming,
+          ),
+        } as ChatMessage;
+      });
+      if (changed) {
+        setMessages(nextMessages);
+      }
+    });
     return () => {
       offStarted();
       offFinished();
+      offMemorySaved();
     };
   }, [chatId, setMessages]);
 
@@ -1075,6 +1194,53 @@ function AgentChatView({
   const handleSubmit = useCallback(
     (input: { content: string; metadata?: Record<string, unknown> }) => {
       const trimmedCmd = input.content.trim();
+      const memoryCmd = parseMemorySlashCommand(trimmedCmd);
+      if (memoryCmd) {
+        if (memoryCmd.kind === "open-settings") {
+          navigate(
+            buildMemorySettingsUrl(
+              chatProject
+                ? { scope: "workspace", scopeId: chatProject.folderPath }
+                : { scope: "user", scopeId: "default" },
+            ),
+          );
+          return;
+        }
+        if (memoryCmd.kind === "missing-content") {
+          setNewChatError(t("Usage: /refine <preference or project rule to remember>"));
+          return;
+        }
+        if (hasHostBridge()) {
+          const scope = chatProject ? ("workspace" as const) : ("user" as const);
+          const scopeId = chatProject?.folderPath ?? "default";
+          void proposeMemoryRefinement({
+            scope,
+            ...(chatProject ? { scopeId: chatProject.folderPath } : {}),
+            chatId,
+            turnId: `slash_${Date.now()}`,
+            content: memoryCmd.content,
+          })
+            .then((res) => {
+              if (res.accepted && res.meta) {
+                setNewChatError(null);
+                setManualMemoryNotice({
+                  refinementId: res.meta.id,
+                  scope: res.meta.scope,
+                  scopeId,
+                  summary: memoryCmd.content.slice(0, 72),
+                });
+              } else {
+                setNewChatError(
+                  t("This memory rule was previously withdrawn or conflicts with manual edits."),
+                );
+              }
+            })
+            .catch((err: unknown) =>
+              setNewChatError(err instanceof Error ? err.message : String(err)),
+            );
+        }
+        return;
+      }
       if (/^\/compact(?:\s+|$)/i.test(trimmedCmd) && hasHostBridge()) {
         const focusArg = trimmedCmd.replace(/^\/compact\s*/i, "").trim();
         void compactChat(chatId, focusArg ? { focus: focusArg } : {})
@@ -1141,7 +1307,16 @@ function AgentChatView({
         metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
       });
     },
-    [sendUserMessage, modelOverride, effortOverride, execPolicy, chatId, onBranchTick],
+    [
+      sendUserMessage,
+      modelOverride,
+      effortOverride,
+      execPolicy,
+      chatId,
+      onBranchTick,
+      chatProject,
+      navigate,
+    ],
   );
 
   const handleEditUserMessage = useCallback(
@@ -1579,12 +1754,35 @@ function AgentChatView({
       !hasMapped && !tailLiveMetadata
         ? messages
         : messages.map((m, idx) => {
-            if ((m as ChatMessageWithMetadata).messageMetadata) return m;
+            const existingMeta = (m as ChatMessageWithMetadata).messageMetadata;
             const mapped =
               liveMetadataByMessageId[m.id] ??
               (idx === messages.length - 1 && m.role === "assistant"
                 ? (tailLiveMetadata ?? undefined)
                 : undefined);
+            if (typeof existingMeta === "string" && existingMeta) {
+              if (!mapped || !mapped.includes('"savedMemories"')) return m;
+              try {
+                const parsedMapped = JSON.parse(mapped) as {
+                  savedMemories?: SavedMemoryNotice[];
+                };
+                if (
+                  Array.isArray(parsedMapped.savedMemories) &&
+                  parsedMapped.savedMemories.length > 0
+                ) {
+                  return {
+                    ...m,
+                    messageMetadata: mergeSavedMemoriesJson(
+                      existingMeta,
+                      parsedMapped.savedMemories,
+                    ),
+                  } as ChatMessage;
+                }
+              } catch {
+                return m;
+              }
+              return m;
+            }
             if (!mapped) return m;
             return { ...m, messageMetadata: mapped } as ChatMessage;
           });
@@ -1818,6 +2016,7 @@ function AgentChatView({
         onShare={hasHostBridge() ? handleShare : undefined}
         suggestedReplies={visibleSuggestedReplies}
         onSelectSuggestion={handleSelectSuggestion}
+        onOpenMemorySettings={handleOpenMemorySettings}
         onOpenSettings={
           hasHostBridge() && settingsChrome("llm")
             ? () => setLlmSettingsOpen(true)
@@ -1876,6 +2075,38 @@ function AgentChatView({
                   type="button"
                   onClick={() => setNewChatError(null)}
                   className="rounded px-1 hover:bg-agent-destructive/10"
+                  aria-label={t("Dismiss")}
+                >
+                  ✕
+                </button>
+              </div>
+            ) : null}
+            {manualMemoryNotice ? (
+              <div
+                data-testid="manual-memory-notice"
+                className="mb-1 flex items-center justify-between gap-2 rounded-agent-md border border-agent-border/60 bg-agent-muted/40 px-2.5 py-1.5"
+              >
+                <MemorySaveNoticeBar
+                  refinementId={manualMemoryNotice.refinementId}
+                  scope={manualMemoryNotice.scope}
+                  summary={manualMemoryNotice.summary}
+                  chatId={chatId}
+                  workspaceId={
+                    manualMemoryNotice.scope === "workspace"
+                      ? manualMemoryNotice.scopeId
+                      : undefined
+                  }
+                  onEdit={() =>
+                    handleOpenMemorySettings({
+                      scope: manualMemoryNotice.scope,
+                      scopeId: manualMemoryNotice.scopeId,
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => setManualMemoryNotice(null)}
+                  className="rounded px-1 text-xs text-agent-muted-foreground hover:text-agent-foreground"
                   aria-label={t("Dismiss")}
                 >
                   ✕
@@ -1949,6 +2180,7 @@ function EmptyChatGate() {
   const [effortOverride, setEffortOverride] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [homeMemoryNotice, setHomeMemoryNotice] = useState<SavedMemoryNotice | null>(null);
   const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
   const inputRef = useRef<ChatInputHandle>(null);
 
@@ -1993,6 +2225,58 @@ function EmptyChatGate() {
     async (rawText: string, overrideMode?: ChatMode) => {
       if (isCreating) return;
       let trimmed = rawText.trim();
+      const memoryCmd = !overrideMode && trimmed ? parseMemorySlashCommand(trimmed) : null;
+      if (memoryCmd) {
+        const selectedProject =
+          selectedProjectId && showProjectsChrome
+            ? projects.find((p) => p.id === selectedProjectId) ?? null
+            : null;
+        if (memoryCmd.kind === "open-settings") {
+          setInputValue("");
+          navigate(
+            buildMemorySettingsUrl(
+              selectedProject
+                ? { scope: "workspace", scopeId: selectedProject.folderPath }
+                : { scope: "user", scopeId: "default" },
+            ),
+          );
+          return;
+        }
+        if (memoryCmd.kind === "missing-content") {
+          setCreateError(t("Usage: /refine <preference or project rule to remember>"));
+          return;
+        }
+        if (hasHostBridge()) {
+          const scope = selectedProject ? ("workspace" as const) : ("user" as const);
+          const scopeId = selectedProject?.folderPath ?? "default";
+          try {
+            const res = await proposeMemoryRefinement({
+              scope,
+              ...(selectedProject ? { scopeId: selectedProject.folderPath } : {}),
+              chatId: "home_slash",
+              turnId: `slash_${Date.now()}`,
+              content: memoryCmd.content,
+            });
+            if (res.accepted && res.meta) {
+              setCreateError(null);
+              setInputValue("");
+              setHomeMemoryNotice({
+                refinementId: res.meta.id,
+                scope: res.meta.scope,
+                scopeId,
+                summary: memoryCmd.content.slice(0, 72),
+              });
+            } else {
+              setCreateError(
+                t("This memory rule was previously withdrawn or conflicts with manual edits."),
+              );
+            }
+          } catch (err) {
+            setCreateError(err instanceof Error ? err.message : String(err));
+          }
+        }
+        return;
+      }
       let effectiveMode = overrideMode ?? mode;
       const slashCmd = !overrideMode && trimmed ? parseModeSlashCommand(trimmed) : null;
       if (slashCmd) {
@@ -2085,6 +2369,8 @@ function EmptyChatGate() {
       isCreating,
       selectedProjectId,
       showProjectsChrome,
+      projects,
+      setInputValue,
       ctx,
       navigate,
     ],
@@ -2110,6 +2396,40 @@ function EmptyChatGate() {
       <div className="flex w-full max-w-3xl flex-col items-center gap-4">
         <EmptyChatHero />
         <div className="w-full">
+          {homeMemoryNotice ? (
+            <div
+              data-testid="manual-memory-notice"
+              className="mb-1.5 flex items-center justify-between gap-2 rounded-agent-md border border-agent-border/60 bg-agent-muted/40 px-2.5 py-1.5"
+            >
+              <MemorySaveNoticeBar
+                refinementId={homeMemoryNotice.refinementId}
+                scope={homeMemoryNotice.scope}
+                summary={homeMemoryNotice.summary}
+                chatId="home_slash"
+                workspaceId={
+                  homeMemoryNotice.scope === "workspace"
+                    ? homeMemoryNotice.scopeId
+                    : undefined
+                }
+                onEdit={() =>
+                  navigate(
+                    buildMemorySettingsUrl({
+                      scope: homeMemoryNotice.scope,
+                      scopeId: homeMemoryNotice.scopeId,
+                    }),
+                  )
+                }
+              />
+              <button
+                type="button"
+                onClick={() => setHomeMemoryNotice(null)}
+                className="rounded px-1 text-xs text-agent-muted-foreground hover:text-agent-foreground"
+                aria-label={t("Dismiss")}
+              >
+                ✕
+              </button>
+            </div>
+          ) : null}
           <ChatInput
             ref={inputRef}
             value={inputValue}

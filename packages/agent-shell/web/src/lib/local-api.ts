@@ -20,6 +20,7 @@ export interface LocalChat {
   projectId: string | null;
   userId: string;
   title: string;
+  titleSource?: 'user' | 'auto' | null;
   agentId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1020,6 +1021,40 @@ export async function diagnoseLlmConnection(input: {
   return bridge().localBackend.request<DiagnoseResult>({
     method: 'POST',
     path: '/api/v2/llm/diagnose',
+    body: input,
+  });
+}
+
+/* ---------------- Long-term memory ---------------- */
+
+export interface SavedMemoryNotice {
+  refinementId: string;
+  scope: 'user' | 'workspace' | 'tenant';
+  scopeId: string;
+  summary?: string;
+  withdrawn?: boolean;
+}
+
+export interface ProposeMemoryRefinementResponse {
+  accepted: boolean;
+  reason?: 'user_revoked' | 'human_edited_conflict';
+  meta?: {
+    id: string;
+    scope: 'user' | 'workspace' | 'tenant';
+    content: string;
+  };
+}
+
+export async function proposeMemoryRefinement(input: {
+  scope: 'user' | 'workspace' | 'tenant';
+  scopeId?: string;
+  chatId?: string;
+  turnId?: string;
+  content: string;
+}) {
+  return bridge().localBackend.request<ProposeMemoryRefinementResponse>({
+    method: 'POST',
+    path: '/api/v2/memory/propose',
     body: input,
   });
 }
