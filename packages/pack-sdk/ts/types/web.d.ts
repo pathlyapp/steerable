@@ -13,9 +13,17 @@ export interface PackRouteContribution {
   readonly Component: ComponentType;
 }
 
+export type SettingsNavGroup = 'app' | 'capabilities' | 'data-security';
+
 export interface PackSettingsPanelContribution {
   readonly panelId: string;
   readonly title: string;
+  /** 子页副标题（展示在设置子页标题下方）。 */
+  readonly description?: string;
+  /** 左侧设置导航所属分组；缺省归入 'capabilities'。 */
+  readonly group?: SettingsNavGroup;
+  /** 搜索别名关键词（经本地化后参与设置侧栏实时过滤）。 */
+  readonly keywords?: readonly string[];
   /** 段头图标（react-icons 组件）；缺省段头只显示标题文字。 */
   readonly Icon?: ComponentType<{ className?: string }>;
   readonly Component: ComponentType;

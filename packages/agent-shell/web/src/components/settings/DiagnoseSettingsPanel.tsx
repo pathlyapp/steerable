@@ -139,8 +139,8 @@ export function DiagnoseSettingsPanel() {
   };
 
   return (
-    <div className="space-y-2 rounded-agent-md border border-agent-border bg-agent-card p-2.5">
-      <p className="text-xs text-agent-muted-foreground">
+    <div className="space-y-3 border-t border-agent-border/60 pt-3">
+      <p className="text-xs leading-relaxed text-agent-muted-foreground">
         {t(
           'Diagnose network connectivity to the current model service, including DNS resolution, TCP connection, TLS handshake, the HTTP endpoint, and chat completion.',
         )}{' '}
@@ -153,7 +153,7 @@ export function DiagnoseSettingsPanel() {
         type="button"
         onClick={() => void run()}
         disabled={running}
-        className="inline-flex items-center gap-1.5 rounded-agent-md bg-agent-primary px-3 py-1.5 text-xs font-medium text-agent-primary-foreground transition hover:bg-agent-primary/90 disabled:opacity-50"
+        className="inline-flex h-8 items-center gap-1.5 rounded-full bg-agent-foreground px-3.5 text-xs font-medium text-agent-canvas transition hover:opacity-90 disabled:opacity-50"
       >
         {running ? (
           <>

@@ -281,11 +281,10 @@ export function McpSettingsPanel() {
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
       {/* JSON 导入 */}
-      <div className="bg-agent-muted/30 border border-agent-border/60 rounded-agent-md p-2.5 space-y-2">
-        <h4 className="text-xs font-semibold text-agent-foreground flex items-center gap-1.5">
-          <LuPlug className="h-3.5 w-3.5 text-agent-muted-foreground" />
+      <div className="space-y-2.5 border-t border-b border-agent-border/60 py-4">
+        <h4 className="text-xs font-medium text-agent-foreground">
           {t('Paste JSON to import (Claude Desktop format)')}
         </h4>
         <textarea
@@ -322,7 +321,7 @@ export function McpSettingsPanel() {
 
       {/* 手动添加 / 编辑表单 */}
       {mcpFormOpen ? (
-        <div className="bg-agent-muted/30 border border-agent-border/60 rounded-agent-md p-2.5 space-y-2.5">
+        <div className="space-y-3 rounded-agent-md border border-agent-border bg-agent-canvas p-4">
           <h4 className="text-xs font-semibold text-agent-foreground">
             {mcpEditingId ? t('Edit MCP server') : t('Add MCP server manually')}
           </h4>
