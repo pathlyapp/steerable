@@ -4,6 +4,8 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.5](https://github.com/pathlyapp/steerable/compare/v0.14.4...v0.14.5) - 2026-12-01
+
 ### Added
 
 - **shell-web, pack-sdk:** Custom deliverable file preview registry (`registerFilePreview` in `@steerable/pack-sdk/web`) with inline Markdown deliverable cards (`DeliverableFileCard` for generated `.pptx`, `.docx`, `.xlsx`, `.pdf`, `.html`, and `.svg` paths), automatic preview drawer reveal on verified deliverables, single-chip exploration process summaries (`Explored · ...`), and `[next_steps]` block deduplication on final assistant replies.
