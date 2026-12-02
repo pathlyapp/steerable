@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.10](https://github.com/pathlyapp/steerable/compare/v0.14.9...v0.14.10) - 2026-12-02
+
+### Added
+
+- **shell,runtime,sidecar:** Quiet sandbox approvals and live directory grants.
+
 ## [0.14.9](https://github.com/pathlyapp/steerable/compare/v0.14.8...v0.14.9) - 2026-12-02
 
 ### Added
