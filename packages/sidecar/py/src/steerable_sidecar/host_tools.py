@@ -20,7 +20,11 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from steerable_agent_protocol.generated import ToolCall, ToolResult
-from steerable_agent_runtime import LoopContext
+from steerable_agent_runtime import (
+    LoopContext,
+    classify_dangerous_prompt,
+    suggest_safe_command_prefix,
+)
 from steerable_agent_runtime.approval import (
     APPROVAL_KINDS,
     ApprovalDecision,
@@ -131,6 +135,17 @@ class HostApprover:
         if self._sandbox_enforced is not None:
             # False: the card must not say writes outside the cwd are blocked.
             params["sandboxEnforced"] = bool(self._sandbox_enforced())
+        dangerous_reason = classify_dangerous_prompt(
+            request.tool_name, request.arguments
+        )
+        if dangerous_reason is not None:
+            params["dangerousReason"] = dangerous_reason
+        else:
+            suggested_prefix = suggest_safe_command_prefix(
+                request.tool_name, request.arguments
+            )
+            if suggested_prefix is not None:
+                params["suggestedCommandPrefix"] = list(suggested_prefix)
         try:
             payload: Any = await self._server.call(
                 self._method,

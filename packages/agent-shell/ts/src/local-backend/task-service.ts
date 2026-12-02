@@ -40,6 +40,8 @@ import {
 import { builtinSubagentParam } from './subagent-profiles.js';
 import { buildExecSandbox } from '../sidecar/exec-sandbox.js';
 import { resolveTurnApproval } from '../host-tools-runtime.js';
+import { ensureCodeScratchDir } from '../local-executor.js';
+import { listChatGrantedDirectories } from './session-directory-grants.js';
 import type { WorktreeService } from './worktree-service.js';
 import {
   readSidecarHistoryEntries,
@@ -418,8 +420,12 @@ export class TaskService {
     const writableRoots = [
       ...(fenceRoot ? [fenceRoot] : []),
       ...(project?.sourceFolders ?? []),
+      ...listChatGrantedDirectories(chatId),
     ];
-    const execSandbox = buildExecSandbox(writableRoots);
+    const policyRoots = project
+      ? [project.folderPath, ...(project.sourceFolders ?? [])]
+      : ['<chat_workspace>'];
+    const execSandbox = buildExecSandbox([...writableRoots, ensureCodeScratchDir()]);
     const approval: SidecarChatStreamRequest['approval'] = resolveTurnApproval();
 
     // depth-1：任务回合没有 task_run（不能再派生任务），其余工具面与
@@ -475,7 +481,12 @@ export class TaskService {
         }),
         execSandbox,
         approval: approval
-          ? { ...approval, writableRoots, ...(fenceRoot ? { pathBase: fenceRoot } : {}) }
+          ? {
+              ...approval,
+              writableRoots,
+              policyRoots,
+              ...(fenceRoot ? { pathBase: fenceRoot } : {}),
+            }
           : undefined,
         // 与主对话同一套内置画像（explore/research/coder）——任务回合的
         // 子代理编排语义不分叉。

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LuChevronDown, LuFlag, LuShieldAlert, LuTriangleAlert } from 'react-icons/lu';
 import {
+  type ApprovalDecisionExtras,
   type ApprovalDecisionKind,
   type ApprovalPromptRequest,
 } from '@/lib/host-bridge';
@@ -24,7 +25,7 @@ const MODE_LABEL: Record<string, string> = {
 };
 
 /** Tools wrapped by `SandboxedToolExecutor` when the workspace sandbox is active. */
-const SANDBOXED_SHELL_TOOLS = new Set(['bash', 'shell', 'local_exec_shell']);
+const SANDBOXED_SHELL_TOOLS = new Set(['bash', 'shell', 'local_exec_shell', 'pwsh']);
 const SNIPPET_TOOLS = new Set(['local_run_snippet', 'run_code']);
 
 type ArgumentPreview =
@@ -223,7 +224,7 @@ export function ApprovalPromptMenu({
 }: {
   request: ApprovalPromptRequest;
   pendingCount: number;
-  onDecide: (kind: ApprovalDecisionKind) => void;
+  onDecide: (kind: ApprovalDecisionKind, extras?: ApprovalDecisionExtras) => void;
 }) {
   const isOutward = current.checkpoint === 'outward';
   const destructive = current.mode === 'destructive';
@@ -233,6 +234,9 @@ export function ApprovalPromptMenu({
   const isSnippet = SNIPPET_TOOLS.has(current.toolName);
   const isSandboxedShell = SANDBOXED_SHELL_TOOLS.has(current.toolName);
   const sandboxOff = current.sandboxEnforced === false;
+  const isDangerous = typeof current.dangerousReason === 'string' && current.dangerousReason.length > 0;
+  const folderGrant = current.suggestedDirectoryGrant;
+  const commandPrefix = current.suggestedCommandPrefix;
 
   const [moreOpen, setMoreOpen] = useState(false);
   const allowOnceRef = useRef<HTMLButtonElement | null>(null);
@@ -245,12 +249,12 @@ export function ApprovalPromptMenu({
     setMoreOpen(false);
     if (isOutward) {
       outwardRejectRef.current?.focus();
-    } else if (isEgress) {
+    } else if (isEgress || isDangerous) {
       denyOnceRef.current?.focus();
     } else {
       allowOnceRef.current?.focus();
     }
-  }, [isOutward, isEgress, current.requestId]);
+  }, [isOutward, isEgress, isDangerous, current.requestId]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -285,10 +289,18 @@ export function ApprovalPromptMenu({
         onDecide('deny_once');
         return;
       }
+      if (e.key === 'Enter' && e.shiftKey && !isOutward && !isEgress && !isDangerous && !moreOpen && !e.repeat) {
+        e.preventDefault();
+        if (folderGrant) onDecide('allow_once', { grantDirectory: folderGrant });
+        else onDecide('allow_for_session');
+        return;
+      }
       if (
         e.key === 'Enter' &&
+        !e.shiftKey &&
         !isOutward &&
         !isEgress &&
+        !isDangerous &&
         !moreOpen &&
         !e.repeat &&
         !target?.closest('button, a[href], [role="button"], [role="menuitem"]')
@@ -299,7 +311,7 @@ export function ApprovalPromptMenu({
     };
     window.addEventListener('keydown', onWindowKeyDown);
     return () => window.removeEventListener('keydown', onWindowKeyDown);
-  }, [isOutward, isEgress, moreOpen, current.requestId, onDecide]);
+  }, [isOutward, isEgress, isDangerous, folderGrant, moreOpen, current.requestId, onDecide]);
 
   const outsideWorkspace =
     current.outsideWorkspace === true &&
@@ -315,6 +327,11 @@ export function ApprovalPromptMenu({
     typeof current.arguments.port === 'number' ? current.arguments.port : null;
 
   const preview = buildArgumentPreview(current.toolName, current.arguments);
+  const shownPreview =
+    preview.kind === 'snippet' && current.missingPackages
+      ? { ...preview, packages: current.missingPackages }
+      : preview;
+  const missingPackages = current.missingPackages?.filter((item) => item.trim().length > 0) ?? [];
   const sharedCategory =
     current.category !== current.toolName && current.categoryLabel
       ? categoryName(current.categoryLabel)
@@ -328,19 +345,21 @@ export function ApprovalPromptMenu({
 
   return (
     <div
-      className="rounded-agent-lg border border-agent-border bg-agent-canvas text-xs text-agent-foreground shadow-xl"
+      className={`rounded-agent-lg border bg-agent-canvas text-xs text-agent-foreground shadow-xl ${
+        isDangerous ? 'border-rose-500/40' : 'border-agent-border'
+      }`}
       data-testid="approval-composer"
     >
       <div
         className={`flex items-center gap-2 rounded-t-agent-lg border-b px-3 py-2 ${
-          isOutward
+          isOutward || isDangerous
             ? 'border-rose-500/30 bg-rose-500/10'
             : 'border-agent-border'
         }`}
       >
         {isOutward ? (
           <LuFlag className="h-4 w-4 shrink-0 text-agent-destructive" aria-hidden="true" />
-        ) : destructive ? (
+        ) : isDangerous || destructive ? (
           <LuTriangleAlert className="h-4 w-4 shrink-0 text-agent-destructive" />
         ) : (
           <LuShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
@@ -352,6 +371,26 @@ export function ApprovalPromptMenu({
                 {t('Outward submission · manual confirmation required every time')}
                 <span className="mx-1 font-mono">{current.toolName}</span>
               </span>
+            ) : isDangerous ? (
+              <span data-testid="approval-dangerous-badge">
+                {t('Destructive command · confirm before running')}
+                <span className="mx-1 font-mono">{current.toolName}</span>
+              </span>
+            ) : folderGrant ? (
+              <>
+                {t('Agent requests access outside the workspace')}
+                <span className="mx-1 font-mono">{current.toolName}</span>
+                {current.categoryLabel ? (
+                  <span className="text-agent-muted-foreground">
+                    {t('({category})', { category: categoryName(current.categoryLabel) })}
+                  </span>
+                ) : null}
+              </>
+            ) : isSnippet && missingPackages.length > 0 ? (
+              <>
+                {t('Agent requests to install packages and run code')}
+                <span className="mx-1 font-mono">{current.toolName}</span>
+              </>
             ) : isEgress ? (
               <>
                 {t('Agent requests internet access')}
@@ -411,7 +450,7 @@ export function ApprovalPromptMenu({
       </div>
 
       <div className="max-h-48 overflow-auto px-3 py-2">
-        <ArgumentPreviewBox preview={preview} />
+        <ArgumentPreviewBox preview={shownPreview} />
         {isOutward ? (
           <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
             {t(
@@ -436,6 +475,31 @@ export function ApprovalPromptMenu({
               'Opening pages, clicking, filling, and pressing keys act on that site and can send information off this computer. Scrolling, reading, and screenshots do not need approval.',
             )}
           </p>
+        ) : isDangerous ? (
+          <p
+            className="mt-2 text-[11px] leading-relaxed text-agent-destructive"
+            data-testid="approval-dangerous-reason"
+          >
+            {t('This command can delete or overwrite data: {reason}', {
+              reason: current.dangerousReason ?? '',
+            })}
+          </p>
+        ) : folderGrant ? (
+          <p
+            className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground"
+            data-testid="approval-folder-grant"
+          >
+            {t('Target folder: {dir}', { dir: folderGrant })}
+          </p>
+        ) : missingPackages.length > 0 ? (
+          <p
+            className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground"
+            data-testid="approval-missing-packages"
+          >
+            {t('Needs a new package: {packages}', {
+              packages: missingPackages.join(', '),
+            })}
+          </p>
         ) : outsideWorkspace ? (
           <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
             {current.outsideWorkspaceKind === 'workspace'
@@ -458,14 +522,17 @@ export function ApprovalPromptMenu({
           </p>
         ) : isSnippet ? (
           <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
-            {preview.kind === 'snippet' && preview.packages.length > 0
-              ? t(
-                  'Runs with the local interpreter outside the command sandbox and installs {packages} before running.',
-                  { packages: preview.packages.join(', ') },
-                )
-              : t(
-                  'Runs with the local interpreter outside the command sandbox. Review the code before allowing.',
-                )}
+            {shownPreview.kind === 'snippet' && shownPreview.packages.length > 0
+              ? sandboxOff
+                ? t('Installs {packages} before running. The command sandbox is off.', {
+                    packages: shownPreview.packages.join(', '),
+                  })
+                : t('Installs {packages} before running inside the workspace sandbox.', {
+                    packages: shownPreview.packages.join(', '),
+                  })
+              : sandboxOff
+                ? t('Runs with the local interpreter. The command sandbox is off.')
+                : t('Runs inside the workspace sandbox.')}
           </p>
         ) : (
           <>
@@ -523,7 +590,7 @@ export function ApprovalPromptMenu({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <button
-                ref={allowOnceRef}
+                ref={isDangerous ? undefined : allowOnceRef}
                 type="button"
                 data-testid="approval-allow_once"
                 onClick={() => onDecide('allow_once')}
@@ -532,17 +599,22 @@ export function ApprovalPromptMenu({
                 {t('Allow once')}
               </button>
 
+              {!isDangerous && (
               <div
                 ref={moreWrapRef}
                 className="relative inline-flex rounded-agent-md border border-agent-border bg-agent-canvas"
               >
                 <button
                   type="button"
-                  data-testid="approval-allow_for_session"
-                  onClick={() => onDecide('allow_for_session')}
+                  data-testid={folderGrant ? 'approval-grant-directory' : 'approval-allow_for_session'}
+                  onClick={() =>
+                    folderGrant
+                      ? onDecide('allow_once', { grantDirectory: folderGrant })
+                      : onDecide('allow_for_session')
+                  }
                   className="rounded-l-agent-md px-3 py-1.5 text-xs font-medium text-agent-foreground transition hover:bg-agent-muted"
                 >
-                  {sessionAllowLabel}
+                  {folderGrant ? t('Allow this folder in this chat') : sessionAllowLabel}
                 </button>
                 <button
                   ref={moreButtonRef}
@@ -563,6 +635,45 @@ export function ApprovalPromptMenu({
                     aria-label={t('More approval options')}
                     className="absolute bottom-full left-0 z-30 mb-1.5 w-64 overflow-hidden rounded-agent-md border border-agent-border bg-agent-canvas py-1 shadow-lg"
                   >
+                    {folderGrant && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="approval-allow_for_session"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          onDecide('allow_for_session');
+                        }}
+                        className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left transition hover:bg-agent-muted"
+                      >
+                        <span className="text-xs font-medium text-agent-foreground">
+                          {sessionAllowLabel}
+                        </span>
+                      </button>
+                    )}
+                    {commandPrefix && commandPrefix.length > 0 && !isEgress && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="approval-allow-prefix"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          onDecide('allow_once', {
+                            amendment: { decision: 'allow', commandPrefix },
+                          });
+                        }}
+                        className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left transition hover:bg-agent-muted"
+                      >
+                        <span className="text-xs font-medium text-agent-foreground">
+                          {t('Always allow commands starting with {prefix}', {
+                            prefix: commandPrefix.join(' '),
+                          })}
+                        </span>
+                        <span className="text-[11px] leading-snug text-agent-muted-foreground">
+                          {t('Saved on this computer and applies to matching commands in every chat')}
+                        </span>
+                      </button>
+                    )}
                     {!isEgress && (
                       <>
                         <button
@@ -624,6 +735,7 @@ export function ApprovalPromptMenu({
                   </div>
                 )}
               </div>
+              )}
 
               <button
                 ref={denyOnceRef}
@@ -638,7 +750,11 @@ export function ApprovalPromptMenu({
 
             <div className="flex items-center gap-2">
               <span className="hidden text-[11px] text-agent-muted-foreground sm:inline">
-                {isEgress ? t('Esc to deny') : t('Enter to allow · Esc to deny')}
+                {isEgress || isDangerous
+                  ? t('Esc to deny')
+                  : folderGrant
+                    ? t('Enter to allow · Shift+Enter for this folder · Esc to deny')
+                    : t('Enter to allow · Shift+Enter for this chat · Esc to deny')}
               </span>
               <button
                 type="button"

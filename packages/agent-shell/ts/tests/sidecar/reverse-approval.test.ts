@@ -270,6 +270,182 @@ describe('createApprovalBridge', () => {
     expect(sent[1]?.sandboxEnforced).toBeUndefined();
   });
 
+  it('auto-allows a sandboxed snippet when every package is already installed', async () => {
+    const sent: ApprovalPromptRequest[] = [];
+    const bridge = createApprovalBridge({
+      hasWindow: () => true,
+      broadcast: (_channel, payload) => {
+        sent.push(payload);
+      },
+      precheckSnippetPackages: async () => ({ valid: true, missingPackages: [] }),
+    });
+    const decision = await bridge.handler({
+      toolName: 'local_run_snippet',
+      arguments: { language: 'python', code: 'print(1)', pipPackages: ['python-docx'] },
+      mode: 'destructive',
+      category: 'local_run_snippet',
+      sandboxEnforced: true,
+      round: 0,
+    });
+    expect(decision).toEqual({
+      kind: 'allow_once',
+      reason: 'dependencies already installed in workspace sandbox',
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it('still prompts when the snippet sandbox is off or a package is missing', async () => {
+    const sent: ApprovalPromptRequest[] = [];
+    const bridge = createApprovalBridge({
+      hasWindow: () => true,
+      broadcast: (_channel, payload) => {
+        sent.push(payload);
+      },
+      precheckSnippetPackages: async () => ({ valid: true, missingPackages: ['pdfplumber'] }),
+    });
+    const unsandboxed = bridge.handler({
+      toolName: 'local_run_snippet',
+      arguments: { language: 'python', code: 'print(1)', pipPackages: ['pdfplumber'] },
+      mode: 'destructive',
+      category: 'local_run_snippet',
+      sandboxEnforced: false,
+      round: 0,
+    });
+    await Promise.resolve();
+    expect(sent[0]?.missingPackages).toEqual(['pdfplumber']);
+    bridge.decide({ requestId: sent[0]?.requestId, kind: 'deny_once' });
+    await unsandboxed;
+
+    const missing = bridge.handler({
+      toolName: 'local_run_snippet',
+      arguments: { language: 'python', code: 'print(1)', pipPackages: ['pdfplumber'] },
+      mode: 'destructive',
+      category: 'local_run_snippet',
+      sandboxEnforced: true,
+      round: 0,
+    });
+    await Promise.resolve();
+    expect(sent[1]?.missingPackages).toEqual(['pdfplumber']);
+    expect(sent[1]?.sandboxEnforced).toBe(true);
+    bridge.decide({ requestId: sent[1]?.requestId, kind: 'allow_once' });
+    await expect(missing).resolves.toMatchObject({ kind: 'allow_once' });
+  });
+
+  it('denies a remembered grant for a dangerous command', async () => {
+    const { bridge, sent } = makeBridge({});
+    const pending = bridge.handler({
+      toolName: 'local_exec_shell',
+      arguments: { command: 'rm -rf ./dist' },
+      mode: 'destructive',
+      category: 'local_exec_shell',
+      dangerousReason: 'rm -rf',
+      round: 0,
+    });
+    expect(sent[0]?.dangerousReason).toBe('rm -rf');
+    bridge.decide({ requestId: sent[0]?.requestId, kind: 'allow_always' });
+    const decision = (await pending) as { kind: string; reason: string };
+    expect(decision.kind).toBe('deny_once');
+    expect(decision.reason).toContain('dangerous command');
+  });
+
+  it('grants a folder once and drains a sibling prompt for the same folder', async () => {
+    const sent: ApprovalPromptRequest[] = [];
+    const granted: string[] = [];
+    const bridge = createApprovalBridge({
+      hasWindow: () => true,
+      broadcast: (_channel, payload) => {
+        sent.push(payload);
+      },
+      resolveSuggestedDirectoryGrant: () => '/tmp/phase20-review',
+      grantChatDirectory: (_chatId, directory) => {
+        granted.push(directory);
+      },
+    });
+    const first = bridge.handler({
+      toolName: 'local_write_file',
+      arguments: { path: '/tmp/phase20-review/a.txt' },
+      mode: 'safe_write',
+      category: 'local_write_file',
+      chatId: 'chat-review',
+      round: 0,
+    });
+    const second = bridge.handler({
+      toolName: 'local_run_snippet',
+      arguments: { cwd: '/tmp/phase20-review' },
+      mode: 'destructive',
+      category: 'local_run_snippet',
+      chatId: 'chat-review',
+      round: 0,
+    });
+    const third = bridge.handler({
+      toolName: 'local_exec_shell',
+      arguments: { cwd: '/tmp/phase20-review' },
+      mode: 'destructive',
+      category: 'local_exec_shell',
+      chatId: 'chat-review',
+      round: 0,
+    });
+    await Promise.resolve();
+    expect(sent.map((item) => item.suggestedDirectoryGrant)).toEqual([
+      '/tmp/phase20-review',
+      '/tmp/phase20-review',
+      '/tmp/phase20-review',
+    ]);
+    const ack = bridge.decide({
+      requestId: sent[0]?.requestId,
+      kind: 'allow_for_session',
+      grantDirectory: '/tmp/phase20-review',
+    });
+    expect(ack.ok).toBe(true);
+    expect(ack.resolvedIds).toEqual([sent[1]?.requestId, sent[2]?.requestId]);
+    await expect(first).resolves.toMatchObject({ kind: 'allow_once' });
+    await expect(second).resolves.toEqual({
+      kind: 'allow_once',
+      reason: 'covered by session folder grant',
+    });
+    await expect(third).resolves.toEqual({
+      kind: 'allow_once',
+      reason: 'covered by session folder grant',
+    });
+    expect(bridge.pending()).toEqual([]);
+    expect(granted).toEqual(['/tmp/phase20-review']);
+  });
+
+  it('drains a sibling prompt that shares a command prefix', async () => {
+    const { bridge, sent } = makeBridge({});
+    const first = bridge.handler({
+      toolName: 'local_exec_shell',
+      arguments: { command: 'gh pr view 1' },
+      mode: 'destructive',
+      category: 'local_exec_shell',
+      suggestedCommandPrefix: ['gh', 'pr'],
+      chatId: 'chat-pr',
+      round: 0,
+    });
+    const second = bridge.handler({
+      toolName: 'local_exec_shell',
+      arguments: { command: 'gh pr diff 1' },
+      mode: 'destructive',
+      category: 'local_exec_shell',
+      suggestedCommandPrefix: ['gh', 'pr'],
+      chatId: 'chat-pr',
+      round: 0,
+    });
+    bridge.decide({
+      requestId: sent[0]?.requestId,
+      kind: 'allow_once',
+      amendment: { decision: 'allow', commandPrefix: ['gh', 'pr'] },
+    });
+    await expect(first).resolves.toMatchObject({
+      kind: 'allow_once',
+      amendment: { decision: 'allow', commandPrefix: ['gh', 'pr'] },
+    });
+    await expect(second).resolves.toEqual({
+      kind: 'allow_once',
+      reason: 'covered by command prefix rule',
+    });
+  });
+
   it('covers exactly the 7 UI-decidable variants', () => {
     expect(APPROVAL_DECISION_KINDS).toEqual([
       'allow_once',

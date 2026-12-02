@@ -74,6 +74,23 @@ export interface ApprovalPromptRequest {
   sandboxEnforced?: boolean;
   /** `'outward'` forces per-invocation human confirmation with no remembered grants. */
   checkpoint?: 'standard' | 'outward';
+  /** Lexical dangerous-command match. Session and always grants stay hidden. */
+  dangerousReason?: string;
+  /** Safe command prefix the overflow menu can persist. */
+  suggestedCommandPrefix?: string[];
+  /** Folder the primary action can grant for the rest of this chat. */
+  suggestedDirectoryGrant?: string;
+  /** Snippet packages that are not installed yet. Empty means none are missing. */
+  missingPackages?: string[];
+}
+
+/** Extra fields a card can send with a decision. */
+export interface ApprovalDecisionExtras {
+  grantDirectory?: string;
+  amendment?: {
+    decision: 'allow' | 'deny';
+    commandPrefix?: string[];
+  };
 }
 
 /**
@@ -346,6 +363,8 @@ export interface HostBridge {
       requestId: string;
       kind: ApprovalDecisionKind;
       reason?: string;
+      grantDirectory?: string;
+      amendment?: ApprovalDecisionExtras['amendment'];
     }) => Promise<void>;
     pending: () => Promise<ApprovalPromptRequest[]>;
   };

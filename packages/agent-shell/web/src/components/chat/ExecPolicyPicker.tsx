@@ -6,9 +6,10 @@ import { t } from '@/i18n';
 /**
  * ExecPolicyPicker — WorkBuddy-style sandbox permission pill + Switch card.
  *
- * Default (`workspace`) confines writes and shell commands to the current
- * workspace/project folders and prompts before stepping outside; toggling
- * `Allow full access` (`full`) turns off the command sandbox for this session.
+ * Default (`workspace`) runs files, commands, and snippets inside the workspace
+ * without a prompt, and asks before leaving it. `Allow full access` (`full`)
+ * runs local files, commands, and snippets without a prompt, and still asks
+ * for destructive commands and outward submissions.
  */
 
 export function ExecPolicyPicker({
@@ -49,10 +50,10 @@ export function ExecPolicyPicker({
 
   const descriptionText = isFull
     ? t(
-        'Full access is enabled. The command sandbox is off so any path on this computer can be accessed.',
+        'Full access is enabled. Files, commands, and snippets on this computer run without a prompt. Destructive commands and outward submissions still ask.',
       )
     : t(
-        'Running with default permissions. Operations stay within the safety sandbox and ask before going outside.',
+        'Running with default permissions. Files, commands, and snippets inside the workspace run automatically. Access outside it, new packages, and destructive commands still ask.',
       );
 
   return (

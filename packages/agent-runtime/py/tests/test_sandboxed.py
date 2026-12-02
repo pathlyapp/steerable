@@ -32,9 +32,8 @@ class _RecordingExecutor:
 
 
 class _FakeBackend:
-    name = "fake-sandbox"
-
-    def __init__(self, enforcement: str = "full") -> None:
+    def __init__(self, enforcement: str = "full", name: str = "fake-sandbox") -> None:
+        self.name = name
         self._enforcement = enforcement
         self.wrapped: list[str] = []
 
@@ -205,3 +204,22 @@ async def test_set_active_false_runs_the_raw_command() -> None:
     executor.set_active(True)
     await executor.execute(_call("bash", command="echo ho"), LoopContext())
     assert backend.wrapped == ["echo ho"]
+
+
+@pytest.mark.asyncio
+async def test_pwsh_is_wrapped_and_marked_plus_set_backend_hot_swaps() -> None:
+    inner = _RecordingExecutor()
+    backend_v1 = _FakeBackend(name="seatbelt-v1")
+    executor = SandboxedToolExecutor(inner, backend_v1)
+
+    res = await executor.execute(_call("pwsh", command="Get-Date; Write-Host hi"), LoopContext())
+    assert res.success
+    assert backend_v1.wrapped == ["pwsh -NoProfile -NonInteractive -Command 'Get-Date; Write-Host hi'"]
+    assert inner.calls[0].arguments["_sandboxWrapped"] is True
+    assert res.data["_sandbox"]["backend"] == "seatbelt-v1"
+
+    backend_v2 = _FakeBackend(name="seatbelt-v2")
+    executor.set_backend(backend_v2)
+    res2 = await executor.execute(_call("local_exec_shell", command="ls"), LoopContext())
+    assert res2.data["_sandbox"]["backend"] == "seatbelt-v2"
+

@@ -262,8 +262,9 @@ export function buildHostApproval(input: {
   productApproval?: unknown;
   envApproval?: string;
   storePath: string;
+  policyPath?: string;
   timeoutMs?: number;
-}): { mode: 'host'; timeoutMs?: number; storePath: string } | undefined {
+}): { mode: 'host'; timeoutMs?: number; storePath: string; policyPath?: string } | undefined {
   if (!isApprovalEnabled(input)) return undefined;
   // No default timer: the card stays until the user allows or denies.
   // An explicit timeoutMs still fails closed as timed_out.
@@ -271,5 +272,6 @@ export function buildHostApproval(input: {
     mode: 'host',
     ...(input.timeoutMs != null ? { timeoutMs: input.timeoutMs } : {}),
     storePath: input.storePath,
+    ...(input.policyPath ? { policyPath: input.policyPath } : {}),
   };
 }

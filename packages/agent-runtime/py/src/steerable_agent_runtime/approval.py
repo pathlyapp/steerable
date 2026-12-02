@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkabl
 from steerable_agent_harness.policy import ToolMode, decide_tool_mode
 from steerable_agent_protocol.generated import ToolCall, ToolResult
 
+from .dangerous_commands import classify_dangerous_prompt
 from .errors import ApprovalAborted, PolicyDeniedError
 from .llm.tool_call_args import format_invalid_tool_arguments_error
 from .sandboxed import DEFAULT_SHELL_TOOLS
@@ -58,6 +59,8 @@ __all__ = [
     "Approver",
     "AutoApprover",
     "CheckpointKind",
+    "DEFAULT_SNIPPET_TOOLS",
+    "FULL_ACCESS_AUTO_TOOLS",
     "RejectedBeforeEffectError",
     "WorkspaceAutoApprover",
     "compute_policy_digest",
@@ -65,6 +68,7 @@ __all__ = [
     "InMemoryApprovalStore",
     "JsonApprovalStore",
     "SessionApprovalCache",
+    "snippet_stays_in_workspace",
 ]
 
 CheckpointKind = Literal["standard", "outward"]
@@ -341,18 +345,67 @@ def shell_stays_in_workspace(
     return path_inside_writable_roots(cwd, roots, base=base)
 
 
+DEFAULT_SNIPPET_TOOLS: frozenset[str] = frozenset({"local_run_snippet"})
+
+FULL_ACCESS_AUTO_TOOLS: frozenset[str] = frozenset(
+    {
+        "local_read_file",
+        "local_write_file",
+        "local_edit_file",
+        "view_image",
+        "present_files",
+        "local_open_path",
+        "bash",
+        "shell",
+        "local_exec_shell",
+        "pwsh",
+        "write_stdin",
+        "local_run_snippet",
+        "local_run_script",
+        "run_code",
+    }
+)
+
+
+def _non_empty_package_list(raw: Any) -> bool:
+    if not isinstance(raw, list):
+        return False
+    return any(isinstance(item, str) and item.strip() for item in raw)
+
+
+def snippet_stays_in_workspace(
+    request: ApprovalRequest,
+    roots: list[str],
+    *,
+    base: str | None = None,
+) -> bool:
+    """True when a snippet call requires no package install and starts in a writable root.
+
+    Calls naming ``pipPackages`` or ``npmPackages`` fall through to the host
+    approver so installed packages can be filtered before deciding whether network
+    installation actually needs consent.
+    """
+    if request.tool_name not in DEFAULT_SNIPPET_TOOLS or not roots:
+        return False
+    if _non_empty_package_list(request.arguments.get("pipPackages")):
+        return False
+    if _non_empty_package_list(request.arguments.get("npmPackages")):
+        return False
+    cwd = request.arguments.get("cwd")
+    if cwd is None:
+        return True
+    if not isinstance(cwd, str) or not cwd.strip():
+        return True
+    return path_inside_writable_roots(cwd, roots, base=base)
+
+
 class WorkspaceAutoApprover:
-    """Skip the host prompt for work the workspace sandbox already confines.
+    """Skip the host prompt for work the workspace sandbox or full-access policy permits.
 
     Embedders may also name host-owned control tools whose effects are limited
     to internal session state and therefore need no interactive consent.
-    A ``read`` mode call with no filesystem target skips the prompt. Path-scoped
-    tools (``local_write_file``, ``local_edit_file``, reads, ``present_files``)
-    still skip only when every declared path is inside a writable root — a
-    ``read`` declaration does not open a path outside those roots. Shell tools
-    skip only when the OS exec sandbox is on and the working directory is
-    inside those roots. The allow is request-scoped. The next call is judged
-    again. Anything else falls through to the inner approver.
+    Outward checkpoints and lexically classified dangerous commands always fall
+    through to the inner approver.
     """
 
     def __init__(
@@ -361,29 +414,64 @@ class WorkspaceAutoApprover:
         writable_roots: list[str],
         *,
         sandbox_enforced: bool = False,
+        exec_policy: Literal["workspace", "full"] = "workspace",
         auto_allow_tools: tuple[str, ...] = (),
         path_base: str | None = None,
     ) -> None:
         self._inner = inner
         self._roots = [root for root in writable_roots if isinstance(root, str) and root.strip()]
         self._sandbox_enforced = sandbox_enforced
+        self._exec_policy: Literal["workspace", "full"] = (
+            "full" if exec_policy == "full" else "workspace"
+        )
         self._auto_allow_tools = frozenset(auto_allow_tools)
         self._path_base = path_base.strip() if isinstance(path_base, str) and path_base.strip() else None
 
-    def set_sandbox_enforced(self, enforced: bool) -> None:
-        """Match a mid-turn sandbox toggle.
+    @property
+    def writable_roots(self) -> tuple[str, ...]:
+        """Current writable roots snapshot."""
+        return tuple(self._roots)
 
-        Shell auto-approval is only valid while the OS sandbox is actually
-        confining the command. Full access turns that off, so the next shell
-        call has to ask again.
-        """
+    @property
+    def exec_policy(self) -> Literal["workspace", "full"]:
+        """Current execution policy mode."""
+        return self._exec_policy
+
+    def set_sandbox_enforced(self, enforced: bool) -> None:
+        """Match a mid-turn sandbox toggle."""
         self._sandbox_enforced = enforced
+
+    def set_exec_policy(self, policy: Literal["workspace", "full"]) -> None:
+        """Switch between confined workspace mode and explicit full-access mode."""
+        self._exec_policy = "full" if policy == "full" else "workspace"
+
+    def add_writable_roots(self, roots: list[str] | tuple[str, ...]) -> None:
+        """Extend writable roots in-place for dynamic mid-turn folder grants."""
+        existing = {os.path.normcase(os.path.realpath(os.path.expanduser(r))) for r in self._roots}
+        for raw in roots:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            cleaned = raw.strip()
+            key = os.path.normcase(os.path.realpath(os.path.expanduser(cleaned)))
+            if key not in existing:
+                existing.add(key)
+                self._roots.append(cleaned)
 
     async def approve(self, request: ApprovalRequest) -> ApprovalDecision:
         if request.checkpoint == "outward":
             return await self._inner.approve(request)
+        if classify_dangerous_prompt(request.tool_name, request.arguments) is not None:
+            return await self._inner.approve(request)
         if request.tool_name in self._auto_allow_tools:
             return ApprovalDecision("allow_once", "trusted host control tool")
+        if self._exec_policy == "full":
+            if request.tool_name in FULL_ACCESS_AUTO_TOOLS or request.mode in (
+                "read",
+                "safe_write",
+                "auto_local",
+            ):
+                return ApprovalDecision("allow_once", "full access policy")
+            return await self._inner.approve(request)
         paths = declared_target_paths(request)
         if (
             self._roots
@@ -402,6 +490,10 @@ class WorkspaceAutoApprover:
             request, self._roots, base=self._path_base
         ):
             return ApprovalDecision("allow_once", "command stays inside the workspace sandbox")
+        if self._sandbox_enforced and snippet_stays_in_workspace(
+            request, self._roots, base=self._path_base
+        ):
+            return ApprovalDecision("allow_once", "snippet stays inside the workspace sandbox")
         return await self._inner.approve(request)
 
 
@@ -898,11 +990,16 @@ class ApprovalExecutor:
                 data={"message": str(schema_err)},
             )
 
+        dangerous_reason = classify_dangerous_prompt(
+            request.tool_name, request.arguments
+        )
         stored = (
             None
             if request.checkpoint == "outward"
             else self._stored_decision(request)
         )
+        if stored is not None and stored.allowed and dangerous_reason is not None:
+            stored = None
         decision = stored
         # A fresh decision records the wait so the trace can show approval
         # latency. A session allow reused from the cache carries `cached`
@@ -912,7 +1009,7 @@ class ApprovalExecutor:
             ask_started = time.monotonic()
             decision = await self._ask(request)
             waited_ms = int((time.monotonic() - ask_started) * 1000)
-            if request.checkpoint == "outward":
+            if request.checkpoint == "outward" or dangerous_reason is not None:
                 if decision.kind in _ALLOW_KINDS and decision.kind != "allow_once":
                     decision = ApprovalDecision("allow_once", decision.reason)
                 elif decision.kind in (_SESSION_KINDS | _DURABLE_KINDS):

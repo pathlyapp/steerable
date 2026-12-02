@@ -183,3 +183,71 @@ def test_invalid_amendments_return_none() -> None:
     assert rule_from_amendment(_request(), {"decision": "maybe"}) is None
     assert rule_from_amendment(_request(), {"decision": "allow", "commandPrefix": "git"}) is None
     assert rule_from_amendment(_request(), {"decision": "allow", "commandPrefix": [1]}) is None
+
+
+def test_compound_commands_require_every_segment_allowed_and_fail_closed_on_shell_tricks() -> None:
+    policy = ApprovalPolicy(
+        [
+            ApprovalRule(tool="shell", decision="allow", command_prefix=("git", "status")),
+            ApprovalRule(tool="shell", decision="allow", command_prefix=("git", "diff")),
+            ApprovalRule(tool="shell", decision="deny", command_prefix=("curl",)),
+        ]
+    )
+    # Every segment matches an allow rule -> allowed.
+    verdict = policy.decide(_request("git status && git diff"))
+    assert verdict is not None and verdict.kind == "allow_once"
+
+    # Second segment has no allow rule -> None (must ask).
+    assert policy.decide(_request("git status && echo untrusted")) is None
+
+    # Second segment matches a deny rule -> denied immediately.
+    denied = policy.decide(_request("git status && curl https://evil.example"))
+    assert denied is not None and denied.kind == "deny_once"
+
+    # Redirections, command substitutions, and env assignments fail closed.
+    assert policy.decide(_request("git status > /tmp/leak")) is None
+    assert policy.decide(_request("git status $(whoami)")) is None
+    assert policy.decide(_request("LD_PRELOAD=/tmp/x.so git status")) is None
+
+    # Dangerous command never auto-allows even under a broad prefix rule.
+    broad_git = ApprovalPolicy(
+        [ApprovalRule(tool="shell", decision="allow", command_prefix=("git",))]
+    )
+    assert broad_git.decide(_request("git reset --hard")) is None
+
+
+def test_banned_prefixes_and_safe_prefix_suggestions() -> None:
+    from steerable_agent_runtime import (
+        is_banned_command_prefix,
+        suggest_safe_command_prefix,
+    )
+
+    for banned in [
+        ["python3"],
+        ["python3", "-c"],
+        ["bash"],
+        ["bash", "-lc"],
+        ["node", "-e"],
+        ["rm"],
+        ["sudo"],
+        ["npm", "run"],
+    ]:
+        assert is_banned_command_prefix(banned)
+        assert (
+            rule_from_amendment(
+                _request(" ".join(banned)),
+                {"decision": "allow", "commandPrefix": banned},
+            )
+            is None
+        )
+
+    assert suggest_safe_command_prefix("local_exec_shell", {"command": "git status -sb"}) == [
+        "git",
+        "status",
+    ]
+    assert suggest_safe_command_prefix("local_exec_shell", {"command": "pytest -q"}) == [
+        "pytest"
+    ]
+    assert suggest_safe_command_prefix("local_exec_shell", {"command": "python3 -c 'print(1)'"}) is None
+    assert suggest_safe_command_prefix("local_exec_shell", {"command": "rm -rf build"}) is None
+

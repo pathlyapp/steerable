@@ -550,12 +550,20 @@ export interface SidecarChatStreamRequest {
     mode: 'host' | 'auto';
     timeoutMs?: number;
     storePath?: string;
+    policyPath?: string;
+    execPolicy?: 'workspace' | 'full';
     /**
      * Project home, source folders, and other configured write roots.
      * File tools whose targets all sit inside these directories skip the
      * host prompt. Independent of whether the OS exec sandbox is on.
      */
     writableRoots?: string[];
+    /**
+     * Stable security-scope roots hashed into `policy_digest` (excluding
+     * per-chat ephemeral workspace directories and mid-session grants so
+     * `allow_always` survives across chats of the same project/workspace).
+     */
+    policyRoots?: string[];
     /**
      * Directory relative tool paths are joined to before the inside-root
      * check. This is the project home, or the conversation workspace when

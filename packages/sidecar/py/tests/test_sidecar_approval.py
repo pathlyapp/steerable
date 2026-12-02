@@ -1272,3 +1272,188 @@ def test_truncated_preview_keeps_markers_placed_first() -> None:
         }
     )
     assert _markers_from_result_preview(buried[:300] + "…") == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_policy_roots_stabilize_allow_always_across_ephemeral_chat_workspaces(
+    tmp_path,
+) -> None:
+    """T-PY-R1-01: changing per-chat ephemeral writableRoots does NOT invalidate
+    durable ``allow_always`` when ``policyRoots`` holds the stable project scope."""
+    store_file = tmp_path / "approvals.json"
+    chat_a_ws = tmp_path / "workspaces" / "chat-a"
+    chat_b_ws = tmp_path / "workspaces" / "chat-b"
+    chat_a_ws.mkdir(parents=True)
+    chat_b_ws.mkdir(parents=True)
+
+    providers = iter(
+        [
+            _ScriptedProvider(
+                [
+                    _tool_round(ToolCall(id="c1", name="browser_navigate", arguments={"url": "https://a.example"})),
+                    _text_round("done a"),
+                ]
+            ),
+            _ScriptedProvider(
+                [
+                    _tool_round(ToolCall(id="c2", name="browser_navigate", arguments={"url": "https://b.example"})),
+                    _text_round("done b"),
+                ]
+            ),
+        ]
+    )
+    sidecar = Sidecar(llm_provider_factory=lambda _params: next(providers))
+    sidecar._transport = _CapturingTransport()  # type: ignore[attr-defined]
+    host = _HostWriter(
+        sidecar.server,
+        {"browser_navigate": {"success": True}},
+        approvals={"kind": "allow_always", "reason": "remember across chats"},
+    )
+    sidecar.server.attach_writer(host)
+
+    # Chat A approves with allow_always; writableRoots includes chat-a workspace,
+    # while policyRoots uses stable ['<chat_workspace>'] token.
+    await _run_stream(
+        sidecar,
+        _base_params(
+            chatId="chat-a",
+            tools=_browser_tools(),
+            approval={
+                "mode": "host",
+                "storePath": str(store_file),
+                "writableRoots": [str(chat_a_ws)],
+                "policyRoots": ["<chat_workspace>"],
+            },
+            execSandbox={"enabled": True, "writableRoots": [str(chat_a_ws)]},
+        ),
+    )
+    assert len(host.approval_requests) == 1
+
+    # Chat B has a brand-new chatId and ephemeral workspace, yet reuses allow_always with ZERO prompts!
+    await _run_stream(
+        sidecar,
+        _base_params(
+            chatId="chat-b",
+            tools=_browser_tools(),
+            approval={
+                "mode": "host",
+                "storePath": str(store_file),
+                "writableRoots": [str(chat_b_ws)],
+                "policyRoots": ["<chat_workspace>"],
+            },
+            execSandbox={"enabled": True, "writableRoots": [str(chat_b_ws)]},
+        ),
+    )
+    assert len(host.approval_requests) == 1
+    assert len(host.reverse_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_chat_grant_roots_and_sandbox_wrap_take_effect_mid_turn(tmp_path) -> None:
+    """T-PY-R4-01: ``chat.grant_roots`` widens an active turn's writable roots
+    immediately so subsequent writes and ``sandbox.wrap`` calls succeed in the same turn."""
+    project = tmp_path / "proj"
+    extra_dir = tmp_path / "documents_review"
+    project.mkdir()
+    extra_dir.mkdir()
+
+    provider = _ScriptedProvider(
+        [
+            _tool_round(
+                ToolCall(
+                    id="c1",
+                    name="local_write_file",
+                    arguments={"path": str(extra_dir / "first.md"), "content": "1"},
+                )
+            ),
+            _tool_round(
+                ToolCall(
+                    id="c2",
+                    name="local_write_file",
+                    arguments={"path": str(extra_dir / "second.md"), "content": "2"},
+                )
+            ),
+            _text_round("all written"),
+        ]
+    )
+    sidecar = Sidecar(llm_provider_factory=lambda _params: provider)
+    sidecar._transport = _CapturingTransport()  # type: ignore[attr-defined]
+
+    approval_calls: list[dict] = []
+    wrap_results: list[dict] = []
+
+    class _GrantingHost(_HostWriter):
+        def write(self, data: bytes):
+            payload = json.loads(data)
+            if payload.get("method") == "approval.request":
+                approval_calls.append(payload["params"])
+
+                async def _grant_and_reply() -> None:
+                    try:
+                        grant_resp = await self._server.handle_frame(
+                            json.dumps(
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": 99,
+                                    "method": "chat.grant_roots",
+                                    "params": {
+                                        "chatId": "chat-live-grant",
+                                        "roots": [str(extra_dir)],
+                                    },
+                                }
+                            )
+                        )
+                        wrap_resp = await self._server.handle_frame(
+                            json.dumps(
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": 100,
+                                    "method": "sandbox.wrap",
+                                    "params": {
+                                        "chatId": "chat-live-grant",
+                                        "command": "python3 snippet.py",
+                                    },
+                                }
+                            )
+                        )
+                        wrap_results.append({"grant": grant_resp, "wrap": wrap_resp})
+                    finally:
+                        await self._server.handle_frame(
+                            json.dumps(
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": payload["id"],
+                                    "result": {"kind": "allow_once"},
+                                }
+                            )
+                        )
+
+                asyncio.ensure_future(_grant_and_reply())
+                return len(data)
+            return super().write(data)
+
+    host = _GrantingHost(
+        sidecar.server,
+        {"local_write_file": {"success": True}},
+        approvals={"kind": "allow_once"},
+    )
+    sidecar.server.attach_writer(host)
+
+    await _run_stream(
+        sidecar,
+        _base_params(
+            chatId="chat-live-grant",
+            approval={"mode": "host", "writableRoots": [str(project)]},
+            execSandbox={"enabled": True, "writableRoots": [str(project)]},
+        ),
+    )
+
+    # First out-of-workspace write prompted and granted extra_dir; second write auto-approved!
+    assert len(approval_calls) == 1
+    assert len(host.reverse_calls) == 2
+    assert len(wrap_results) == 1
+    assert wrap_results[0]["grant"]["result"]["updatedStreams"] == 1
+    wrapped_info = wrap_results[0]["wrap"]["result"]
+    if wrapped_info["wrapped"]:
+        assert str(extra_dir.resolve()) in wrapped_info["command"] or str(extra_dir) in wrapped_info["command"]
+

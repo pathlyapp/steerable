@@ -1,6 +1,7 @@
 /**
  * 产品注入的 hostTools / approval 是服务端真源。
  */
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   isShellBuiltinAgentEnabled,
@@ -47,6 +48,7 @@ describe('isProductApprovalEnabled / resolveTurnApproval', () => {
     expect(resolveTurnApproval('/tmp/approvals.json')).toMatchObject({
       mode: 'host',
       storePath: '/tmp/approvals.json',
+      policyPath: path.join(path.dirname('/tmp/approvals.json'), 'approval-policy.json'),
     });
   });
 

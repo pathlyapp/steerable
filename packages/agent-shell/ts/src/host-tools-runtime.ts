@@ -43,6 +43,7 @@ export function resolveTurnApproval(
     productApproval: getProductConfig().approval,
     envApproval: process.env.STEERABLE_APPROVAL,
     storePath,
+    policyPath: path.join(path.dirname(storePath), 'approval-policy.json'),
   });
 }
 
