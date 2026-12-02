@@ -6,7 +6,7 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ### Added
 
-- **shell-web:** Ask for a model API key before the first message.
+- **shell-web:** First-run model API key guide. When the host has no stored key, no provider environment variable, and a provider that requires one, the empty chat and an open conversation show a setup card and a missing-key mark on the model picker. Sending holds the draft, opens model settings, and sends the message after a key is saved or the provider is switched to a local keyless gateway. A custom gateway and a failed credential read do not block sending.
 
 ## [0.14.8](https://github.com/pathlyapp/steerable/compare/v0.14.7...v0.14.8) - 2026-12-02
 
