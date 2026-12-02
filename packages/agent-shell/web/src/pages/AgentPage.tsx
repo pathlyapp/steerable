@@ -52,7 +52,12 @@ import {
 import { useChatTasks } from "@/components/chat/useChatTasks";
 import { useGoalAndLoops } from "@/components/chat/useGoalAndLoops";
 import { GoalLoopStatusBar } from "@/components/chat/GoalLoopStatusBar";
+import { LlmOnboardingCard } from "@/components/chat/LlmOnboardingCard";
 import { LocalLlmSettingsModal } from "@/components/LocalLlmSettingsModal";
+import {
+  isLlmCredentialMissing,
+  useLlmCredentialStatus,
+} from "@/hooks/useLlmCredentialStatus";
 import {
   ChatProjectBadge,
   ProjectPickerButton,
@@ -116,6 +121,43 @@ import {
 function chronological(messages: ChatMessage[] | undefined): ChatMessage[] {
   if (!messages || messages.length === 0) return [];
   return [...messages].reverse();
+}
+
+type LlmModalOpenMode = "closed" | "manual" | "onboarding" | "intercept";
+
+function createCredentialSetupCancelledError(): Error & { code: string } {
+  const err = new Error("Credential setup cancelled") as Error & { code: string };
+  err.code = "CREDENTIAL_SETUP_CANCELLED";
+  return err;
+}
+
+function renderLlmModalNotice(mode: LlmModalOpenMode, stillMissing: boolean) {
+  if (stillMissing) {
+    return (
+      <div
+        role="alert"
+        data-testid="llm-intercept-notice"
+        className="rounded-agent-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+      >
+        {t(
+          "No API key is configured yet. Paste a key below and click Save, or switch Provider to Ollama (Local).",
+        )}
+      </div>
+    );
+  }
+  if (mode === "intercept") {
+    return (
+      <div
+        data-testid="llm-intercept-notice"
+        className="rounded-agent-md border border-agent-border bg-agent-muted/40 px-3 py-2 text-xs text-agent-foreground"
+      >
+        {t(
+          "Save a model API key below (or switch Provider to local Ollama) — your message will be sent automatically.",
+        )}
+      </div>
+    );
+  }
+  return undefined;
 }
 
 function buildMemorySettingsUrl(target?: {
@@ -1191,6 +1233,90 @@ function AgentChatView({
     effortOverride,
   };
 
+  const canConfigureLlm = hasHostBridge() && settingsChrome("llm");
+  const {
+    missing: missingLlmKey,
+    refresh: refreshLlmCredential,
+  } = useLlmCredentialStatus(canConfigureLlm);
+  const [llmModalMode, setLlmModalMode] = useState<LlmModalOpenMode>("closed");
+  const [interceptStillMissing, setInterceptStillMissing] = useState(false);
+  const pendingChatSubmitRef = useRef<{
+    input: { content: string; metadata?: Record<string, unknown> };
+    resolve: () => void;
+    reject: (err: Error) => void;
+  } | null>(null);
+
+  const openChatLlmSettings = useCallback(
+    (preferredMode?: "manual" | "onboarding") => {
+      setInterceptStillMissing(false);
+      setLlmModalMode(preferredMode ?? (missingLlmKey ? "onboarding" : "manual"));
+    },
+    [missingLlmKey],
+  );
+
+  const dispatchChatTurn = useCallback(
+    (input: { content: string; metadata?: Record<string, unknown> }) => {
+      trackBehavior('composer_send', {
+        empty: !input.content.trim(),
+        mode: input.metadata?.mode === 'plan' ? 'plan' : 'agent',
+        execPolicy,
+        length: input.content.trim().length,
+      });
+      pendingActionsRef.current = [];
+      setCurrentTurnActions([]);
+      pendingTimelineRef.current = [];
+      setCurrentTurnTimeline([]);
+      pendingChildrenRef.current = [];
+      setCurrentTurnChildren([]);
+      pendingChildSpawnsRef.current = new Map();
+      pendingTurnFilesRef.current = [];
+      setCurrentTurnFiles([]);
+      pendingTurnUsageRef.current = undefined;
+      setCurrentTurnUsage(undefined);
+      setCurrentRound(1);
+      setRetryState(null);
+      const started = Date.now();
+      turnStartedAtRef.current = started;
+      setCurrentTurnStartedAtMs(started);
+      pendingDurationMessageIdRef.current = null;
+      currentLlmSpeedRef.current = null;
+      setCurrentLlmSpeed(undefined);
+      // 手动发起新一轮即取代中断态——用户已经继续往前走了。
+      setInterrupted(false);
+      setSuggestedReplies(null);
+      setTailAssistantDbId(null);
+      // 模型选择器的每轮覆盖随 metadata 下发：model 覆盖设置里的全局
+      // 模型；reasoningEffort 由 sidecar 按目录严格校验（不支持即报错，
+      // 不静默丢弃）。都为 null 时保持设置/预制默认。
+      const metadata = {
+        ...input.metadata,
+        ...(modelOverride ? { model: modelOverride } : {}),
+        ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
+        ...(execPolicy === "full" ? { execPolicy: "full" } : {}),
+        orchestration: readOrchestrationSetting(),
+      };
+      const prevTailMeta = tailLiveMetadataRef.current;
+      if (prevTailMeta) {
+        const last = latestMessagesRef.current[latestMessagesRef.current.length - 1];
+        if (last?.role === "assistant") {
+          setLiveMetadataByMessageId((prev) => ({ ...prev, [last.id]: prevTailMeta }));
+        }
+      }
+      tailLiveMetadataRef.current = null;
+      setTailLiveMetadata(null);
+      return sendUserMessage({
+        ...input,
+        metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+      });
+    },
+    [
+      sendUserMessage,
+      modelOverride,
+      effortOverride,
+      execPolicy,
+    ],
+  );
+
   const handleSubmit = useCallback(
     (input: { content: string; metadata?: Record<string, unknown> }) => {
       const trimmedCmd = input.content.trim();
@@ -1254,70 +1380,67 @@ function AgentChatView({
           );
         return;
       }
-        trackBehavior('composer_send', {
-        empty: !input.content.trim(),
-        mode: input.metadata?.mode === 'plan' ? 'plan' : 'agent',
-        execPolicy,
-        length: input.content.trim().length,
-      });
-      pendingActionsRef.current = [];
-      setCurrentTurnActions([]);
-      pendingTimelineRef.current = [];
-      setCurrentTurnTimeline([]);
-      pendingChildrenRef.current = [];
-      setCurrentTurnChildren([]);
-      pendingChildSpawnsRef.current = new Map();
-      pendingTurnFilesRef.current = [];
-      setCurrentTurnFiles([]);
-      pendingTurnUsageRef.current = undefined;
-      setCurrentTurnUsage(undefined);
-      setCurrentRound(1);
-      setRetryState(null);
-      const started = Date.now();
-      turnStartedAtRef.current = started;
-      setCurrentTurnStartedAtMs(started);
-      pendingDurationMessageIdRef.current = null;
-      currentLlmSpeedRef.current = null;
-      setCurrentLlmSpeed(undefined);
-      // 手动发起新一轮即取代中断态——用户已经继续往前走了。
-      setInterrupted(false);
-      setSuggestedReplies(null);
-      setTailAssistantDbId(null);
-      // 模型选择器的每轮覆盖随 metadata 下发：model 覆盖设置里的全局
-      // 模型；reasoningEffort 由 sidecar 按目录严格校验（不支持即报错，
-      // 不静默丢弃）。都为 null 时保持设置/预制默认。
-      const metadata = {
-        ...input.metadata,
-        ...(modelOverride ? { model: modelOverride } : {}),
-        ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
-        ...(execPolicy === "full" ? { execPolicy: "full" } : {}),
-        orchestration: readOrchestrationSetting(),
-      };
-      const prevTailMeta = tailLiveMetadataRef.current;
-      if (prevTailMeta) {
-        const last = latestMessagesRef.current[latestMessagesRef.current.length - 1];
-        if (last?.role === "assistant") {
-          setLiveMetadataByMessageId((prev) => ({ ...prev, [last.id]: prevTailMeta }));
+      if (canConfigureLlm && missingLlmKey) {
+        if (pendingChatSubmitRef.current) {
+          pendingChatSubmitRef.current.reject(createCredentialSetupCancelledError());
+          pendingChatSubmitRef.current = null;
         }
+        return new Promise<void>((resolve, reject) => {
+          pendingChatSubmitRef.current = { input, resolve, reject };
+          setInterceptStillMissing(false);
+          setLlmModalMode("intercept");
+        });
       }
-      tailLiveMetadataRef.current = null;
-      setTailLiveMetadata(null);
-      return sendUserMessage({
-        ...input,
-        metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-      });
+      return dispatchChatTurn(input);
     },
     [
-      sendUserMessage,
-      modelOverride,
-      effortOverride,
-      execPolicy,
       chatId,
       onBranchTick,
       chatProject,
       navigate,
+      canConfigureLlm,
+      missingLlmKey,
+      dispatchChatTurn,
     ],
   );
+
+  const handleCloseChatLlmModal = useCallback(() => {
+    const pending = pendingChatSubmitRef.current;
+    pendingChatSubmitRef.current = null;
+    setInterceptStillMissing(false);
+    setLlmModalMode("closed");
+    if (pending) {
+      pending.reject(createCredentialSetupCancelledError());
+    }
+  }, []);
+
+  const handleSavedChatLlmModal = useCallback(async () => {
+    const updated = await refreshLlmCredential();
+    const stillMissing = isLlmCredentialMissing(updated);
+    if (llmModalMode === "intercept") {
+      if (stillMissing) {
+        setInterceptStillMissing(true);
+        return;
+      }
+      const pending = pendingChatSubmitRef.current;
+      pendingChatSubmitRef.current = null;
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+      if (pending) {
+        try {
+          await dispatchChatTurn(pending.input);
+          pending.resolve();
+        } catch (err) {
+          pending.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+      return;
+    }
+    if (llmModalMode === "onboarding" && !stillMissing) {
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+    }
+  }, [refreshLlmCredential, llmModalMode, dispatchChatTurn]);
 
   const handleEditUserMessage = useCallback(
     async (messageId: string, nextContent: string) => {
@@ -1560,8 +1683,8 @@ function AgentChatView({
             ? { onClick: () => navigate("/settings") }
             : null;
         case "open-model-settings":
-          return settingsChrome("llm") && hasHostBridge()
-            ? { onClick: () => setLlmSettingsOpen(true) }
+          return canConfigureLlm
+            ? { onClick: () => openChatLlmSettings("onboarding") }
             : null;
         case "new-chat":
           // 同项目的空会话：对话过长时的新出路，而不是把用户丢回落地页再
@@ -1588,11 +1711,13 @@ function AgentChatView({
       chat?.agentId,
       chat?.projectId,
       chatId,
+      canConfigureLlm,
       ctx,
       handleContinueInterrupted,
       isStreaming,
       navigate,
       onBranchTick,
+      openChatLlmSettings,
     ],
   );
 
@@ -1731,13 +1856,6 @@ function AgentChatView({
     );
     return result?.success === true;
   }, []);
-
-  // ChatInput toolbar's gear button — opens the same LLM settings modal the
-  // sidebar's bottom button opens. Two independent mounts is fine: they read
-  // the same backend config endpoint and the user can only see one at a time.
-  // Lifting modal state to AgentLayout would let us mount once but adds
-  // outlet-context plumbing that isn't worth it for a binary on/off flag.
-  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 
   const handleSelectAgent = useCallback(
     (agentId: string) => {
@@ -2018,9 +2136,7 @@ function AgentChatView({
         onSelectSuggestion={handleSelectSuggestion}
         onOpenMemorySettings={handleOpenMemorySettings}
         onOpenSettings={
-          hasHostBridge() && settingsChrome("llm")
-            ? () => setLlmSettingsOpen(true)
-            : undefined
+          canConfigureLlm ? () => openChatLlmSettings() : undefined
         }
         inputToolbarExtras={
           <div className="inline-flex min-w-0 items-center gap-1">
@@ -2029,10 +2145,9 @@ function AgentChatView({
               reasoningEffort={effortOverride}
               onSelectModel={setModelOverride}
               onSelectEffort={setEffortOverride}
+              missingCredential={missingLlmKey}
               onOpenSettings={
-                hasHostBridge() && settingsChrome("llm")
-                  ? () => setLlmSettingsOpen(true)
-                  : undefined
+                canConfigureLlm ? () => openChatLlmSettings() : undefined
               }
               disabled={isStreaming}
             />
@@ -2064,6 +2179,12 @@ function AgentChatView({
         }
         inputBanner={
           <>
+            {missingLlmKey ? (
+              <LlmOnboardingCard
+                variant="inline"
+                onOpenSetup={() => openChatLlmSettings("onboarding")}
+              />
+            ) : null}
             {newChatError ? (
               <div
                 role="status"
@@ -2133,10 +2254,15 @@ function AgentChatView({
           </>
         }
       />
-      {hasHostBridge() && settingsChrome("llm") && (
+      {canConfigureLlm && (
         <LocalLlmSettingsModal
-          open={llmSettingsOpen}
-          onClose={() => setLlmSettingsOpen(false)}
+          open={llmModalMode !== "closed"}
+          onClose={handleCloseChatLlmModal}
+          onSaved={handleSavedChatLlmModal}
+          collapseAdvanced={
+            llmModalMode === "onboarding" || llmModalMode === "intercept"
+          }
+          notice={renderLlmModalNotice(llmModalMode, interceptStillMissing)}
         />
       )}
       {/* W4-1 审批弹窗挂在 AgentLayout（回合不因页面切换而暂停，
@@ -2181,8 +2307,26 @@ function EmptyChatGate() {
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [homeMemoryNotice, setHomeMemoryNotice] = useState<SavedMemoryNotice | null>(null);
-  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
+  const canConfigureLlm = hasHostBridge() && settingsChrome("llm");
+  const {
+    missing: missingLlmKey,
+    refresh: refreshLlmCredential,
+  } = useLlmCredentialStatus(canConfigureLlm);
+  const [llmModalMode, setLlmModalMode] = useState<LlmModalOpenMode>("closed");
+  const [interceptStillMissing, setInterceptStillMissing] = useState(false);
+  const pendingHomePromptRef = useRef<{
+    rawText: string;
+    overrideMode?: ChatMode;
+  } | null>(null);
   const inputRef = useRef<ChatInputHandle>(null);
+
+  const openHomeLlmSettings = useCallback(
+    (preferredMode?: "manual" | "onboarding") => {
+      setInterceptStillMissing(false);
+      setLlmModalMode(preferredMode ?? (missingLlmKey ? "onboarding" : "manual"));
+    },
+    [missingLlmKey],
+  );
 
   // 落地页项目选择：还没有 chat 可绑，选中的 projectId 在首次提交
   // createChat 时一并传入。侧栏项目组「+」会带 ?projectId= 预选。
@@ -2222,7 +2366,11 @@ function EmptyChatGate() {
   );
 
   const submitPrompt = useCallback(
-    async (rawText: string, overrideMode?: ChatMode) => {
+    async (
+      rawText: string,
+      overrideMode?: ChatMode,
+      options?: { skipCredentialCheck?: boolean },
+    ) => {
       if (isCreating) return;
       let trimmed = rawText.trim();
       const memoryCmd = !overrideMode && trimmed ? parseMemorySlashCommand(trimmed) : null;
@@ -2289,6 +2437,12 @@ function EmptyChatGate() {
         trimmed = slashCmd.remainder;
       }
       if (!trimmed && files.length === 0) return;
+      if (canConfigureLlm && !options?.skipCredentialCheck && missingLlmKey) {
+        pendingHomePromptRef.current = { rawText, overrideMode };
+        setInterceptStillMissing(false);
+        setLlmModalMode("intercept");
+        return;
+      }
       trackBehavior('composer_send', {
         empty: false,
         home: true,
@@ -2373,8 +2527,44 @@ function EmptyChatGate() {
       setInputValue,
       ctx,
       navigate,
+      canConfigureLlm,
+      missingLlmKey,
     ],
   );
+
+  const handleCloseHomeLlmModal = useCallback(() => {
+    pendingHomePromptRef.current = null;
+    setInterceptStillMissing(false);
+    setLlmModalMode("closed");
+  }, []);
+
+  const handleSavedHomeLlmModal = useCallback(async () => {
+    const updated = await refreshLlmCredential();
+    const stillMissing = isLlmCredentialMissing(updated);
+    if (llmModalMode === "intercept") {
+      if (stillMissing) {
+        setInterceptStillMissing(true);
+        return;
+      }
+      const pending = pendingHomePromptRef.current;
+      pendingHomePromptRef.current = null;
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+      if (pending) {
+        void submitPrompt(pending.rawText, pending.overrideMode, {
+          skipCredentialCheck: true,
+        });
+      }
+      return;
+    }
+    if (llmModalMode === "onboarding" && !stillMissing) {
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+      requestAnimationFrame(() => {
+        inputRef.current?.focusAtEnd();
+      });
+    }
+  }, [refreshLlmCredential, llmModalMode, submitPrompt]);
 
   const handleSubmit = useCallback(async () => {
     await submitPrompt(inputValue);
@@ -2430,6 +2620,12 @@ function EmptyChatGate() {
               </button>
             </div>
           ) : null}
+          {missingLlmKey ? (
+            <LlmOnboardingCard
+              variant="hero"
+              onOpenSetup={() => openHomeLlmSettings("onboarding")}
+            />
+          ) : null}
           <ChatInput
             ref={inputRef}
             value={inputValue}
@@ -2448,9 +2644,7 @@ function EmptyChatGate() {
             selectedAgentId={ctx.selectedAgentId}
             onSelectAgent={handleSelectAgent}
             onOpenSettings={
-              hasHostBridge() && settingsChrome("llm")
-                ? () => setLlmSettingsOpen(true)
-                : undefined
+              canConfigureLlm ? () => openHomeLlmSettings() : undefined
             }
             toolbarTrailing={
               <ModelPicker
@@ -2458,10 +2652,9 @@ function EmptyChatGate() {
                 reasoningEffort={effortOverride}
                 onSelectModel={setModelOverride}
                 onSelectEffort={setEffortOverride}
+                missingCredential={missingLlmKey}
                 onOpenSettings={
-                  hasHostBridge() && settingsChrome("llm")
-                    ? () => setLlmSettingsOpen(true)
-                    : undefined
+                  canConfigureLlm ? () => openHomeLlmSettings() : undefined
                 }
                 disabled={!hasHostBridge() || isCreating}
               />
@@ -2531,10 +2724,15 @@ function EmptyChatGate() {
           </p>
         )}
       </div>
-      {hasHostBridge() && settingsChrome("llm") && (
+      {canConfigureLlm && (
         <LocalLlmSettingsModal
-          open={llmSettingsOpen}
-          onClose={() => setLlmSettingsOpen(false)}
+          open={llmModalMode !== "closed"}
+          onClose={handleCloseHomeLlmModal}
+          onSaved={handleSavedHomeLlmModal}
+          collapseAdvanced={
+            llmModalMode === "onboarding" || llmModalMode === "intercept"
+          }
+          notice={renderLlmModalNotice(llmModalMode, interceptStillMissing)}
         />
       )}
     </div>

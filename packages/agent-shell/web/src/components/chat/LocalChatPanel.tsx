@@ -381,7 +381,9 @@ export function LocalChatPanel({
       // Restore so the user doesn't lose what they typed; they can retry.
       // Callers here (ChatInput) invoke this fire-and-forget (`void onSubmit()`),
       // so we swallow rather than rethrow into an unhandled rejection.
-      console.warn('[LocalChatPanel] submit failed, restoring input', err);
+      if ((err as { code?: string } | null)?.code !== 'CREDENTIAL_SETUP_CANCELLED') {
+        console.warn('[LocalChatPanel] submit failed, restoring input', err);
+      }
       setInputValue(inputValue);
       setFiles(submittedFiles);
       setMentionReferences(submittedMentions);

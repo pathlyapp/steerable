@@ -39,6 +39,8 @@ const listProjects = vi.fn();
 const listChatTasks = vi.fn();
 const getLlmModels = vi.fn();
 const getLlmSettings = vi.fn();
+const setLlmSettings = vi.fn();
+const getLlmCredential = vi.fn();
 const trackBehavior = vi.fn();
 const packEventHandlers = new Map<string, (value: unknown) => void>();
 
@@ -95,9 +97,11 @@ vi.mock('@/lib/local-api', () => ({
   })),
   listProjects: () => listProjects(),
   listChatTasks: (chatId: string) => listChatTasks(chatId),
+  LLM_SETTINGS_CHANGED_EVENT: 'steerable:llm-settings-changed',
   getLlmModels: (draft?: unknown) => getLlmModels(draft),
   getLlmSettings: () => getLlmSettings(),
-  setLlmSettings: vi.fn(async (s: unknown) => s),
+  setLlmSettings: (s: unknown) => setLlmSettings(s),
+  getLlmCredential: () => getLlmCredential(),
   getCompatFlags: vi.fn(async () => ({ flags: [] })),
   getProviderPresets: vi.fn(async () => ({ presets: [] })),
   getCatalogProviders: vi.fn(async () => ({ providers: [] })),
@@ -305,6 +309,15 @@ beforeEach(() => {
   listChatTasks.mockResolvedValue({ tasks: [] });
   getLlmModels.mockResolvedValue({ models: [], catalogStatus: 'offline' });
   getLlmSettings.mockResolvedValue({ provider: 'openai-compat', model: 'acme-chat' });
+  setLlmSettings.mockImplementation(async (s: unknown) => s);
+  getLlmCredential.mockResolvedValue({
+    ok: true,
+    source: 'config',
+    envNames: ['DEEPSEEK_API_KEY'],
+    provider: 'openai-compat',
+    vendorId: 'deepseek',
+    model: 'acme-chat',
+  });
   streamMock.mockImplementation(
     async (_input: unknown, onEvent: (event: SSEEvent) => void) => {
       emitTextReply(onEvent, '默认回复');
@@ -440,6 +453,153 @@ describe('AgentPage 落地页（EmptyChatGate）', () => {
     await typeComposerDisabled('hello');
     pressEnter();
     expect(ctx.createChat).not.toHaveBeenCalled();
+  });
+
+  it('未配置 API Key 时首屏展示引导卡与模型未配置点，点击发送弹窗拦截并在保存密钥后自动续发', async () => {
+    let hasSavedKey = false;
+    getLlmCredential.mockImplementation(async () => ({
+      ok: hasSavedKey,
+      source: hasSavedKey ? 'config' : 'missing',
+      envNames: ['DEEPSEEK_API_KEY'],
+      provider: 'openai-compat',
+      vendorId: 'deepseek',
+      model: 'deepseek-flash',
+    }));
+    getLlmSettings.mockResolvedValue({
+      provider: 'openai-compat',
+      vendorId: 'deepseek',
+      model: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: '',
+    });
+    setLlmSettings.mockImplementation(async (s: Record<string, unknown>) => {
+      if (typeof s.apiKey === 'string' && s.apiKey.trim()) {
+        hasSavedKey = true;
+      }
+      window.dispatchEvent(new Event('steerable:llm-settings-changed'));
+      return s;
+    });
+
+    const ctx = makeCtx();
+    renderPage('/agent', ctx);
+    await screen.findByTestId('empty-chat-home');
+    expect(await screen.findByTestId('llm-onboarding-card')).toBeTruthy();
+    expect(screen.getByTestId('model-picker-missing-key')).toBeTruthy();
+
+    await typeComposer('帮我整理当前目录');
+    pressEnter();
+
+    // 未建空废会话，而是弹出带续发提示的模型配置弹窗（高级项默认收起）
+    expect(ctx.createChat).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('llm-settings-dialog')).toBeTruthy();
+    expect(screen.getByTestId('llm-intercept-notice').textContent).toContain(
+      'your message will be sent automatically',
+    );
+    expect(screen.getByTestId('llm-advanced-disclosure')).toBeTruthy();
+
+    // 未填 Key 直接点保存：留在弹窗并给出提示，不误发必败请求
+    fireEvent.click(await screen.findByTestId('llm-settings-save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('llm-intercept-notice').getAttribute('role')).toBe('alert'),
+    );
+    expect(ctx.createChat).not.toHaveBeenCalled();
+
+    // 填入 Key 并按回车直接保存 → 自动关闭弹窗并把刚才的消息发出去
+    const keyInput = document.querySelector<HTMLInputElement>(
+      '[data-settings-field="llm-api-key"]',
+    )!;
+    fireEvent.change(keyInput, { target: { value: 'sk-live-new-user-key' } });
+    fireEvent.keyDown(keyInput, { key: 'Enter' });
+
+    await waitFor(() => expect(ctx.createChat).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/agent/chat-new'));
+    await waitFor(() =>
+      expect(streamMock).toHaveBeenCalledWith(
+        expect.objectContaining({ content: '帮我整理当前目录' }),
+        expect.any(Function),
+      ),
+    );
+  });
+
+  it('未配置 API Key 发送被拦截后按 Esc 关闭弹窗：保留输入框草稿且不建空会话', async () => {
+    getLlmCredential.mockResolvedValue({
+      ok: false,
+      source: 'missing',
+      envNames: ['DEEPSEEK_API_KEY'],
+      provider: 'openai-compat',
+      vendorId: 'deepseek',
+      model: 'deepseek-flash',
+    });
+    const ctx = makeCtx();
+    renderPage('/agent', ctx);
+    await screen.findByTestId('empty-chat-home');
+    await screen.findByTestId('llm-onboarding-card');
+
+    await typeComposer('保留我的草稿');
+    pressEnter();
+    expect(await screen.findByTestId('llm-settings-dialog')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('llm-settings-dialog')).toBeNull());
+    expect(ctx.createChat).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox').textContent).toBe('保留我的草稿');
+  });
+
+  it('会话内未配置 API Key 时展示横幅拦截发送：Esc 还原草稿，保存密钥后自动发出', async () => {
+    let hasSavedKey = false;
+    getLlmCredential.mockImplementation(async () => ({
+      ok: hasSavedKey,
+      source: hasSavedKey ? 'config' : 'missing',
+      envNames: ['DEEPSEEK_API_KEY'],
+      provider: 'openai-compat',
+      vendorId: 'deepseek',
+      model: 'deepseek-flash',
+    }));
+    getLlmSettings.mockResolvedValue({
+      provider: 'openai-compat',
+      vendorId: 'deepseek',
+      model: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: '',
+    });
+    setLlmSettings.mockImplementation(async (s: Record<string, unknown>) => {
+      if (typeof s.apiKey === 'string' && s.apiKey.trim()) {
+        hasSavedKey = true;
+      }
+      window.dispatchEvent(new Event('steerable:llm-settings-changed'));
+      return s;
+    });
+
+    renderPage('/agent/chat-1', makeCtx());
+    expect(await screen.findByTestId('llm-onboarding-banner')).toBeTruthy();
+
+    await typeComposer('会话内待发送问题');
+    pressEnter();
+    expect(await screen.findByTestId('llm-settings-dialog')).toBeTruthy();
+    expect(streamMock).not.toHaveBeenCalled();
+
+    // 先按 Esc 取消：草稿自动还原回输入框
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('llm-settings-dialog')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('textbox').textContent).toBe('会话内待发送问题'));
+    expect(streamMock).not.toHaveBeenCalled();
+
+    // 再次发送并保存密钥：自动续发本轮消息
+    pressEnter();
+    expect(await screen.findByTestId('llm-settings-dialog')).toBeTruthy();
+    const keyInput = document.querySelector<HTMLInputElement>(
+      '[data-settings-field="llm-api-key"]',
+    )!;
+    fireEvent.change(keyInput, { target: { value: 'sk-session-key' } });
+    fireEvent.keyDown(keyInput, { key: 'Enter' });
+
+    await waitFor(() =>
+      expect(streamMock).toHaveBeenCalledWith(
+        expect.objectContaining({ content: '会话内待发送问题' }),
+        expect.any(Function),
+      ),
+    );
+    expect(await screen.findByText('默认回复')).toBeTruthy();
   });
 });
 
