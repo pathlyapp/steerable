@@ -740,7 +740,7 @@ describe('ToolsFlow / 12th & 13th iteration UX, ghost process tree & rich artifa
     expect(downloadSpy).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByText('src/app.ts'));
-    expect(screen.getByText('+const b = 3;')).toBeTruthy();
+    expect(screen.getByText('const b = 3;')).toBeTruthy();
 
     fireEvent.click(screen.getByText('"专项扣除"'));
     expect(screen.getByTestId('web-search-results').textContent).toContain('国务院通知');
