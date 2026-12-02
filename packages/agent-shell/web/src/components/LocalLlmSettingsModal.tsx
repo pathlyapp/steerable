@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { LuX } from 'react-icons/lu';
 import type { LlmSettings } from '@/lib/local-api';
@@ -12,13 +12,23 @@ interface LocalLlmSettingsModalProps {
   open: boolean;
   onClose: () => void;
   onSaved?: (settings: LlmSettings) => void;
+  /** Optional contextual notice rendered above the settings form (e.g. pre-send intercept prompt). */
+  notice?: ReactNode;
+  /** Collapse advanced parameters so Provider / URL / API Key / Model / Save stay above the fold. */
+  collapseAdvanced?: boolean;
 }
 
 /**
  * 输入区齿轮的快捷入口：弹窗只承载本地模型表单。
  * 侧栏「设置」走 `/settings` 页（模型 + 洞察 / 遥测 / 用量 / 搜索 / 安全）。
  */
-export function LocalLlmSettingsModal({ open, onClose, onSaved }: LocalLlmSettingsModalProps) {
+export function LocalLlmSettingsModal({
+  open,
+  onClose,
+  onSaved,
+  notice,
+  collapseAdvanced = false,
+}: LocalLlmSettingsModalProps) {
   const panelRef = useRef<LlmSettingsPanelHandle | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -92,7 +102,12 @@ export function LocalLlmSettingsModal({ open, onClose, onSaved }: LocalLlmSettin
           </button>
         </div>
         <div className="flex-1 overflow-y-auto p-3">
-          <LlmSettingsPanel ref={panelRef} onSaved={onSaved} />
+          {notice ? <div className="mb-3">{notice}</div> : null}
+          <LlmSettingsPanel
+            ref={panelRef}
+            onSaved={onSaved}
+            collapseAdvanced={collapseAdvanced}
+          />
         </div>
         <div className="flex h-9 flex-shrink-0 items-center justify-end border-t border-agent-border px-3 bg-agent-muted/10">
           <button

@@ -508,6 +508,18 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                         onChange={(e) =>
                           setSettings((prev) => ({ ...prev, apiKey: e.target.value }))
                         }
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'Enter' &&
+                            !e.nativeEvent.isComposing &&
+                            settings.apiKey?.trim() &&
+                            !saving &&
+                            !loading
+                          ) {
+                            e.preventDefault();
+                            void handleSave();
+                          }
+                        }}
                         placeholder={
                           selectedVendor?.id === 'custom'
                             ? t('sk-... (optional, can be blank for a private deployment)')
