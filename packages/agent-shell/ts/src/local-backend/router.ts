@@ -79,6 +79,8 @@ import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle }
 import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey } from '../storage/llm-settings.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
+import { listChatGrantedDirectories } from './session-directory-grants.js';
 import { allowEgressForBaseUrl, getActiveEgressBroker, getEgressPosture } from '../sidecar/egress-proxy.js';
 import { buildExecSandbox, parseExecPolicy } from '../sidecar/exec-sandbox.js';
 import { storedAskResult, type ResolvedAsk } from '../sidecar/reverse-ask-user.js';
@@ -5194,6 +5196,16 @@ export class LocalBackendRouter {
     const workspaceRoot = chatProject
       ? chatProject.folderPath
       : await this.resolveChatWorkspaceRoot(chatId);
+    const resolvedExecPolicy = clampExecPolicy(
+      parseExecPolicy(payload.execPolicy),
+      getResolvedHostTools(),
+    );
+    const policyRoots = chatProject
+      ? ensureWritableRoots([
+          chatProject.folderPath,
+          ...(chatProject.sourceFolders ?? []),
+        ])
+      : ['<chat_workspace>'];
     const execSandbox = buildExecSandbox(
       // Landlock opens each writable root when it installs its rules and
       // bwrap bind-mounts them, so a declared root that has no directory yet
@@ -5204,10 +5216,12 @@ export class LocalBackendRouter {
         // 场景包声明的每会话可写根（如文档包在项目根之外落盘产物的
         // 工作区）。
         ...collectPackExecWritableRoots(chatId),
+        ...listChatGrantedDirectories(chatId),
         workspaceRoot,
         ...(chatProject?.sourceFolders ?? []),
+        ensureCodeScratchDir(),
       ]),
-      { policy: clampExecPolicy(parseExecPolicy(payload.execPolicy), getResolvedHostTools()) },
+      { policy: resolvedExecPolicy },
     );
 
     // W4-1: approval algebra, host mode — every tool call is gated by the
@@ -5284,6 +5298,7 @@ export class LocalBackendRouter {
     const turnStartedAtMs = Date.now();
     const turnFileRoots = ensureWritableRoots([
       ...collectPackExecWritableRoots(chatId),
+      ...listChatGrantedDirectories(chatId),
       workspaceRoot,
       ...(chatProject?.sourceFolders ?? []),
     ]);
@@ -5383,7 +5398,9 @@ export class LocalBackendRouter {
         approval: approval
           ? {
               ...approval,
+              execPolicy: resolvedExecPolicy,
               writableRoots: turnFileRoots,
+              policyRoots,
               pathBase: workspaceRoot,
               pendingReconciliations: await (async () => {
                 const allRecs = await ensurePhase9Store(this.store).listPendingReconciliations(

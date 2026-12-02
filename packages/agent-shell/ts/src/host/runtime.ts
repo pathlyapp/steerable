@@ -62,6 +62,12 @@ import { bindWorkspaceSkillRoots, listSkillRoots } from '../local-backend/skill-
 import { collectPackExecWritableRoots } from '../local-backend/pack-turn-hooks.js';
 import { getChatAttachmentsDir } from '../attachments.js';
 import { ensureChatWorkspace, ensureWritableRoots } from '../project-home.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
+import {
+  extractSuggestedDirectoryGrant,
+  grantChatDirectories,
+  listChatGrantedDirectories,
+} from '../local-backend/session-directory-grants.js';
 import { recordInsightTurn } from '../insights/record.js';
 import { llmService } from '../llm/index.js';
 import { isProductLlmLocked, resolveRuntimeLlmSettings } from '../host-tools-runtime.js';
@@ -401,14 +407,38 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
       const workspaceRoot = project
         ? null
         : await localBackendRouter.resolveChatWorkspaceRoot(chatId);
+      const granted = listChatGrantedDirectories(chatId);
       return approvalCwdFence({
         toolName,
         cwd: args.cwd,
         projectRoot: project?.folderPath ?? null,
         workspaceRoot,
-        sourceFolders: project?.sourceFolders ?? [],
+        sourceFolders: [...(project?.sourceFolders ?? []), ...granted],
         home: homedir(),
       });
+    },
+    precheckSnippetPackages: (input) => localExecutor.filterMissingSnippetPackages(input),
+    resolveSuggestedDirectoryGrant: async ({ toolName, arguments: args, chatId }) => {
+      if (!chatId || !localBackendRouter) return undefined;
+      const project = await localBackendRouter.resolveChatProject(chatId);
+      const workspaceRoot = project
+        ? project.folderPath
+        : await localBackendRouter.resolveChatWorkspaceRoot(chatId);
+      const writableRoots = [
+        ...(project?.sourceFolders ?? []),
+        ...collectPackExecWritableRoots(chatId),
+        ...listChatGrantedDirectories(chatId),
+      ];
+      return extractSuggestedDirectoryGrant({
+        toolName,
+        arguments: args,
+        workspaceRoot,
+        writableRoots,
+        homeDir: homedir(),
+      });
+    },
+    grantChatDirectory: async (chatId, directory) => {
+      await grantChatDirectories(chatId, [directory]);
     },
   });
   const askUserBridge = createAskUserBridge({
@@ -474,6 +504,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
             getChatAttachmentsDir(chatId),
             ...(project?.sourceFolders ?? []),
             ...collectPackExecWritableRoots(chatId),
+            ...listChatGrantedDirectories(chatId),
             // 技能根：workflows/references/templates 是只读参考，模型必须能读
             // （技能包里的版式说明曾因读不到而被拒）。
             ...listSkillRoots(),
@@ -481,7 +512,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
             ...spillReadRoots(),
           ];
         },
-        // 写：源文件夹、包声明的可写根，以及各自的子目录。附件目录保持只读。
+        // 写：源文件夹、包声明的可写根、会话动态授权目录，以及各自的子目录。附件目录保持只读。
         // ensureWritableRoots 让这些名字先落成目录：Landlock/bwrap 在安装沙箱
         // 规则时要 open 它们，声明了却还没建过的目录会让子进程起不来。
         resolveAdditionalWriteRoots: async (chatId) => {
@@ -489,6 +520,8 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
           return ensureWritableRoots([
             ...(project?.sourceFolders ?? []),
             ...collectPackExecWritableRoots(chatId),
+            ...listChatGrantedDirectories(chatId),
+            ensureCodeScratchDir(),
           ]);
         },
         approvalHandler: approvalBridge.handler,

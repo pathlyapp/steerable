@@ -23,6 +23,7 @@ line (dsh's ``SandboxEnforcement`` lesson). Two independent refuse knobs:
 
 from __future__ import annotations
 
+import shlex
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from steerable_agent_protocol.generated import ToolCall, ToolResult
@@ -46,8 +47,8 @@ SandboxEnforcement = Literal["full", "partial", "none"]
 
 #: Tool names treated as shell/subprocess calls unless configured otherwise.
 #: Covers the framework convention (``bash``/``shell``) and the desktop
-#: host's ``local_exec_shell``; all take a ``command`` string argument.
-DEFAULT_SHELL_TOOLS = frozenset({"bash", "shell", "local_exec_shell"})
+#: host's ``local_exec_shell`` and ``pwsh``; all take a ``command`` string argument.
+DEFAULT_SHELL_TOOLS = frozenset({"bash", "shell", "local_exec_shell", "pwsh"})
 
 
 @runtime_checkable
@@ -119,6 +120,10 @@ class SandboxedToolExecutor:
         """
         self._active = active
 
+    def set_backend(self, backend: SandboxBackend | None) -> None:
+        """Atomically replace the sandbox backend after widening writable roots."""
+        self._backend = backend
+
     def concurrency_safe(self, call: ToolCall) -> bool:
         check = getattr(self._inner, "concurrency_safe", None)
         return bool(check is not None and check(call))
@@ -170,10 +175,22 @@ class SandboxedToolExecutor:
             return self._mark(
                 await self._inner.execute(call, ctx), enforcement, backend
             )
+        if call.name == "pwsh":
+            inner_cmd = f"pwsh -NoProfile -NonInteractive -Command {shlex.quote(command)}"
+            rewritten_args = {
+                **arguments,
+                self._command_arg: backend.wrap_command(inner_cmd),
+                "_sandboxWrapped": True,
+            }
+        else:
+            rewritten_args = {
+                **arguments,
+                self._command_arg: backend.wrap_command(command),
+            }
         rewritten = ToolCall(
             id=call.id,
             name=call.name,
-            arguments={**arguments, self._command_arg: backend.wrap_command(command)},
+            arguments=rewritten_args,
         )
         return self._mark(
             await self._inner.execute(rewritten, ctx), enforcement, backend

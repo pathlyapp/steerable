@@ -384,13 +384,12 @@ describe('ApprovalModalHost 网络出口分支（W-egress-ask）', () => {
     // Code is rendered with real newlines, not serialized JSON with escaped keys.
     expect(screen.getByText(/import pptx, sys/)).toBeTruthy();
     expect(screen.queryByText(/"pipPackages"/)).toBeNull();
-    // Honest explanation: snippet runs outside the command sandbox and installs dependencies.
     expect(
       screen.getByText(
-        'Runs with the local interpreter outside the command sandbox and installs python-pptx before running.',
+        'Installs python-pptx before running inside the workspace sandbox.',
       ),
     ).toBeTruthy();
-    expect(screen.queryByText(/Runs in the workspace sandbox/)).toBeNull();
+    expect(screen.queryByText(/outside the command sandbox/)).toBeNull();
   });
 
   it('does not claim workspace command sandbox for non-shell tools', () => {
@@ -436,6 +435,109 @@ describe('ApprovalModalHost 网络出口分支（W-egress-ask）', () => {
     // Enter on a non-button surface (e.g. after scrolling code preview) allows once.
     fireEvent.keyDown(screen.getByTestId('approval-composer'), { key: 'Enter' });
     expect(onDecide).toHaveBeenCalledWith('allow_once');
+  });
+
+  it('focuses deny and hides remembered grants for a destructive command', () => {
+    const onDecide = vi.fn();
+    render(
+      <ApprovalPromptMenu
+        request={{
+          ...SHELL_REQUEST,
+          dangerousReason: 'rm -rf',
+        }}
+        pendingCount={0}
+        onDecide={onDecide}
+      />,
+    );
+
+    expect(screen.getByTestId('approval-dangerous-badge').textContent).toContain(
+      'Destructive command · confirm before running',
+    );
+    expect(screen.getByTestId('approval-dangerous-reason').textContent).toContain('rm -rf');
+    expect(document.activeElement).toBe(screen.getByTestId('approval-deny_once'));
+    expect(screen.queryByText('Allow for this chat')).toBeNull();
+    expect(screen.queryByTestId('approval-more-options')).toBeNull();
+
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(onDecide).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('approval-allow_once'));
+    expect(onDecide).toHaveBeenCalledWith('allow_once');
+  });
+
+  it('grants the suggested folder for this chat from the button and Shift+Enter', () => {
+    const onDecide = vi.fn();
+    const request: ApprovalPromptRequest = {
+      requestId: 'req-folder',
+      toolName: 'local_run_snippet',
+      arguments: { language: 'python', code: 'print(1)\n', cwd: '/Users/me/Documents/review' },
+      mode: 'destructive',
+      category: 'local_run_snippet',
+      sandboxEnforced: true,
+      suggestedDirectoryGrant: '/Users/me/Documents/review',
+      round: 0,
+    };
+    const { rerender } = render(
+      <ApprovalPromptMenu request={request} pendingCount={1} onDecide={onDecide} />,
+    );
+
+    expect(screen.getByText('Agent requests access outside the workspace')).toBeTruthy();
+    expect(screen.getByTestId('approval-folder-grant').textContent).toContain(
+      '/Users/me/Documents/review',
+    );
+    fireEvent.click(screen.getByTestId('approval-grant-directory'));
+    expect(onDecide).toHaveBeenCalledWith('allow_once', {
+      grantDirectory: '/Users/me/Documents/review',
+    });
+
+    onDecide.mockClear();
+    rerender(<ApprovalPromptMenu request={request} pendingCount={1} onDecide={onDecide} />);
+    fireEvent.keyDown(window, { key: 'Enter', shiftKey: true });
+    expect(onDecide).toHaveBeenCalledWith('allow_once', {
+      grantDirectory: '/Users/me/Documents/review',
+    });
+
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    expect(screen.getByTestId('approval-allow_for_session')).toBeTruthy();
+    expect(screen.getByText('Always allow')).toBeTruthy();
+  });
+
+  it('offers a command prefix from the overflow menu and shows only missing packages', () => {
+    const onDecide = vi.fn();
+    render(
+      <ApprovalPromptMenu
+        request={{
+          requestId: 'req-prefix',
+          toolName: 'local_run_snippet',
+          arguments: {
+            language: 'python',
+            code: 'import pdfplumber\n',
+            pipPackages: ['python-docx', 'pdfplumber'],
+          },
+          mode: 'destructive',
+          category: 'local_run_snippet',
+          sandboxEnforced: true,
+          missingPackages: ['pdfplumber'],
+          suggestedCommandPrefix: ['pip', 'install'],
+          round: 0,
+        }}
+        pendingCount={0}
+        onDecide={onDecide}
+      />,
+    );
+
+    expect(screen.getByText('Agent requests to install packages and run code')).toBeTruthy();
+    expect(screen.getByTestId('approval-missing-packages').textContent).toContain('pdfplumber');
+    expect(screen.getByTestId('approval-snippet-packages').textContent).toBe(
+      'Install packages: pdfplumber',
+    );
+    expect(screen.queryByText(/python-docx/)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    fireEvent.click(screen.getByTestId('approval-allow-prefix'));
+    expect(onDecide).toHaveBeenCalledWith('allow_once', {
+      amendment: { decision: 'allow', commandPrefix: ['pip', 'install'] },
+    });
   });
 
   it('scopes Tailwind dark: variant to .dark class in index.css so OS dark mode keeps light-canvas badges legible', () => {

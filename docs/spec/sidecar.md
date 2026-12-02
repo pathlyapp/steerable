@@ -107,6 +107,8 @@ contract.
 | `presets.resolve`       | request   | `{preset}` the auto-matched preset for a `(baseUrl, model)` pair, or `null` |
 | `compat.describe`       | request   | `{flags}` (provider compat-flag wire vocabulary) |
 | `sandbox.describe`      | request   | per-exec sandbox enforcement the host can reach, probed with the turn's `network` / `allowedHosts` |
+| `sandbox.wrap`          | request   | wrap a host-run command in the active turn's OS sandbox. Params: `{command, streamId? \| chatId?}`. Result: `{wrapped, command, sandbox, hostSpawn?, policy?}`. `wrapped: false` means run `command` unchanged |
+| `chat.grant_roots`      | request   | add writable roots to every active turn of `chatId`. Params: `{chatId, roots}`. Result: `{ok, updatedStreams, roots}` |
 | `harness.describe`      | request   | harness vocabulary + the active default selection |
 | `plugin.list`           | request   | `{plugins}` (registered plugins with their tools and state) |
 | `plugin.enable`         | request   | `{plugin}`                               |

@@ -169,7 +169,8 @@ describe('startHostSidecar · 开关与 spawn 计划', () => {
     expect(mocks.supervisorStart).toHaveBeenCalledOnce();
     const plan = mocks.supervisorStart.mock.calls[0][0];
     expect(plan.args).toEqual(['--storage-path', '/tmp/steerable-test/sessions.db']);
-    expect(plan.sandboxWritableRoots).toEqual(['/tmp/steerable-test']);
+    expect(plan.sandboxWritableRoots?.[0]).toBe('/tmp/steerable-test');
+    expect(plan.sandboxWritableRoots?.[1]).toMatch(/agent-shell-code$/);
     expect(plan.env).toMatchObject({
       STEERABLE_RUN_CODE: '1',
       STEERABLE_PTC_JS: '1',
