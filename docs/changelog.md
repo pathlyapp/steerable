@@ -6,7 +6,7 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ### Added
 
-- **shell, runtime, sidecar:** Quieter sandbox approvals. Files, commands, and snippets inside the workspace run without a prompt. Full access runs local reads, writes, and scripts without a prompt, and still asks before destructive commands and outward submissions. Already-installed snippet packages are not treated as new installs. Allowing a folder applies to the current turn, and an always-allow decision stays valid across chats when only the chat workspace changes. A safe command prefix can be remembered from the approval card.
+- **shell, runtime, sidecar:** Quieter sandbox approvals. Files, commands, and snippets inside the workspace run without a prompt. Full access runs local reads, writes, and scripts without a prompt, and still asks before destructive commands and outward submissions. Already-installed snippet packages are not treated as new installs. Allowing a folder applies to the current turn, and an always-allow decision stays valid across chats when only the chat workspace changes. A safe command prefix can be remembered from the approval card. A running turn accepts `chat.grant_roots` and `sandbox.wrap`.
 
 ## [0.14.9](https://github.com/pathlyapp/steerable/compare/v0.14.8...v0.14.9) - 2026-12-02
 

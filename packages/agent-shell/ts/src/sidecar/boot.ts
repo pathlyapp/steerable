@@ -37,7 +37,7 @@ import {
   type EgressProxyHandle,
 } from './egress-proxy.js';
 import { WEB_TOOL_RPC_TIMEOUT_MS, webToolsEnabled, type ToolRouter } from '../tool-router.js';
-import { ensureCodeScratchDir } from '../local-executor.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
 import { sidecarWebSearchEnv } from '../storage/web-search-settings.js';
 import { executeHostedWebSearch } from '../hosted-web-search.js';
 import type { createApprovalBridge } from './reverse-approval.js';

@@ -41,6 +41,8 @@ export const SIDECAR_METHODS = [
   'config.set',
   'compat.describe',
   'sandbox.describe',
+  'sandbox.wrap',
+  'chat.grant_roots',
   'harness.describe',
   'models.list',
   'presets.describe',

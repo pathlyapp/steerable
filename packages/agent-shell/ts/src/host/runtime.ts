@@ -62,7 +62,7 @@ import { bindWorkspaceSkillRoots, listSkillRoots } from '../local-backend/skill-
 import { collectPackExecWritableRoots } from '../local-backend/pack-turn-hooks.js';
 import { getChatAttachmentsDir } from '../attachments.js';
 import { ensureChatWorkspace, ensureWritableRoots } from '../project-home.js';
-import { ensureCodeScratchDir } from '../local-executor.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
 import {
   extractSuggestedDirectoryGrant,
   grantChatDirectories,

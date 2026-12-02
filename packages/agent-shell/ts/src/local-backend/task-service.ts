@@ -40,7 +40,7 @@ import {
 import { builtinSubagentParam } from './subagent-profiles.js';
 import { buildExecSandbox } from '../sidecar/exec-sandbox.js';
 import { resolveTurnApproval } from '../host-tools-runtime.js';
-import { ensureCodeScratchDir } from '../local-executor.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
 import { listChatGrantedDirectories } from './session-directory-grants.js';
 import type { WorktreeService } from './worktree-service.js';
 import {

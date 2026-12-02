@@ -5,7 +5,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { spawn, execSync } from 'child_process';
 import { log } from './log.js';
-import { constants as fsConstants, existsSync, mkdirSync, readFileSync } from 'fs';
+import { constants as fsConstants, existsSync, readFileSync } from 'fs';
 import { canonicalFencePath, expandFencePath, resolveFencePath } from './fence-path.js';
 import { createProcessSpawnHandler } from './sidecar/reverse-spawn.js';
 import { adaptCommandForPowerShell } from './shell-adapt.js';
@@ -235,16 +235,6 @@ export interface LocalRunCodeResult extends LocalExecResult {
     backend: string;
     enforcement: string;
   };
-}
-
-export function ensureCodeScratchDir(): string {
-  const dir = path.join(os.tmpdir(), 'agent-shell-code');
-  try {
-    mkdirSync(dir, { recursive: true });
-  } catch {
-    // Scratch directory creation is retried asynchronously in runCode.
-  }
-  return canonicalFencePath(dir);
 }
 
 function shSingleQuote(value: string): string {

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ensureCodeScratchDir } from '../../src/code-scratch.js';
 import type { TaskRecord } from '../../src/storage/index.js';
 import type { WorktreeService } from '../../src/local-backend/worktree-service.js';
 import type { CoreLoopTurnOutcome } from '../../src/local-backend/coreloop-stream.js';
@@ -445,7 +446,10 @@ describe('task-service / Task×Worktree', () => {
       workspaceRoot: '/repo/.steerable/worktrees/demo',
     });
     // writableRoots 收窄到 worktree（不是项目根）。
-    expect(call.execSandbox?.writableRoots).toEqual(['/repo/.steerable/worktrees/demo']);
+    expect(call.execSandbox?.writableRoots).toEqual([
+      '/repo/.steerable/worktrees/demo',
+      ensureCodeScratchDir(),
+    ]);
     expect(call.approval).toMatchObject({ pathBase: '/repo/.steerable/worktrees/demo' });
   });
 

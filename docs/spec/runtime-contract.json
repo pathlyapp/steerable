@@ -115,6 +115,8 @@
     "config.set",
     "compat.describe",
     "sandbox.describe",
+    "sandbox.wrap",
+    "chat.grant_roots",
     "plugin.list",
     "plugin.enable",
     "plugin.disable",

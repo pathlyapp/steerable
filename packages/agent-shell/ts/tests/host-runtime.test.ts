@@ -148,6 +148,7 @@ vi.mock('../src/host/pack-assembly.js', () => ({
   getPackAssemblies: () => mocks.packAssemblies,
 }));
 
+import { ensureCodeScratchDir } from '../src/code-scratch.js';
 import { createHostRuntime } from '../src/host/runtime.js';
 
 function makeOptions(overrides: Record<string, unknown> = {}) {
@@ -278,7 +279,9 @@ describe('start · 生命周期', () => {
       '/tmp/attachments/chat-1',
       '/tmp/skills-builtin',
     ]);
-    expect(await bootDeps.resolveAdditionalWriteRoots('chat-1')).toEqual([]);
+    expect(await bootDeps.resolveAdditionalWriteRoots('chat-1')).toEqual([
+      ensureCodeScratchDir(),
+    ]);
   });
 
   it('技能根与 spill 根都进文件工具读根，且不进写根', async () => {
@@ -295,8 +298,10 @@ describe('start · 生命周期', () => {
       // 都必须能被 local_read_file 读回，否则只能 shell cat 绕行。
       expect(read).toContain('/tmp/skills-builtin');
       expect(read).toContain('/tmp/spill-dir');
-      // 只读：两者都不授予写入。
-      expect(await bootDeps.resolveAdditionalWriteRoots('chat-1')).toEqual([]);
+      // 技能根和 spill 只读；代码暂存目录是唯一写根。
+      expect(await bootDeps.resolveAdditionalWriteRoots('chat-1')).toEqual([
+        ensureCodeScratchDir(),
+      ]);
     } finally {
       delete process.env.STEERABLE_SPILL_DIR;
     }
@@ -314,7 +319,10 @@ describe('start · 生命周期', () => {
         resolveAdditionalReadRoots: (chatId: string) => Promise<string[]>;
         resolveAdditionalWriteRoots: (chatId: string) => Promise<string[]>;
       };
-      expect(await bootDeps.resolveAdditionalWriteRoots('chat-1')).toEqual(['/tmp/pack-root']);
+      expect(await bootDeps.resolveAdditionalWriteRoots('chat-1')).toEqual([
+        '/tmp/pack-root',
+        ensureCodeScratchDir(),
+      ]);
       // 回归：包在项目根之外落盘的产物必须能被文件工具读回，否则模型只能退回
       // shell cat 绕行（ppt-master 的 ppt-projects 工作区就是这个症状）。
       expect(await bootDeps.resolveAdditionalReadRoots('chat-1')).toContain('/tmp/pack-root');

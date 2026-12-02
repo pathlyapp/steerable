@@ -78,7 +78,8 @@ import { recordInsightEvent, recordInsightTurn, recordInsightProfile } from '../
 import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle } from '../insights/flush.js';
 import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey } from '../storage/llm-settings.js';
 import { ToolRouter } from '../tool-router.js';
-import { ensureCodeScratchDir, setDefaultExecTimeoutMs } from '../local-executor.js';
+import { setDefaultExecTimeoutMs } from '../local-executor.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
 import { listChatGrantedDirectories } from './session-directory-grants.js';
 import { allowEgressForBaseUrl, getActiveEgressBroker, getEgressPosture } from '../sidecar/egress-proxy.js';
 import { buildExecSandbox, parseExecPolicy } from '../sidecar/exec-sandbox.js';
