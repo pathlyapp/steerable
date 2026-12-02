@@ -175,6 +175,36 @@ body {
 }
 
 /*
+ * Codex-style UI chrome vs content selection hygiene:
+ * Interactive chrome controls are non-selectable by default so pointer drags
+ * and Cmd/Ctrl+A never sweep toolbar labels, tab titles, or button text into
+ * the clipboard. While dragging a selection inside one workspace scope, lock
+ * sibling scopes so the highlight cannot cross pane boundaries.
+ */
+@layer base {
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="tablist"],
+  [role="toolbar"],
+  [role="switch"],
+  [role="separator"],
+  summary,
+  .chat-input-placeholder,
+  .chat-input-mirror {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+[data-dragging-selection-scope="chat-transcript"] [data-selection-scope]:not([data-selection-scope="chat-transcript"]),
+[data-dragging-selection-scope="chat-composer"] [data-selection-scope]:not([data-selection-scope="chat-composer"]),
+[data-dragging-selection-scope="right-panel"] [data-selection-scope]:not([data-selection-scope="right-panel"]) {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/*
  * Thin scrollbars everywhere. The system "always show" bar is about 15px.
  * Kept in the base layer so a utility can still hide a scrollbar.
  */

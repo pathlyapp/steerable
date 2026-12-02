@@ -207,7 +207,8 @@ export function ContextUsagePill({
         <ContextRing ratio={dominantRatio} />
         {!isQuietLow && (
           <span>
-            {isElevated ? `${dominantSummary} · ${dominantPct}%` : `${dominantPct}%`}
+            {isElevated && <span className="@max-[440px]:hidden">{dominantSummary} · </span>}
+            {dominantPct}%
           </span>
         )}
       </button>
@@ -215,7 +216,7 @@ export function ContextUsagePill({
       {open && (
         <div
           data-testid="context-usage-popover"
-          className="absolute bottom-full right-0 z-50 mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-agent-lg border border-agent-border bg-agent-canvas p-3 text-xs shadow-lg"
+          className="absolute bottom-full right-0 z-50 mb-2 w-72 max-w-[calc(100cqw-1rem)] rounded-agent-lg border border-agent-border bg-agent-canvas p-3 text-xs shadow-lg"
         >
           <div className="font-medium text-agent-foreground">
             {t('Context budget')}

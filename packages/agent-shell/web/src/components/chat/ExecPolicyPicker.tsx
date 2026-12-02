@@ -15,10 +15,12 @@ export function ExecPolicyPicker({
   policy,
   disabled,
   onChange,
+  compactOnNarrow = false,
 }: {
   policy: ExecPolicy;
   disabled: boolean;
   onChange: (policy: ExecPolicy) => void;
+  compactOnNarrow?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -65,24 +67,25 @@ export function ExecPolicyPicker({
         title={descriptionText}
         onClick={() => setOpen((next) => !next)}
         className={[
-          'inline-flex h-6 max-w-[150px] items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+          'inline-flex h-6 max-w-[150px] shrink-0 items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+          compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : '',
           isFull
             ? 'border-amber-400/55 bg-amber-400/12 font-medium text-amber-700 dark:text-amber-300'
             : 'border-transparent bg-transparent text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
-        ].join(' ')}
+        ].filter(Boolean).join(' ')}
       >
         {isFull ? (
           <LuShieldAlert className="h-3.5 w-3.5 shrink-0" />
         ) : (
           <LuShieldCheck className="h-3.5 w-3.5 shrink-0" />
         )}
-        <span className="truncate">
+        <span className={compactOnNarrow ? 'truncate @max-[420px]:sr-only' : 'truncate'}>
           {isFull ? t('Full access') : t('Default permissions')}
         </span>
         <LuChevronDown
           className={`h-3 w-3 shrink-0 text-current opacity-75 transition-transform ${
             open ? 'rotate-180' : ''
-          }`}
+          } ${compactOnNarrow ? '@max-[420px]:hidden' : ''}`}
         />
       </button>
 
@@ -90,7 +93,7 @@ export function ExecPolicyPicker({
         <div
           role="dialog"
           aria-label={t('Command sandbox')}
-          className="absolute bottom-full left-0 z-40 mb-1.5 w-64 rounded-agent-lg border border-agent-border bg-agent-canvas p-3 shadow-lg"
+          className="absolute bottom-full left-0 z-40 mb-1.5 w-64 max-w-[calc(100cqw-1rem)] rounded-agent-lg border border-agent-border bg-agent-canvas p-3 shadow-lg"
         >
           <p className="m-0 text-[11px] leading-relaxed text-agent-muted-foreground">
             {descriptionText}

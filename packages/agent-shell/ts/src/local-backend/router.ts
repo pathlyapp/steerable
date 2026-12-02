@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import { getLocale, tFor } from '../i18n.js';
 import { classifyErrorMessage } from '@steerable/agent-protocol';
-import { getAppRootDir, getUserDataDir, shellOpenPath } from '../runtime.js';
+import { getAppRootDir, getUserDataDir, shellOpenPath, shellRevealPath } from '../runtime.js';
 import {
   acquireChatWriteLock,
   ChatBusyError,
@@ -3315,7 +3315,8 @@ export class LocalBackendRouter {
       if (!target || !path.isAbsolute(target)) {
         return { status: 400, data: { detail: 'absolute path is required' } };
       }
-      const openError = await shellOpenPath(target);
+      const reveal = payload.reveal === true;
+      const openError = reveal ? await shellRevealPath(target) : await shellOpenPath(target);
       if (openError) {
         return { status: 200, data: { success: false, error: openError } };
       }

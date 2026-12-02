@@ -86,6 +86,7 @@ vi.mock('@/lib/host-bridge', () => ({
 vi.mock('@/lib/local-api', () => ({
   getChatLiveStream: (chatId: string) => getChatLiveStream(chatId),
   openLocalPath: vi.fn(async () => ({ success: true })),
+  revealLocalPath: vi.fn(async () => ({ success: true })),
   getLocalFileDownload: vi.fn(async () => ({
     fileName: '报告.docx',
     mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

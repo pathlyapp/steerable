@@ -179,4 +179,27 @@ describe('Markdown 普通文本', () => {
     expect(container.textContent).not.toContain('[next_steps]');
     expect(container.textContent).not.toContain('[/next_steps]');
   });
+
+  it('宽表格包裹在 overflow-x-auto 容器内且表头不折行，支持 headingIdPrefix 生成锚点', () => {
+    const md = [
+      '# 架构总览',
+      '## 核心指标',
+      '| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| A | B | C | D | E | F | G | H |',
+    ].join('\n');
+    const { container } = render(<Markdown headingIdPrefix="doc">{md}</Markdown>);
+
+    const table = container.querySelector('table')!;
+    expect(table.className).toContain('min-w-max');
+    expect(table.parentElement?.className).toContain('overflow-x-auto');
+
+    const th = container.querySelector('th')!;
+    expect(th.className).toContain('whitespace-nowrap');
+
+    const h1 = container.querySelector('h1')!;
+    const h2 = container.querySelector('h2')!;
+    expect(h1.id).toBe('doc-架构总览');
+    expect(h2.id).toBe('doc-核心指标');
+  });
 });

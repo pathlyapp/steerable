@@ -2,6 +2,18 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.8](https://github.com/pathlyapp/steerable/compare/v0.14.7...v0.14.8) - 2026-12-02
+
+### Added
+
+- **shell-web:** Narrow chat layout. The composer toolbar collapses by container width so the model name stays readable while permission and Plan labels become icons, popovers stay inside the composer, and the chat column remains at least 320px when the sidebar or right panel is dragged.
+- **shell, shell-web:** Reveal a file in its folder. `POST /api/v2/local/open-path` with `reveal: true` selects the file in Finder (`open -R`), Explorer (`/select`), or a FreeDesktop file manager (`ShowItems`). Deliverable menus and the Outputs list use that path.
+- **shell-web:** Selection stays in the active surface. The transcript, composer, and right panel are separate selection scopes, chrome and diff gutters stay unselectable, and Select All applies only to the focused scope.
+
+### Changed
+
+- **shell-web:** Wide Markdown tables scroll horizontally. Unified diffs show old and new line numbers, a sign column, word-level highlights, and a code column that copies without the gutter.
+
 ## [0.14.7](https://github.com/pathlyapp/steerable/compare/v0.14.6...v0.14.7) - 2026-12-01
 
 ### Added

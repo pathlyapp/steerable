@@ -15,6 +15,7 @@ import {
   LuEllipsis,
   LuFile,
   LuFolder,
+  LuFolderOpen,
   LuGitBranch,
   LuGitMerge,
   LuList,
@@ -35,9 +36,11 @@ import {
   getChatBranches,
   mergeTaskWorktree,
   openLocalPath,
+  revealLocalPath,
   setChatPinned,
   type ChatBranchesResponse,
 } from '@/lib/local-api';
+import { findDeliverablePreviewer } from '@/lib/file-preview-registry';
 import { SessionTreeModal } from './chat/SessionTreeModal';
 import { summarizeTasks, type ChatTaskSummary } from './chat/useChatTasks';
 import type { PackChatSlotContribution } from '@/packs/registry';
@@ -288,6 +291,22 @@ export function ChatHeader({
     void openLocalPath(filePath).finally(() => setOpeningPath(null));
   };
 
+  const selectOutput = (filePath: string) => {
+    const previewer = findDeliverablePreviewer(filePath);
+    if (previewer) {
+      previewer.openPreview({ chatId: chat?.id ?? null, filePath });
+      closePopover();
+      return;
+    }
+    openOutput(filePath);
+  };
+
+  const revealOutput = (filePath: string) => {
+    if (!allowOpenPath || openingPath) return;
+    setOpeningPath(filePath);
+    void revealLocalPath(filePath).finally(() => setOpeningPath(null));
+  };
+
   const anchor =
     popover === 'menu'
       ? menuButtonRef.current
@@ -376,6 +395,8 @@ export function ChatHeader({
                 allowOpenPath={allowOpenPath}
                 openingPath={openingPath}
                 onOpen={openOutput}
+                onSelectOutput={selectOutput}
+                onRevealOutput={revealOutput}
                 tasks={tasks}
                 onOpenTask={openListedTask}
               />
@@ -389,7 +410,7 @@ export function ChatHeader({
     'flex h-7 shrink-0 items-center justify-center gap-1 rounded-full text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground';
 
   return (
-    <header className="flex w-full min-w-0 items-center gap-2 bg-agent-canvas px-2.5 py-1.5">
+    <header className="flex w-full min-w-0 select-none items-center gap-2 bg-agent-canvas px-2.5 py-1.5">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span
           className="break-words text-xs font-medium text-agent-foreground"
@@ -672,6 +693,8 @@ function ChatSummary({
   allowOpenPath,
   openingPath,
   onOpen,
+  onSelectOutput,
+  onRevealOutput,
   tasks,
   onOpenTask,
 }: {
@@ -681,6 +704,8 @@ function ChatSummary({
   allowOpenPath: boolean;
   openingPath: string | null;
   onOpen: (path: string) => void;
+  onSelectOutput: (path: string) => void;
+  onRevealOutput: (path: string) => void;
   tasks: readonly LocalTask[];
   onOpenTask: (task: LocalTask) => void;
 }) {
@@ -817,26 +842,44 @@ function ChatSummary({
           visibleFiles.map((file) => {
             const { name } = splitTurnFilePath(file.path);
             const deliverable = getTurnFileCategory(file) === 'deliverable';
+            const canPreview = Boolean(findDeliverablePreviewer(file.path));
             return (
-              <button
+              <div
                 key={file.path}
-                type="button"
-                disabled={!allowOpenPath || openingPath === file.path}
-                onClick={() => onOpen(file.path)}
-                title={file.path}
-                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs text-agent-foreground transition-colors hover:bg-agent-foreground/5 disabled:cursor-default disabled:hover:bg-transparent"
-                data-output-path={file.path}
+                className="group flex w-full items-center gap-1 rounded pr-1 hover:bg-agent-foreground/5"
               >
-                {openingPath === file.path ? (
-                  <LuLoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                ) : (
-                  <LuFile className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+                <button
+                  type="button"
+                  disabled={(!canPreview && !allowOpenPath) || openingPath === file.path}
+                  onClick={() => onSelectOutput(file.path)}
+                  title={file.path}
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-xs text-agent-foreground transition-colors disabled:cursor-default"
+                  data-output-path={file.path}
+                >
+                  {openingPath === file.path ? (
+                    <LuLoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <LuFile className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">{name}</span>
+                  {deliverable && (
+                    <span className="shrink-0 text-[10px] text-agent-muted-foreground">{t('Output')}</span>
+                  )}
+                </button>
+                {allowOpenPath && (
+                  <button
+                    type="button"
+                    disabled={openingPath === file.path}
+                    onClick={() => onRevealOutput(file.path)}
+                    title={t('Show in folder')}
+                    aria-label={t('Show in folder')}
+                    data-output-reveal={file.path}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-agent-muted-foreground transition-colors hover:bg-agent-foreground/10 hover:text-agent-foreground disabled:opacity-50"
+                  >
+                    <LuFolderOpen className="h-3.5 w-3.5" />
+                  </button>
                 )}
-                <span className="min-w-0 flex-1 truncate">{name}</span>
-                {deliverable && (
-                  <span className="shrink-0 text-[10px] text-agent-muted-foreground">{t('Output')}</span>
-                )}
-              </button>
+              </div>
             );
           })
         )}

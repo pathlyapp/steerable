@@ -22,7 +22,7 @@ import {
   findDeliverablePreviewer,
   subscribeDeliverablePreviewers,
 } from '@/lib/file-preview-registry';
-import { getLocalFileDownload, openLocalPath } from '@/lib/local-api';
+import { getLocalFileDownload, openLocalPath, revealLocalPath } from '@/lib/local-api';
 import { saveBase64AsFile } from '@/lib/download';
 import { hostToolChrome } from '@/lib/host-tools';
 import { t } from '@/i18n';
@@ -121,13 +121,29 @@ export function TurnFilesCard({ files, executedActions, chatId, onUndo }: TurnFi
   };
 
   const handleReveal = async (filePath: string) => {
-    const { dir } = splitTurnFilePath(filePath);
-    const targetDir = dir || filePath;
-    await handleOpen(targetDir);
+    if (!allowOpenPath || openingPath) return;
+    setOpeningPath(filePath);
+    setOpenError(null);
+    try {
+      const result = await revealLocalPath(filePath);
+      if (!result.success) {
+        setOpenError({
+          path: filePath,
+          message: result.error || t('Failed to open file'),
+        });
+      }
+    } catch (err) {
+      setOpenError({
+        path: filePath,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setOpeningPath(null);
+    }
   };
 
   return (
-    <div className="space-y-2" data-turn-files="">
+    <div className="select-none space-y-2" data-turn-files="">
       {/* 1. 最终文件卡片区 (Deliverables) */}
       {deliverables.length > 0 && (
         <div className="space-y-2" data-turn-deliverables="">

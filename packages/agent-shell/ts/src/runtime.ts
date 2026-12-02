@@ -93,6 +93,42 @@ export async function shellOpenPath(target: string): Promise<string> {
   return spawnDetached(cmd, args);
 }
 
+/**
+ * 在系统文件管理器中定位并高亮选中目标路径（Finder / Explorer / Linux FileManager1）。
+ * 目标已被删除但父目录仍存在时退回打开父目录；返回空串表示成功，否则返回错误消息。
+ */
+export async function shellRevealPath(target: string): Promise<string> {
+  const resolved = path.resolve(target);
+  if (!fs.existsSync(resolved)) {
+    const parent = path.dirname(resolved);
+    if (parent && parent !== resolved && fs.existsSync(parent)) {
+      return shellOpenPath(parent);
+    }
+    return 'Target path does not exist';
+  }
+  if (process.platform === 'darwin') {
+    return spawnDetached('open', ['-R', resolved]);
+  }
+  if (process.platform === 'win32') {
+    const winPath = path.win32.normalize(resolved);
+    return spawnDetached('explorer.exe', [`/select,"${winPath}"`], {
+      windowsVerbatimArguments: true,
+    });
+  }
+  const fileUri = `file://${encodeURI(resolved)}`;
+  const dbusOk = await runShortCommand('dbus-send', [
+    '--session',
+    '--print-reply',
+    '--dest=org.freedesktop.FileManager1',
+    '/org/freedesktop/FileManager1',
+    'org.freedesktop.FileManager1.ShowItems',
+    `array:string:${fileUri}`,
+    'string:',
+  ]);
+  if (dbusOk) return '';
+  return shellOpenPath(path.dirname(resolved));
+}
+
 /** 用系统浏览器打开 URL。 */
 export async function shellOpenExternal(url: string): Promise<void> {
   const [cmd, args] = openCommand(url, true);
@@ -111,10 +147,18 @@ function openCommand(target: string, isUrl: boolean): [string, string[]] {
 }
 
 /** 返回空串表示成功，否则是错误消息。 */
-function spawnDetached(cmd: string, args: string[]): Promise<string> {
+function spawnDetached(
+  cmd: string,
+  args: string[],
+  extraOptions?: { windowsVerbatimArguments?: boolean },
+): Promise<string> {
   return new Promise((resolve) => {
     try {
-      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+      const child = spawn(cmd, args, {
+        detached: true,
+        stdio: 'ignore',
+        ...extraOptions,
+      });
       child.on('error', (err) => resolve(err.message));
       child.on('spawn', () => {
         child.unref();
@@ -122,6 +166,38 @@ function spawnDetached(cmd: string, args: string[]): Promise<string> {
       });
     } catch (err) {
       resolve(err instanceof Error ? err.message : String(err));
+    }
+  });
+}
+
+function runShortCommand(cmd: string, args: string[], timeoutMs = 1500): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    try {
+      const child = spawn(cmd, args, { stdio: 'ignore' });
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // Ignore kill errors after exit.
+        }
+        finish(false);
+      }, timeoutMs);
+      child.on('error', () => {
+        clearTimeout(timer);
+        finish(false);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        finish(code === 0);
+      });
+    } catch {
+      finish(false);
     }
   });
 }
