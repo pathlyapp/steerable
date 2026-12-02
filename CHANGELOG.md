@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.8](https://github.com/pathlyapp/steerable/compare/v0.14.7...v0.14.8) - 2026-12-02
+
+### Added
+
+- **shell,shell-web:** Keep narrow chats usable and reveal files in their folder.
+
 ## [0.14.7](https://github.com/pathlyapp/steerable/compare/v0.14.6...v0.14.7) - 2026-12-01
 
 ### Added
