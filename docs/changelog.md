@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.9](https://github.com/pathlyapp/steerable/compare/v0.14.8...v0.14.9) - 2026-12-02
+
+### Added
+
+- **shell-web:** Ask for a model API key before the first message.
+
 ## [0.14.8](https://github.com/pathlyapp/steerable/compare/v0.14.7...v0.14.8) - 2026-12-02
 
 ### Added
