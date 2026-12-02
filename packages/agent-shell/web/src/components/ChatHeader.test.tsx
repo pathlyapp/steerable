@@ -17,9 +17,14 @@ import { ChatHeader } from './ChatHeader';
 import { forkSourceTime } from './chat/timestamp';
 import { getLocale } from '@/i18n';
 import type { PackChatSlotContribution } from '@/packs/registry';
+import {
+  clearDeliverablePreviewersForTests,
+  registerDeliverablePreviewer,
+} from '@/lib/file-preview-registry';
 
 afterEach(() => {
   cleanup();
+  clearDeliverablePreviewersForTests();
   delete (window as { steerableHost?: unknown }).steerableHost;
 });
 
@@ -460,5 +465,49 @@ describe('ChatHeader summary', () => {
     const popover = document.querySelector('[data-header-popover="summary"]');
     expect(popover?.textContent).toContain('No directory linked');
     expect(popover?.textContent).toContain('No files from this chat yet');
+  });
+
+  it('Outputs 点击优先走已注册的应用内预览器，右侧定位图标发送 reveal 请求', async () => {
+    const requestMock = vi.fn(async () => ({ success: true }));
+    (window as { steerableHost?: unknown }).steerableHost = {
+      localBackend: { request: requestMock },
+    };
+
+    const openPreview = vi.fn();
+    registerDeliverablePreviewer({
+      id: 'markdown',
+      canPreview: (p) => p.endsWith('.md'),
+      openPreview,
+    });
+
+    const report: TurnFile = {
+      path: '/work/cloudide/docs/report.md',
+      kind: 'created',
+      category: 'deliverable',
+    };
+    render(<ChatHeader chat={CHAT} tasks={[]} showProject={false} project={null} outputs={[report]} />);
+
+    fireEvent.click(screen.getByTestId('header-chat-summary'));
+    const revealBtn = document.querySelector(
+      '[data-output-reveal="/work/cloudide/docs/report.md"]',
+    ) as HTMLButtonElement;
+    expect(revealBtn).toBeTruthy();
+    fireEvent.click(revealBtn);
+    await waitFor(() => {
+      expect(requestMock).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/api/v2/local/open-path',
+        body: { path: '/work/cloudide/docs/report.md', reveal: true },
+      });
+    });
+
+    const rowBtn = document.querySelector(
+      '[data-output-path="/work/cloudide/docs/report.md"]',
+    ) as HTMLButtonElement;
+    fireEvent.click(rowBtn);
+    expect(openPreview).toHaveBeenCalledWith({
+      chatId: 'chat_1',
+      filePath: '/work/cloudide/docs/report.md',
+    });
   });
 });

@@ -12,13 +12,14 @@ import {
   clearDeliverablePreviewersForTests,
   registerDeliverablePreviewer,
 } from '@/lib/file-preview-registry';
-import { getLocalFileDownload, openLocalPath } from '@/lib/local-api';
+import { getLocalFileDownload, openLocalPath, revealLocalPath } from '@/lib/local-api';
 import { saveBase64AsFile } from '@/lib/download';
 import { TurnFilesCard } from './TurnFilesCard';
 import type { TurnFile } from './turn-files';
 
 vi.mock('@/lib/local-api', () => ({
   openLocalPath: vi.fn(async () => ({ success: true })),
+  revealLocalPath: vi.fn(async () => ({ success: true })),
   getLocalFileDownload: vi.fn(async () => ({
     fileName: '自我介绍.pptx',
     mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -32,6 +33,7 @@ vi.mock('@/lib/download', () => ({
 }));
 
 const openLocalPathMock = vi.mocked(openLocalPath);
+const revealLocalPathMock = vi.mocked(revealLocalPath);
 const getLocalFileDownloadMock = vi.mocked(getLocalFileDownload);
 const saveBase64AsFileMock = vi.mocked(saveBase64AsFile);
 
@@ -40,6 +42,8 @@ afterEach(() => {
   clearDeliverablePreviewersForTests();
   openLocalPathMock.mockClear();
   openLocalPathMock.mockResolvedValue({ success: true });
+  revealLocalPathMock.mockClear();
+  revealLocalPathMock.mockResolvedValue({ success: true });
   getLocalFileDownloadMock.mockClear();
   saveBase64AsFileMock.mockClear();
 });
@@ -243,7 +247,7 @@ describe('TurnFilesCard', () => {
     expect(button.disabled).toBe(true);
   });
 
-  it('T-WEB-03 注册应用内预览器后展示显式 Preview 主按钮，外部打开收纳至更多菜单', () => {
+  it('T-WEB-03 注册应用内预览器后展示显式 Preview 主按钮，外部打开收纳至更多菜单', async () => {
     const openPreview = vi.fn();
     registerDeliverablePreviewer({
       id: 'office',
@@ -269,7 +273,17 @@ describe('TurnFilesCard', () => {
     // 点击更多菜单中的默认应用打开才调用 openLocalPath
     fireEvent.click(screen.getByLabelText('More actions'));
     fireEvent.click(screen.getByText('Open with default app'));
-    expect(openLocalPathMock).toHaveBeenCalledWith('/proj/杜甫介绍.pptx');
+    await waitFor(() => {
+      expect(openLocalPathMock).toHaveBeenCalledWith('/proj/杜甫介绍.pptx');
+      expect((screen.getByLabelText('More actions') as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    // 在文件夹中显示传完整文件路径调用 revealLocalPath，不再只打开父目录
+    fireEvent.click(screen.getByLabelText('More actions'));
+    fireEvent.click(screen.getByText('Show in folder'));
+    await waitFor(() => {
+      expect(revealLocalPathMock).toHaveBeenCalledWith('/proj/杜甫介绍.pptx');
+    });
   });
 
   it('T-WEB-04 纯代码回合无交付物时展示完整修改卡片且不渲染灰死 Undo 按钮', () => {

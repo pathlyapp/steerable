@@ -510,7 +510,7 @@ export function MessageList({
   }, [visibleMessages]);
 
   return (
-    <div className="relative flex-1 overflow-hidden">
+    <div className="relative flex-1 overflow-hidden" data-selection-scope="chat-transcript">
       <div
         ref={containerRef}
         className="h-full overflow-y-auto overflow-anchor-none px-3 pt-3 pb-6"

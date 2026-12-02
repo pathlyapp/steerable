@@ -140,7 +140,7 @@ export function ModelPicker({
         >
           <span className="min-w-0 truncate">{effectiveModel || t('Choose a model')}</span>
           {model != null && (
-            <span className="inline-flex shrink-0 items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[9px] font-medium text-agent-foreground">
+            <span className="inline-flex shrink-0 items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[9px] font-medium text-agent-foreground @max-[440px]:hidden">
               {t('This chat')}
             </span>
           )}
@@ -150,7 +150,7 @@ export function ModelPicker({
         {modelMenuOpen && (
           <div
             role="menu"
-            className="absolute bottom-full right-0 z-50 mb-1 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+            className="absolute bottom-full right-0 z-50 mb-1 max-h-72 w-80 max-w-[calc(100cqw-1rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
           >
             <div className="flex items-center justify-between gap-2 px-2 py-1">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
@@ -275,7 +275,7 @@ export function ModelPicker({
           {effortMenuOpen && (
             <div
               role="menu"
-              className="absolute bottom-full right-0 z-50 mb-1 w-36 overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+              className="absolute bottom-full right-0 z-50 mb-1 w-36 max-w-[calc(100cqw-1rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
             >
               <button
                 type="button"

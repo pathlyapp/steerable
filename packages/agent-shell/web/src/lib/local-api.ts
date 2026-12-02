@@ -425,6 +425,17 @@ export async function openLocalPath(targetPath: string) {
   });
 }
 
+/**
+ * 在系统文件管理器（Finder / Explorer）中打开所在目录并直接高亮选中目标文件。
+ */
+export async function revealLocalPath(targetPath: string) {
+  return bridge().localBackend.request<{ success: boolean; error?: string }>({
+    method: 'POST',
+    path: '/api/v2/local/open-path',
+    body: { path: targetPath, reveal: true },
+  });
+}
+
 /** 回合产物下载内容：base64 字节 + 浏览器下载所需文件名与 MIME。 */
 export interface LocalFileDownload {
   fileName: string;

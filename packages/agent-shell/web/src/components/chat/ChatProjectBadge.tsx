@@ -110,6 +110,7 @@ function BadgeButton({
   label,
   active,
   compact = false,
+  compactOnNarrow = false,
   open,
   busy,
   onClick,
@@ -118,6 +119,7 @@ function BadgeButton({
   label: string;
   active: boolean;
   compact?: boolean;
+  compactOnNarrow?: boolean;
   open: boolean;
   busy: boolean;
   onClick: () => void;
@@ -151,10 +153,13 @@ function BadgeButton({
       onClick={onClick}
       disabled={busy}
       title={title}
+      aria-label={label}
       aria-haspopup="menu"
       aria-expanded={open}
       data-testid="project-badge-button"
-      className={`inline-flex h-6 max-w-full items-center gap-1.5 rounded-full px-2 text-[12px] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
+      className={`inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2 text-[12px] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
+        compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : ''
+      } ${
         active
           ? 'text-agent-foreground/90 font-medium'
           : 'text-agent-muted-foreground'
@@ -167,9 +172,11 @@ function BadgeButton({
       ) : (
         <LuFolderPlus className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span className="max-w-[180px] truncate">{label}</span>
+      <span className={`max-w-[180px] truncate ${compactOnNarrow ? '@max-[420px]:sr-only' : ''}`}>{label}</span>
       <LuChevronDown
-        className={`h-3 w-3 shrink-0 opacity-75 transition-transform ${open ? 'rotate-180' : ''}`}
+        className={`h-3 w-3 shrink-0 opacity-75 transition-transform ${open ? 'rotate-180' : ''} ${
+          compactOnNarrow ? '@max-[420px]:hidden' : ''
+        }`}
       />
     </button>
   );
@@ -183,7 +190,7 @@ function MenuShell({
   return (
     <div
       role="menu"
-      className="absolute bottom-full left-0 z-50 mb-1.5 w-64 overflow-hidden rounded-agent-lg border border-agent-border bg-agent-canvas p-1.5 shadow-lg"
+      className="absolute bottom-full left-0 z-50 mb-1.5 w-64 max-w-[calc(100cqw-1rem)] overflow-hidden rounded-agent-lg border border-agent-border bg-agent-canvas p-1.5 shadow-lg"
     >
       {children}
     </div>
@@ -384,6 +391,7 @@ export function ChatProjectBadge({
         label={project ? project.name : t('Choose a project')}
         active={Boolean(project)}
         compact={!project}
+        compactOnNarrow={Boolean(project)}
         open={open}
         busy={busy}
         onClick={() => {

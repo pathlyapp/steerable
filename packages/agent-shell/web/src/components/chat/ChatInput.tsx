@@ -2208,7 +2208,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     return (
       // @container：底栏元素的显隐/宽度用容器查询（@sm = 384px）而不是
       // 视口断点——侧边栏占宽后，视口够宽但输入框本身可能已经很窄。
-      <div className="chat-input-container @container relative px-2.5 pb-2.5 pt-1">
+      <div
+        className="chat-input-container @container relative px-2.5 pb-2.5 pt-1"
+        data-selection-scope="chat-composer"
+      >
         {showMetaRow && (
           <div
             className="relative mb-1 flex min-w-0 items-end gap-1 pl-0.5"
@@ -2239,7 +2242,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           </div>
         )}
         {mentionQuery && mentionSuggestions.length > 0 && (
-          <div className="absolute bottom-full left-3 z-50 mb-1 max-h-72 w-80 max-w-[calc(100%-0.75rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg">
+          <div className="absolute bottom-full left-3 z-50 mb-1 max-h-72 w-80 max-w-[calc(100cqw-1.5rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg">
             <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
               {t('@ Choose an Agent or past chat')}
             </div>
@@ -2291,7 +2294,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         )}
         {showSuggestions && suggestions.length > 0 && (
           <div
-            className="absolute bottom-full left-3 z-50 mb-1 max-h-48 w-72 overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+            className="absolute bottom-full left-3 z-50 mb-1 max-h-48 w-72 max-w-[calc(100cqw-1.5rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
             data-testid="slash-menu"
           >
             {suggestionRows.map((row) =>
@@ -2490,10 +2493,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           )}
           <div
             ref={toolbarRowRef}
-            className="flex items-center justify-between gap-2 px-2 py-1.5 text-[12px] leading-[1.45]"
+            className="select-none flex items-center justify-between gap-1.5 px-2 py-1.5 text-[12px] leading-[1.45] @max-[280px]:flex-wrap"
           >
-            {/* Left cluster: fixed [+] attachment anchor + active-chat permissions/project. */}
-            <div ref={toolbarLeftRef} className="flex min-w-0 items-center gap-1">
+            {/* Left cluster: shrink-0 prevents visual overflow onto right-side Plan toggle in narrow columns. */}
+            <div ref={toolbarLeftRef} className="flex shrink-0 items-center gap-1">
               {allowFileAttach && (
                 <>
                   <button
@@ -2523,13 +2526,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   policy={execPolicy}
                   disabled={disabled}
                   onChange={onExecPolicyChange}
+                  compactOnNarrow
                 />
               )}
               {isChatVariant && leadingChrome ? leadingChrome : null}
             </div>
 
             {/* Right cluster: streaming shortcuts + Plan switch + ModelPicker/ContextRing + Send. */}
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
               {isStreaming && (
                 <div
                   ref={hintRef}
@@ -2675,14 +2679,14 @@ function ModePlanToggle({
       }
       data-testid="mode-plan"
       className={[
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70 @max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0',
         isPlan
           ? 'border-amber-400/55 bg-amber-400/15 font-medium text-amber-700 dark:text-amber-300'
           : 'border-transparent bg-transparent text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
       ].join(' ')}
     >
       <LuListChecks className="h-3.5 w-3.5 shrink-0" />
-      <span className="@max-sm:hidden">{t('Plan')}</span>
+      <span className="@max-[420px]:sr-only">{t('Plan')}</span>
     </button>
   );
 }
@@ -2760,7 +2764,7 @@ function AgentSelect({
       {open && (
         <div
           role="menu"
-          className="absolute bottom-full left-0 z-50 mb-1 max-h-64 w-72 overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+          className="absolute bottom-full left-0 z-50 mb-1 max-h-64 w-72 max-w-[calc(100cqw-1.5rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
         >
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
             {t('Choose an expert')}

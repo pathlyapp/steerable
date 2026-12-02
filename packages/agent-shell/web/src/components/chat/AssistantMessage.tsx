@@ -815,7 +815,7 @@ export function AssistantMessage({
             ))}
           </div>
         )}
-        <div className="mt-2 flex items-center gap-2 text-[11px] text-agent-muted-foreground/80">
+        <div className="mt-2 flex select-none items-center gap-2 text-[11px] text-agent-muted-foreground/80">
           <span>
             {message.createdAt
               ? getFriendlyDate(new Date(message.createdAt))

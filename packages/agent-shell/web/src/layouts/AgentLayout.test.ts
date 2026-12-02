@@ -19,6 +19,12 @@ import {
   type RightPanelTabTarget,
 } from './right-panel-tabs';
 import { parseLegacyChatSlotTabId } from './request-chat-slot';
+import {
+  MIN_CHAT_PANEL_WIDTH,
+  clampRightPanelWidthForViewport,
+  computeMaxRightPanelWidth,
+  computeMaxSidebarWidth,
+} from './AgentLayout';
 
 const isValidKind = (kind: string) =>
   kind === 'terminal' || kind === 'ppt' || kind === 'word' || kind === 'markdown';
@@ -228,5 +234,59 @@ describe('右侧标签开关', () => {
       activeTabId: ppt.id,
       collapsed: true,
     });
+  });
+});
+
+describe('三栏动态宽度限幅与对话区 320px 最小保底 (R3)', () => {
+  it('1024px 视口下右栏自动收窄以保留中间对话列 >= 320px，宽屏保留原期望宽度', () => {
+    expect(MIN_CHAT_PANEL_WIDTH).toBe(320);
+
+    // 1024 - 256(左栏) - 320(中间保底) - 20(边距+分隔条) = 428
+    expect(
+      clampRightPanelWidthForViewport({
+        desiredWidth: 680,
+        viewportWidth: 1024,
+        sidebarWidth: 256,
+        sidebarCollapsed: false,
+      }),
+    ).toBe(428);
+
+    // 左栏折叠为 40px rail（无左侧分隔条）后，右栏可扩到 1024 - 40 - 12 - 320 - 4 = 648px
+    expect(
+      clampRightPanelWidthForViewport({
+        desiredWidth: 680,
+        viewportWidth: 1024,
+        sidebarWidth: 256,
+        sidebarCollapsed: true,
+      }),
+    ).toBe(648);
+
+    // 1600px 宽屏原样保留期望宽度 680px
+    expect(
+      clampRightPanelWidthForViewport({
+        desiredWidth: 680,
+        viewportWidth: 1600,
+        sidebarWidth: 256,
+        sidebarCollapsed: false,
+      }),
+    ).toBe(680);
+  });
+
+  it('右栏展开时左栏最大拖拽宽度同步受限，保证对话区不被挤破 320px', () => {
+    expect(
+      computeMaxSidebarWidth({
+        viewportWidth: 1024,
+        rightPanelOpen: true,
+        rightPanelWidth: 440,
+      }),
+    ).toBe(244);
+
+    expect(
+      computeMaxRightPanelWidth({
+        viewportWidth: 900,
+        sidebarWidth: 260,
+        sidebarCollapsed: false,
+      }),
+    ).toBe(300);
   });
 });

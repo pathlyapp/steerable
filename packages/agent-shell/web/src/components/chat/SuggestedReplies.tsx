@@ -18,7 +18,7 @@ export function SuggestedReplies({
 
   return (
     <div
-      className="mx-auto mt-2.5 flex w-full max-w-[var(--chat-input-box-width)] flex-wrap items-center gap-1.5 px-1 pb-0.5"
+      className="mx-auto mt-2.5 flex w-full max-w-[var(--chat-input-box-width)] select-none flex-wrap items-center gap-1.5 px-1 pb-0.5"
       data-testid="suggested-replies"
     >
       <div

@@ -1447,7 +1447,7 @@ export function AgentSidebar({
       : "Ctrl+Shift+O";
 
   return (
-    <div className="flex h-full w-full flex-col border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
+    <div className="flex h-full w-full select-none flex-col border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
       {/* ───── Brand + actions ───── */}
       <div className="flex h-11 flex-shrink-0 items-center justify-between px-2.5">
         <BrandLockup onClick={() => handleOpenNewChat()} />

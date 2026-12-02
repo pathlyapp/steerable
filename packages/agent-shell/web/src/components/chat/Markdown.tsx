@@ -135,8 +135,8 @@ const components: Components = {
 
   // ── Tables ───────────────────────────────────────────────────────────
   table: (props: ComponentPropsWithoutRef<'table'>) => (
-    <div className="my-1.5 w-full overflow-x-auto rounded-md border border-agent-border">
-      <table {...props} className="w-full border-collapse text-[12px]" />
+    <div className="my-2 w-full overflow-x-auto rounded-lg border border-agent-border">
+      <table {...props} className="w-full min-w-max border-collapse text-[12px]" />
     </div>
   ),
   thead: (props: ComponentPropsWithoutRef<'thead'>) => (
@@ -145,13 +145,13 @@ const components: Components = {
   th: (props: ComponentPropsWithoutRef<'th'>) => (
     <th
       {...props}
-      className="border-b border-agent-border px-2 py-1 text-left font-medium text-agent-foreground"
+      className="whitespace-nowrap border-b border-agent-border px-2.5 py-1.5 text-left font-medium text-agent-foreground"
     />
   ),
   td: (props: ComponentPropsWithoutRef<'td'>) => (
     <td
       {...props}
-      className="border-b border-agent-border px-2 py-1 align-top break-words"
+      className="min-w-[6rem] border-b border-agent-border px-2.5 py-1.5 align-top break-words"
       style={{ maxWidth: '300px' }}
     />
   ),
@@ -393,6 +393,19 @@ interface MarkdownProps {
    * 相对路径按 home 解析（同无项目对话里 exec 的缺省 cwd）。
    */
   chatId?: string | null;
+  /** Optional prefix to attach deterministic `id` attributes on h1–h3 headings for TOC outline links. */
+  headingIdPrefix?: string;
+}
+
+export function slugifyMarkdownHeading(text: string): string {
+  return (
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/[`*_~[\]()<>!@#$%^&+=|\\:;"',.?/]+/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'section'
+  );
 }
 
 /**
@@ -436,10 +449,45 @@ export function Markdown({
   skills = [],
   mcpTools = [],
   chatId = null,
+  headingIdPrefix,
 }: MarkdownProps) {
+  const headingSeen = new Map<string, number>();
+  const resolveHeadingId = (headingChildren: ReactNode): string | undefined => {
+    if (!headingIdPrefix) return undefined;
+    const base = slugifyMarkdownHeading(childrenToText(headingChildren));
+    const count = headingSeen.get(base) ?? 0;
+    headingSeen.set(base, count + 1);
+    return count === 0 ? `${headingIdPrefix}-${base}` : `${headingIdPrefix}-${base}-${count}`;
+  };
+
   const baseComponents: Components = {
     ...components,
     code: renderCode(chatId),
+    ...(headingIdPrefix
+      ? {
+          h1: (props: ComponentPropsWithoutRef<'h1'>) => (
+            <h1
+              {...props}
+              id={resolveHeadingId(props.children)}
+              className="mb-1 mt-2 scroll-mt-3 text-sm font-semibold text-agent-foreground first:mt-0"
+            />
+          ),
+          h2: (props: ComponentPropsWithoutRef<'h2'>) => (
+            <h2
+              {...props}
+              id={resolveHeadingId(props.children)}
+              className="mb-0.5 mt-2 scroll-mt-3 text-xs font-semibold text-agent-foreground first:mt-0"
+            />
+          ),
+          h3: (props: ComponentPropsWithoutRef<'h3'>) => (
+            <h3
+              {...props}
+              id={resolveHeadingId(props.children)}
+              className="mb-0.5 mt-1.5 scroll-mt-3 text-xs font-semibold text-agent-foreground first:mt-0"
+            />
+          ),
+        }
+      : {}),
     ...(inlineParagraph
       ? {
           p: (props: ComponentPropsWithoutRef<'p'>) => (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useSelectionScopeIsolation } from '@/hooks/useSelectionScopeIsolation';
 import { LuBlocks, LuPanelLeftOpen, LuSettings, LuSquarePen } from 'react-icons/lu';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { useAppRelease } from '@/components/SidebarRelease';
@@ -117,8 +118,56 @@ const RIGHT_PANEL_KEY = 'deeppath.agent.rightPanel.v2';
 const LEGACY_RIGHT_PANEL_KEY = 'deeppath.agent.rightPanel';
 const TERMINAL_WIDTH_KEY = 'deeppath.agent.terminalWidth';
 const DEFAULT_TERMINAL_WIDTH = 520;
-const MIN_TERMINAL_WIDTH = 360;
+const MIN_TERMINAL_WIDTH = 300;
 const MAX_TERMINAL_WIDTH = 960;
+
+export const MIN_CHAT_PANEL_WIDTH = 320;
+const OUTER_HORIZONTAL_PADDING = 12; // p-1.5 (6px left + 6px right)
+const SPLITTER_WIDTH = 4; // w-1
+const COLLAPSED_RAIL_WIDTH = 40; // w-10
+
+export function computeMaxRightPanelWidth(input: {
+  viewportWidth: number;
+  sidebarWidth: number;
+  sidebarCollapsed: boolean;
+}): number {
+  const leftOccupied = input.sidebarCollapsed
+    ? COLLAPSED_RAIL_WIDTH
+    : input.sidebarWidth + SPLITTER_WIDTH;
+  const availableForRight =
+    input.viewportWidth -
+    leftOccupied -
+    OUTER_HORIZONTAL_PADDING -
+    MIN_CHAT_PANEL_WIDTH -
+    SPLITTER_WIDTH;
+  return Math.min(MAX_TERMINAL_WIDTH, Math.max(MIN_TERMINAL_WIDTH, availableForRight));
+}
+
+export function clampRightPanelWidthForViewport(input: {
+  desiredWidth: number;
+  viewportWidth: number;
+  sidebarWidth: number;
+  sidebarCollapsed: boolean;
+}): number {
+  const maxRight = computeMaxRightPanelWidth(input);
+  return Math.min(maxRight, Math.max(MIN_TERMINAL_WIDTH, input.desiredWidth));
+}
+
+export function computeMaxSidebarWidth(input: {
+  viewportWidth: number;
+  rightPanelOpen: boolean;
+  rightPanelWidth: number;
+}): number {
+  if (!input.rightPanelOpen) return MAX_SIDEBAR_WIDTH;
+  const rightOccupied = input.rightPanelWidth + SPLITTER_WIDTH;
+  const availableForSidebar =
+    input.viewportWidth -
+    OUTER_HORIZONTAL_PADDING -
+    MIN_CHAT_PANEL_WIDTH -
+    SPLITTER_WIDTH -
+    rightOccupied;
+  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, availableForSidebar));
+}
 
 /** 当前看见的标签。null = 这一侧没有打开的标签。 */
 export type RightPanelState = string | null;
@@ -287,6 +336,14 @@ function AgentLayoutContent() {
   const [sidebarWidth, setSidebarWidth] = useState<number>(
     DEFAULT_SIDEBAR_WIDTH,
   );
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
+  useEffect(() => {
+    const onWindowResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onWindowResize);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, []);
   // 收起状态持久化——刷新/重启后保持用户偏好的布局。收起时渲染一条窄
   // rail（只有展开按钮），而不是把侧边栏整个从树里摘掉。
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -332,11 +389,21 @@ function AgentLayoutContent() {
     }
   }, []);
 
+  const rightDockOpenRef = useRef<boolean>(false);
+  const effectiveRightWidthRef = useRef<number>(DEFAULT_TERMINAL_WIDTH);
+  const sidebarCollapsedRef = useRef<boolean>(sidebarCollapsed);
+  sidebarCollapsedRef.current = sidebarCollapsed;
+
   useEffect(() => {
     if (!isResizing) return;
     const onMove = (e: MouseEvent) => {
+      const maxSidebar = computeMaxSidebarWidth({
+        viewportWidth: window.innerWidth,
+        rightPanelOpen: rightDockOpenRef.current,
+        rightPanelWidth: effectiveRightWidthRef.current,
+      });
       const next = Math.min(
-        MAX_SIDEBAR_WIDTH,
+        maxSidebar,
         Math.max(MIN_SIDEBAR_WIDTH, e.clientX),
       );
       sidebarWidthRef.current = next;
@@ -726,8 +793,13 @@ function AgentLayoutContent() {
   useEffect(() => {
     if (!isTerminalResizing) return;
     const onMove = (e: MouseEvent) => {
+      const maxRight = computeMaxRightPanelWidth({
+        viewportWidth: window.innerWidth,
+        sidebarWidth: sidebarWidthRef.current,
+        sidebarCollapsed: sidebarCollapsedRef.current,
+      });
       const next = Math.min(
-        MAX_TERMINAL_WIDTH,
+        maxRight,
         Math.max(MIN_TERMINAL_WIDTH, window.innerWidth - 6 - e.clientX),
       );
       terminalWidthRef.current = next;
@@ -911,12 +983,24 @@ function AgentLayoutContent() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [navigate, onSettingsPage, exitSettings, pluginsAvailable]);
 
+  const rightDockOpen = !onSettingsPage && (panelOpen || inspectedTask !== null);
+  const effectiveTerminalWidth = clampRightPanelWidthForViewport({
+    desiredWidth: terminalWidth,
+    viewportWidth,
+    sidebarWidth,
+    sidebarCollapsed,
+  });
+  rightDockOpenRef.current = rightDockOpen;
+  effectiveRightWidthRef.current = effectiveTerminalWidth;
+  const layoutRootRef = useRef<HTMLDivElement>(null);
+  useSelectionScopeIsolation(layoutRootRef);
+
   return (
-    <div className="relative flex h-full w-full bg-agent-muted/30">
+    <div ref={layoutRootRef} className="relative flex h-full w-full bg-agent-muted/30">
       {onSettingsPage ? (
         <>
           <div
-            className="hidden h-full flex-shrink-0 sm:block"
+            className="hidden h-full flex-shrink-0 select-none sm:block"
             style={{ width: Math.max(sidebarWidth, 224) }}
           >
             <SettingsSidebar
@@ -938,7 +1022,7 @@ function AgentLayoutContent() {
         </>
       ) : sidebarCollapsed ? (
         // 收起态：窄 rail 提供展开、新对话、插件与底部设置快捷入口。
-        <div className="flex h-full w-10 flex-shrink-0 flex-col items-center border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
+        <div className="flex h-full w-10 flex-shrink-0 select-none flex-col items-center border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
           <div className="flex h-11 w-full items-center justify-center">
             <button
               type="button"
@@ -1029,7 +1113,7 @@ function AgentLayoutContent() {
       )}
       <div className="h-full min-w-0 flex-1 p-1.5">
         <div className="flex h-full w-full">
-          <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-agent-lg bg-agent-canvas shadow-sm">
+          <div className="chat-panel-container flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-agent-lg bg-agent-canvas shadow-sm sm:min-w-[320px]">
             {safeModeActive && (
               <SafeRecoveryBanner
                 onResetComplete={() => {
@@ -1061,7 +1145,7 @@ function AgentLayoutContent() {
             </div>
             {settingsChrome('insights') && <InsightsConsentBanner />}
           </div>
-          {!onSettingsPage && (panelOpen || inspectedTask !== null) && (
+          {rightDockOpen && (
             <>
               <div
                 role="separator"
@@ -1074,7 +1158,7 @@ function AgentLayoutContent() {
               />
               <div
                 className="flex h-full flex-shrink-0 flex-col overflow-hidden rounded-agent-lg bg-agent-canvas shadow-sm"
-                style={{ width: terminalWidth }}
+                style={{ width: effectiveTerminalWidth }}
                 data-testid={inspectedTask ? 'task-process-dock' : 'terminal-panel'}
               >
                 {panelOpen && panelEntry && (
@@ -1089,7 +1173,7 @@ function AgentLayoutContent() {
                     onCollapse={collapseRightSide}
                   />
                 )}
-                <div className="relative min-h-0 flex-1">
+                <div className="relative min-h-0 flex-1" data-selection-scope="right-panel">
                   {inspectedTask ? (
                     <TaskProcessPanel
                       inspected={inspectedTask}
