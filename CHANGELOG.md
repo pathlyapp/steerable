@@ -4,6 +4,8 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.12](https://github.com/pathlyapp/steerable/compare/v0.14.11...v0.14.12) - 2026-12-03
+
 ### Changed
 
 - **shell-web:** Interface size scales captions that were fixed in pixels. The 100% setting uses a 110% root font size, and body text is `0.75rem` instead of `12px`.
