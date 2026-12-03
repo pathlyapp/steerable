@@ -2695,11 +2695,11 @@ function EmptyChatGate() {
               >
                 <span className="flex w-full items-center justify-between gap-2 text-xs font-semibold text-agent-foreground">
                   <span>{item.title}</span>
-                  <span className="shrink-0 rounded border border-agent-border bg-agent-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-agent-muted-foreground">
+                  <span className="shrink-0 rounded border border-agent-border bg-agent-muted px-1.5 py-0.5 font-mono text-[0.625rem] font-medium text-agent-muted-foreground">
                     {item.tag}
                   </span>
                 </span>
-                <span className="line-clamp-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+                <span className="line-clamp-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
                   {item.summary}
                 </span>
               </button>

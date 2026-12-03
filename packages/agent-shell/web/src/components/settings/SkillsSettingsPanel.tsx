@@ -160,7 +160,7 @@ export function SkillsSettingsPanel() {
         <h4 className="text-xs font-medium text-agent-foreground">
           {t('Import local skill directory')}
         </h4>
-        <p className="text-[11px] text-agent-muted-foreground">
+        <p className="text-[0.6875rem] text-agent-muted-foreground">
           {t('Skills saved in the current project (or working directory) under')}{' '}
           <code>skills/{t('skill-name')}/</code>{' '}
           {t('appear in the list below automatically. No import needed.')}{' '}
@@ -210,7 +210,7 @@ export function SkillsSettingsPanel() {
         </div>
         {importStatus && (
           <p
-            className="text-[10px] text-agent-muted-foreground bg-agent-muted/10 px-2 py-1 rounded border border-agent-border/20 mt-1"
+            className="text-[0.625rem] text-agent-muted-foreground bg-agent-muted/10 px-2 py-1 rounded border border-agent-border/20 mt-1"
             data-testid="skills-import-status"
           >
             {importStatus}
@@ -255,18 +255,18 @@ export function SkillsSettingsPanel() {
                         {skill.displayName || skill.name}
                       </span>
                       {skill.displayName && (
-                        <span className="text-[10px] text-agent-muted-foreground/70 truncate">
+                        <span className="text-[0.625rem] text-agent-muted-foreground/70 truncate">
                           {skill.name}
                         </span>
                       )}
                       {isBuiltin && (
-                        <span className="px-1 py-0.2 rounded bg-agent-muted text-[9px] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left">
+                        <span className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left">
                           {t('Built-in')}
                         </span>
                       )}
                       {isWorkspace && (
                         <span
-                          className="px-1 py-0.2 rounded bg-agent-muted text-[9px] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
+                          className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
                           title={t('From the skills/ folder of the project or working directory. Anything saved there appears in this list.')}
                         >
                           {t('Workspace')}
@@ -274,14 +274,14 @@ export function SkillsSettingsPanel() {
                       )}
                       {skill.layer === 'eager' ? (
                         <span
-                          className="px-1 py-0.2 rounded bg-agent-muted text-[9px] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
+                          className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
                           title={t('Always-on layer: the body is always injected into the system prompt')}
                         >
                           {t('Always on')}
                         </span>
                       ) : (
                         <span
-                          className="px-1 py-0.2 rounded bg-agent-muted text-[9px] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
+                          className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
                           title={t('On-demand layer: only listed in the catalog. The model loads it through the skill tool when needed.')}
                         >
                           {t('On demand')}
@@ -289,7 +289,7 @@ export function SkillsSettingsPanel() {
                       )}
                       {skill.modelInvocable === false && (
                         <span
-                          className="px-1 py-0.2 rounded bg-agent-muted text-[9px] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
+                          className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left"
                           title={t('disable-model-invocation: the model cannot call it. Trigger it manually with /name.')}
                         >
                           {t('Manual only')}
@@ -297,7 +297,7 @@ export function SkillsSettingsPanel() {
                       )}
                     </div>
                     {skill.description && (
-                      <p className="text-[11px] text-agent-muted-foreground leading-relaxed line-clamp-2">
+                      <p className="text-[0.6875rem] text-agent-muted-foreground leading-relaxed line-clamp-2">
                         {skill.description}
                       </p>
                     )}

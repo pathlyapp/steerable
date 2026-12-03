@@ -24,7 +24,7 @@ export function SettingsNavMenu({
       data-testid="settings-side-nav"
       aria-label={t('Settings section navigation')}
     >
-      <div className="mb-2 px-2.5 text-[11px] font-semibold tracking-wider text-agent-muted-foreground uppercase">
+      <div className="mb-2 px-2.5 text-[0.6875rem] font-semibold tracking-wider text-agent-muted-foreground uppercase">
         {t('Settings navigation')}
       </div>
       <nav className="space-y-0.5">

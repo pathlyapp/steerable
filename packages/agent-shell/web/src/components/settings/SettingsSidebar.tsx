@@ -86,13 +86,13 @@ export function SettingsSidebar({
         <div className="min-w-0 flex-1">
           <div className="truncate">{item.label}</div>
           {isSearching && item.matchHint ? (
-            <div className="truncate text-[10px] font-normal text-agent-muted-foreground">
+            <div className="truncate text-[0.625rem] font-normal text-agent-muted-foreground">
               {item.matchHint}
             </div>
           ) : null}
         </div>
         {item.badge ? (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-agent-muted-foreground/80">
+          <span className="shrink-0 font-mono text-[0.625rem] tabular-nums text-agent-muted-foreground/80">
             {item.badge}
           </span>
         ) : null}
@@ -120,7 +120,7 @@ export function SettingsSidebar({
         </button>
         <kbd
           aria-hidden="true"
-          className="px-1.5 font-sans text-[10px] text-agent-muted-foreground/60"
+          className="px-1.5 font-sans text-[0.625rem] text-agent-muted-foreground/60"
         >
           {shortcutLabel}
         </kbd>
@@ -223,7 +223,7 @@ export function SettingsSidebar({
         ) : (
           groupedSections.map((section) => (
             <div key={section.group} className="space-y-0.5">
-              <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-agent-muted-foreground/80">
+              <div className="px-2.5 pb-1 pt-1 text-[0.6875rem] font-medium text-agent-muted-foreground/80">
                 {section.title}
               </div>
               {section.items.map((item) => renderNavButton(item))}

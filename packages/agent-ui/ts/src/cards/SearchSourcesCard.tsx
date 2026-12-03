@@ -158,7 +158,7 @@ export const SearchSourcesCard: React.FC<SearchSourcesCardProps> = ({
                 ))}
                 {more > 0 && (
                   <span
-                    className="inline-flex items-center justify-center rounded-full border-2 border-[var(--agent-background,#fff)] bg-[var(--agent-muted,#f3f4f6)] text-[10px] font-medium text-[var(--agent-muted-foreground,#4b5563)]"
+                    className="inline-flex items-center justify-center rounded-full border-2 border-[var(--agent-background,#fff)] bg-[var(--agent-muted,#f3f4f6)] text-[0.625rem] font-medium text-[var(--agent-muted-foreground,#4b5563)]"
                     style={{ width: 18, height: 18, marginLeft: -6, zIndex: 0 }}
                   >
                     +{more}
@@ -224,7 +224,7 @@ export const SearchSourcesCard: React.FC<SearchSourcesCardProps> = ({
                   <div className="truncate text-xs text-[var(--agent-foreground,#111827)]">
                     {s.title || extractDomain(s.url)}
                   </div>
-                  <div className="truncate text-[11px] text-[var(--agent-muted-foreground,#4b5563)]">
+                  <div className="truncate text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)]">
                     {extractDomain(s.url)}
                   </div>
                 </div>

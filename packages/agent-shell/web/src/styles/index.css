@@ -96,6 +96,8 @@
 
 :root {
   color-scheme: light;
+  /* 默认 100% 即以 110% 根字号（1rem = 17.6px）为基准，文字、间距与控件等比放大且保持 1:1 原生像素渲染。 */
+  font-size: 110%;
   /* 100% leaves the variable unset. Any other step scales type and spacing together. */
   zoom: var(--agent-ui-scale, 1);
 }
@@ -112,7 +114,7 @@ body {
   margin: 0;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.45;
 }
 

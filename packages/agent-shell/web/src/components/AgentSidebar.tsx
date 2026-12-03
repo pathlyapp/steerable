@@ -322,11 +322,11 @@ function ProjectOverflowMenu({
             <LuFolder className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
             <span className="min-w-0 truncate">{project.name}</span>
           </div>
-          <div className="mt-0.5 pl-[22px] text-[10px] text-agent-muted-foreground">
+          <div className="mt-0.5 pl-[22px] text-[0.625rem] text-agent-muted-foreground">
             {t("Chats: {count}", { count: chatCount })}
           </div>
           <div
-            className="mt-0.5 truncate pl-[22px] font-mono text-[10px] text-agent-muted-foreground/70"
+            className="mt-0.5 truncate pl-[22px] font-mono text-[0.625rem] text-agent-muted-foreground/70"
             title={project.folderPath}
           >
             {project.folderPath}
@@ -1187,7 +1187,7 @@ export function AgentSidebar({
     const renameHintText =
       renameHint?.chatId === chat.id ? (
         <p
-          className="px-2.5 pb-1 text-[10px] leading-snug text-agent-muted-foreground"
+          className="px-2.5 pb-1 text-[0.625rem] leading-snug text-agent-muted-foreground"
           data-testid="sidebar-chat-rename-hint"
         >
           {renameHint.text}
@@ -1247,7 +1247,7 @@ export function AgentSidebar({
             </div>
             {renameError ? (
               <p
-                className="mt-0.5 text-[10px] leading-snug text-agent-destructive"
+                className="mt-0.5 text-[0.625rem] leading-snug text-agent-destructive"
                 data-testid="sidebar-chat-rename-error"
               >
                 {renameError}
@@ -1316,7 +1316,7 @@ export function AgentSidebar({
           </span>
           {forkingChatId === chat.id ? (
             <span
-              className="shrink-0 text-[10px] text-agent-muted-foreground"
+              className="shrink-0 text-[0.625rem] text-agent-muted-foreground"
               data-testid="sidebar-chat-forking"
             >
               {t("Forking…")}
@@ -1484,7 +1484,7 @@ export function AgentSidebar({
             <span className="truncate">{t("New chat")}</span>
             <kbd
               aria-hidden="true"
-              className="ml-auto shrink-0 font-sans text-[10px] font-normal tracking-tight text-agent-muted-foreground/55 opacity-0 transition-opacity group-hover/newchat:opacity-100 group-focus-visible/newchat:opacity-100"
+              className="ml-auto shrink-0 font-sans text-[0.625rem] font-normal tracking-tight text-agent-muted-foreground/55 opacity-0 transition-opacity group-hover/newchat:opacity-100 group-focus-visible/newchat:opacity-100"
             >
               {newChatShortcut}
             </kbd>
@@ -1530,7 +1530,7 @@ export function AgentSidebar({
             ) : (
               <kbd
                 aria-hidden="true"
-                className="ml-1 shrink-0 font-sans text-[10px] text-agent-muted-foreground/50 opacity-0 transition-opacity group-hover/search:opacity-100"
+                className="ml-1 shrink-0 font-sans text-[0.625rem] text-agent-muted-foreground/50 opacity-0 transition-opacity group-hover/search:opacity-100"
               >
                 {isMac ? "⌘K" : "Ctrl+K"}
               </kbd>
@@ -1658,7 +1658,7 @@ export function AgentSidebar({
                             <span className="truncate">{t("Create first project")}</span>
                           </button>
                         ) : (
-                          <div className="px-2.5 py-1 text-[11px] text-agent-muted-foreground/60">
+                          <div className="px-2.5 py-1 text-[0.6875rem] text-agent-muted-foreground/60">
                             {t("No projects")}
                           </div>
                         )
@@ -1786,7 +1786,7 @@ export function AgentSidebar({
                                       if (projectDragMovedRef.current) return;
                                       toggleProjectCollapsed(project.id);
                                     }}
-                                    className="flex w-full min-w-0 cursor-grab items-center px-2.5 pb-0.5 pt-1 text-[11px] font-medium text-agent-muted-foreground/90 transition-colors hover:text-agent-foreground active:cursor-grabbing"
+                                    className="flex w-full min-w-0 cursor-grab items-center px-2.5 pb-0.5 pt-1 text-[0.6875rem] font-medium text-agent-muted-foreground/90 transition-colors hover:text-agent-foreground active:cursor-grabbing"
                                     title={`${project.name}\n${project.folderPath}`}
                                   >
                                     <LuFolder className="mr-1.5 h-3.5 w-3.5 shrink-0" />
@@ -1850,7 +1850,7 @@ export function AgentSidebar({
                             {!isProjectCollapsed && (
                               <div className="space-y-0.5 pl-2">
                                 {items.length === 0 ? (
-                                  <div className="px-2.5 py-0.5 text-[11px] text-agent-muted-foreground/60">
+                                  <div className="px-2.5 py-0.5 text-[0.6875rem] text-agent-muted-foreground/60">
                                     {t("No chats yet. Hover the project name and click + to start one.")}
                                   </div>
                                 ) : (
@@ -1882,7 +1882,7 @@ export function AgentSidebar({
                                                 shown.hiddenCount,
                                               )
                                             }
-                                            className="flex h-7 w-full items-center rounded-full px-2.5 text-left text-[11px] text-agent-muted-foreground/80 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground"
+                                            className="flex h-7 w-full items-center rounded-full px-2.5 text-left text-[0.6875rem] text-agent-muted-foreground/80 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground"
                                           >
                                             {fullyShown
                                               ? t("Show less")
@@ -1951,14 +1951,14 @@ export function AgentSidebar({
                           {t("No chats yet")}
                         </div>
                       ) : (
-                        <div className="px-2.5 py-1 text-[11px] text-agent-muted-foreground/60">
+                        <div className="px-2.5 py-1 text-[0.6875rem] text-agent-muted-foreground/60">
                           {t("No chats yet")}
                         </div>
                       )
                     ) : (
                       recentChatGroups.map((group) => (
                         <div key={group.label} className="mb-1">
-                          <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-agent-muted-foreground/80">
+                          <div className="px-2.5 pb-0.5 pt-1.5 text-[0.625rem] font-medium uppercase tracking-wider text-agent-muted-foreground/80">
                             {group.label}
                           </div>
                           <div className="space-y-0.5">
@@ -1974,7 +1974,7 @@ export function AgentSidebar({
             </>
           )}
           {normalizedChats.length > 0 && (isLoadingMoreChats || hasMoreChats) && (
-            <div className="px-2.5 py-2 text-center text-[11px] text-agent-muted-foreground">
+            <div className="px-2.5 py-2 text-center text-[0.6875rem] text-agent-muted-foreground">
               {isLoadingMoreChats ? (
                 <span className="inline-flex items-center gap-1">
                   <LuLoaderCircle className="h-3 w-3 animate-spin" />
@@ -1990,7 +1990,7 @@ export function AgentSidebar({
 
       {(error || projectError || projectsLoadError) && (
         <div
-          className="flex-shrink-0 border-t border-agent-destructive/40 bg-agent-destructive/10 px-2.5 py-1.5 text-[11px] text-agent-destructive"
+          className="flex-shrink-0 border-t border-agent-destructive/40 bg-agent-destructive/10 px-2.5 py-1.5 text-[0.6875rem] text-agent-destructive"
           role="alert"
         >
           {error ?? projectError ?? projectsLoadError}

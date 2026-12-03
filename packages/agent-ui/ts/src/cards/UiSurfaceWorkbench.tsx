@@ -169,7 +169,7 @@ export const UiSurfaceWorkbench: React.FC<UiSurfaceWorkbenchProps> = ({
             </p>
           ) : null}
         </div>
-        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[0.6875rem] text-slate-600 dark:bg-slate-900 dark:text-slate-300">
           Synced · v{payload.revision}
         </span>
       </div>
@@ -240,7 +240,7 @@ export const UiSurfaceWorkbench: React.FC<UiSurfaceWorkbenchProps> = ({
                     <div className="flex items-center justify-between font-medium text-slate-800 dark:text-slate-200">
                       <span>{comp.title}</span>
                       {selectable ? (
-                        <span className="text-[11px] text-slate-500">
+                        <span className="text-[0.6875rem] text-slate-500">
                           Selected {draft.selectedRowIds.length} / {rows.length}
                         </span>
                       ) : null}
@@ -316,7 +316,7 @@ export const UiSurfaceWorkbench: React.FC<UiSurfaceWorkbenchProps> = ({
                   <dl className="grid grid-cols-2 gap-2">
                     {fields.map((field) => (
                       <div key={field.key}>
-                        <dt className="text-[11px] text-slate-500">{field.label}</dt>
+                        <dt className="text-[0.6875rem] text-slate-500">{field.label}</dt>
                         <dd className="font-medium text-slate-900 dark:text-slate-100">
                           {formatCellValue(field.value)}
                         </dd>
@@ -346,7 +346,7 @@ export const UiSurfaceWorkbench: React.FC<UiSurfaceWorkbenchProps> = ({
                         : '');
                     return (
                       <label key={field.key} className="block space-y-1">
-                        <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                        <span className="text-[0.6875rem] font-medium text-slate-700 dark:text-slate-300">
                           {field.label}
                         </span>
                         {field.type === 'select' && Array.isArray(field.options) ? (
@@ -408,7 +408,7 @@ export const UiSurfaceWorkbench: React.FC<UiSurfaceWorkbenchProps> = ({
                         key={item.key}
                         className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800"
                       >
-                        <span className="font-mono text-[11px] text-slate-500">
+                        <span className="font-mono text-[0.6875rem] text-slate-500">
                           {item.label || item.key}:
                         </span>
                         <span className="line-through text-rose-600 dark:text-rose-400">
@@ -447,7 +447,7 @@ export const UiSurfaceWorkbench: React.FC<UiSurfaceWorkbenchProps> = ({
                       {art.name || comp.title || 'Deliverable artifact'}
                     </div>
                     {art.sha256 ? (
-                      <div className="font-mono text-[11px] text-slate-500">
+                      <div className="font-mono text-[0.6875rem] text-slate-500">
                         SHA-256: {art.sha256.slice(0, 16)}…
                       </div>
                     ) : null}
@@ -485,7 +485,7 @@ export const UiSurfaceWorkbench: React.FC<UiSurfaceWorkbenchProps> = ({
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-500">
+            <span className="text-[0.6875rem] text-slate-500">
               {draft.selectedRowIds.length > 0
                 ? `${draft.selectedRowIds.length} selected`
                 : 'Ready'}

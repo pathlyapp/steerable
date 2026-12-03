@@ -331,7 +331,7 @@ export function ImageRoundFoldStrip({
         <button
           type="button"
           onClick={onExpand}
-          className="inline-flex h-12 cursor-pointer items-center rounded border border-agent-border/70 bg-agent-muted/40 px-2 font-mono text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+          className="inline-flex h-12 cursor-pointer items-center rounded border border-agent-border/70 bg-agent-muted/40 px-2 font-mono text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
         >
           +{overflow}
         </button>
@@ -350,7 +350,7 @@ export function ImageTrailingMeta({ preview }: { preview: ImageActionPreview }) 
   }
   if (parts.length === 0) return null;
   return (
-    <span className="font-mono text-[10px] tabular-nums text-agent-muted-foreground">
+    <span className="font-mono text-[0.625rem] tabular-nums text-agent-muted-foreground">
       {parts.join(' · ')}
     </span>
   );
@@ -376,16 +376,16 @@ export function ImageToolPreview({
   };
 
   return (
-    <div className="space-y-1.5 text-[11px]" data-testid="image-tool-preview">
+    <div className="space-y-1.5 text-[0.6875rem]" data-testid="image-tool-preview">
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-mono text-[10px] text-agent-muted-foreground">
+        <span className="min-w-0 truncate font-mono text-[0.625rem] text-agent-muted-foreground">
           {preview.path ?? preview.displayName}
         </span>
         {allowOpen ? (
           <button
             type="button"
             onClick={() => void handleOpen()}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
           >
             <LuExternalLink className="h-3 w-3" />
             <span>{t('Open image')}</span>
@@ -414,7 +414,7 @@ export function ImageToolPreview({
           ) : null}
         </div>
       ) : (
-        <div className="text-[11px] italic text-agent-muted-foreground">
+        <div className="text-[0.6875rem] italic text-agent-muted-foreground">
           {preview.displayName}
         </div>
       )}
@@ -443,7 +443,7 @@ export function MiddleTruncatedPre({
   if (!sliced.truncated) {
     return (
       <pre
-        className={`max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded px-2 py-1.5 font-mono text-[11px] ${toneClass}`}
+        className={`max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded px-2 py-1.5 font-mono text-[0.6875rem] ${toneClass}`}
       >
         {text}
       </pre>
@@ -454,14 +454,14 @@ export function MiddleTruncatedPre({
     return (
       <div className="space-y-1">
         <pre
-          className={`max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded px-2 py-1.5 font-mono text-[11px] ${toneClass}`}
+          className={`max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded px-2 py-1.5 font-mono text-[0.6875rem] ${toneClass}`}
         >
           {text}
         </pre>
         <button
           type="button"
           onClick={() => setShowAll(false)}
-          className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+          className="cursor-pointer rounded px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
         >
           {t('Collapse middle lines')}
         </button>
@@ -470,13 +470,13 @@ export function MiddleTruncatedPre({
   }
 
   return (
-    <div className={`overflow-hidden rounded font-mono text-[11px] ${toneClass}`}>
+    <div className={`overflow-hidden rounded font-mono text-[0.6875rem] ${toneClass}`}>
       <pre className="whitespace-pre-wrap break-words px-2 pt-1.5 pb-1">{sliced.head}</pre>
       <button
         type="button"
         onClick={() => setShowAll(true)}
         data-testid="expand-middle-lines"
-        className="flex w-full cursor-pointer items-center gap-1 border-y border-agent-border/50 bg-agent-muted/50 px-2 py-1 text-left font-sans text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+        className="flex w-full cursor-pointer items-center gap-1 border-y border-agent-border/50 bg-agent-muted/50 px-2 py-1 text-left font-sans text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
       >
         <span>{t('… +{count} lines (show all)', { count: sliced.omittedLines })}</span>
       </button>
@@ -488,7 +488,7 @@ export function MiddleTruncatedPre({
 export function FileChangeTrailingMeta({ preview }: { preview: FileChangePreview }) {
   if (preview.isWrite && preview.totalLines !== null && preview.removedLines === 0 && !preview.diff) {
     return (
-      <span className="font-mono text-[11px] tabular-nums text-agent-muted-foreground">
+      <span className="font-mono text-[0.6875rem] tabular-nums text-agent-muted-foreground">
         {t('{count} lines', { count: preview.totalLines })}
       </span>
     );
@@ -497,7 +497,7 @@ export function FileChangeTrailingMeta({ preview }: { preview: FileChangePreview
   return (
     <span
       data-testid="diff-stats"
-      className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums"
+      className="inline-flex items-center gap-1 font-mono text-[0.6875rem] tabular-nums"
     >
       {preview.addedLines > 0 ? (
         <span className="text-emerald-600 dark:text-emerald-400">+{preview.addedLines}</span>
@@ -524,16 +524,16 @@ export function FileChangeDetailsView({
   };
 
   return (
-    <div className="space-y-1.5 text-[11px]">
+    <div className="space-y-1.5 text-[0.6875rem]">
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-mono text-[10px] text-agent-muted-foreground">
+        <span className="min-w-0 truncate font-mono text-[0.625rem] text-agent-muted-foreground">
           {preview.path}
         </span>
         {allowOpen ? (
           <button
             type="button"
             onClick={() => void handleOpen()}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
           >
             <LuExternalLink className="h-3 w-3" />
             <span>{t('Open file')}</span>
@@ -553,20 +553,20 @@ export function FileChangeDetailsView({
 export function WebSearchResultsView({ view }: { view: WebSearchActionView }) {
   if (view.results.length === 0) {
     return (
-      <div className="text-[11px] italic text-agent-muted-foreground">
+      <div className="text-[0.6875rem] italic text-agent-muted-foreground">
         {t('no matches')}
       </div>
     );
   }
   return (
-    <ul className="space-y-1.5 text-[11px]" data-testid="web-search-results">
+    <ul className="space-y-1.5 text-[0.6875rem]" data-testid="web-search-results">
       {view.results.map((item, idx) => (
         <li
           key={`${item.url}-${idx}`}
           className="rounded bg-agent-muted/35 px-2 py-1.5"
         >
           <div className="flex items-center gap-1.5">
-            <span className="shrink-0 rounded bg-agent-muted px-1 py-0.5 font-mono text-[10px] text-agent-muted-foreground">
+            <span className="shrink-0 rounded bg-agent-muted px-1 py-0.5 font-mono text-[0.625rem] text-agent-muted-foreground">
               {item.host}
             </span>
             <a
@@ -580,7 +580,7 @@ export function WebSearchResultsView({ view }: { view: WebSearchActionView }) {
             </a>
           </div>
           {item.snippet ? (
-            <p className="mt-0.5 line-clamp-2 text-[11px] text-agent-muted-foreground">
+            <p className="mt-0.5 line-clamp-2 text-[0.6875rem] text-agent-muted-foreground">
               {item.snippet}
             </p>
           ) : null}
@@ -592,19 +592,19 @@ export function WebSearchResultsView({ view }: { view: WebSearchActionView }) {
 
 export function WebFetchDetailsView({ view }: { view: WebFetchActionView }) {
   return (
-    <div className="space-y-1.5 text-[11px]" data-testid="web-fetch-details">
+    <div className="space-y-1.5 text-[0.6875rem]" data-testid="web-fetch-details">
       {view.url ? (
         <div className="flex items-center justify-between gap-2">
           <a
             href={view.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-[10px] text-agent-muted-foreground hover:text-agent-foreground hover:underline"
+            className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-[0.625rem] text-agent-muted-foreground hover:text-agent-foreground hover:underline"
           >
             <span className="truncate">{view.url}</span>
             <LuExternalLink className="h-3 w-3 shrink-0" />
           </a>
-          <span className="shrink-0 font-mono text-[10px] text-agent-muted-foreground">
+          <span className="shrink-0 font-mono text-[0.625rem] text-agent-muted-foreground">
             {[view.status ? String(view.status) : null, view.sizeLabel]
               .filter(Boolean)
               .join(' · ')}
@@ -618,7 +618,7 @@ export function WebFetchDetailsView({ view }: { view: WebFetchActionView }) {
 
 export function TodoChecklistView({ view }: { view: TodoWriteActionView }) {
   return (
-    <ul className="space-y-1 text-[11px]" data-testid="todo-checklist">
+    <ul className="space-y-1 text-[0.6875rem]" data-testid="todo-checklist">
       {view.items.map((item) => {
         const isDone = item.status === 'completed';
         const isActive = item.status === 'in_progress';
@@ -654,9 +654,9 @@ export function TodoChecklistView({ view }: { view: TodoWriteActionView }) {
 
 export function MemoryDetailsView({ view }: { view: MemoryActionView }) {
   return (
-    <div className="space-y-1 text-[11px]" data-testid="memory-details">
+    <div className="space-y-1 text-[0.6875rem]" data-testid="memory-details">
       {view.scope ? (
-        <div className="font-mono text-[10px] text-agent-muted-foreground">
+        <div className="font-mono text-[0.625rem] text-agent-muted-foreground">
           scope: {view.scope}
         </div>
       ) : null}

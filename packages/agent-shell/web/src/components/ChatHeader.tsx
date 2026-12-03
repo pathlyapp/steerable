@@ -434,7 +434,7 @@ export function ChatHeader({
         </span>
         {forkedFrom ? (
           <span
-            className="inline-flex min-w-0 items-center gap-1 text-[10px] text-agent-muted-foreground"
+            className="inline-flex min-w-0 items-center gap-1 text-[0.625rem] text-agent-muted-foreground"
             data-testid="chat-fork-source"
           >
             <span className="min-w-0 truncate">
@@ -602,7 +602,7 @@ function ChatActionsMenu({
       />
       {forkError ? (
         <p
-          className="px-3 pb-1 text-[10px] leading-snug text-agent-muted-foreground"
+          className="px-3 pb-1 text-[0.625rem] leading-snug text-agent-muted-foreground"
           data-testid="header-fork-error"
         >
           {forkError}
@@ -762,7 +762,7 @@ function ChatSummary({
                 ) : (
                   <LuFolder className="mt-0.5 h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
                 )}
-                <span className="min-w-0 flex-1 break-all font-mono text-[10px] leading-4">{dir}</span>
+                <span className="min-w-0 flex-1 break-all font-mono text-[0.625rem] leading-4">{dir}</span>
               </button>
             ))
           )}
@@ -797,7 +797,7 @@ function ChatSummary({
                         type="button"
                         disabled={actingId !== null}
                         onClick={() => void runWorktreeAction(task, 'merge')}
-                        className="flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-amber-700 transition-colors hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-400"
+                        className="flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[0.6875rem] text-amber-700 transition-colors hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-400"
                         title={t('Merge into main repo')}
                         aria-label={t('Merge into main repo')}
                         data-task-merge
@@ -823,7 +823,7 @@ function ChatSummary({
                   )}
                 </div>
                 {actionError[task.id] && (
-                  <div className="px-2 pb-1 text-[10px] text-red-600 dark:text-red-400">
+                  <div className="px-2 pb-1 text-[0.625rem] text-red-600 dark:text-red-400">
                     {actionError[task.id]}
                   </div>
                 )}
@@ -863,7 +863,7 @@ function ChatSummary({
                   )}
                   <span className="min-w-0 flex-1 truncate">{name}</span>
                   {deliverable && (
-                    <span className="shrink-0 text-[10px] text-agent-muted-foreground">{t('Output')}</span>
+                    <span className="shrink-0 text-[0.625rem] text-agent-muted-foreground">{t('Output')}</span>
                   )}
                 </button>
                 {allowOpenPath && (
@@ -900,7 +900,7 @@ function ChatSummary({
 
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
-    <div className="px-2 pb-0.5 pt-1 text-[10px] font-medium uppercase tracking-wide text-agent-muted-foreground/70">
+    <div className="px-2 pb-0.5 pt-1 text-[0.625rem] font-medium uppercase tracking-wide text-agent-muted-foreground/70">
       {children}
     </div>
   );

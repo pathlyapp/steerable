@@ -326,14 +326,14 @@ export function SessionOrchestrationFlow({
                         <div className="flex items-center justify-between gap-1 border-b border-agent-border/40 pb-1.5">
                           <div className="flex items-center gap-1 min-w-0 flex-1">
                             <FlowNodeStatusIcon status={node.status} />
-                            <span className="font-semibold text-agent-foreground text-[11px] truncate whitespace-nowrap">
+                            <span className="font-semibold text-agent-foreground text-[0.6875rem] truncate whitespace-nowrap">
                               {t('Branch #{index}', { index: index + 1 })}
                             </span>
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
                             <span
-                              className={`shrink-0 whitespace-nowrap rounded-full border px-1.5 py-0.2 text-[10px] font-medium leading-tight ${
+                              className={`shrink-0 whitespace-nowrap rounded-full border px-1.5 py-0.2 text-[0.625rem] font-medium leading-tight ${
                                 done
                                   ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                   : active
@@ -357,7 +357,7 @@ export function SessionOrchestrationFlow({
                                     title: node.task || t('Subagent run'),
                                   })
                                 }
-                                className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 rounded px-1 text-[10px] text-agent-muted-foreground hover:bg-agent-muted hover:text-agent-foreground"
+                                className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 rounded px-1 text-[0.625rem] text-agent-muted-foreground hover:bg-agent-muted hover:text-agent-foreground"
                                 title={t('View process')}
                               >
                                 <LuExternalLink className="h-2.5 w-2.5 shrink-0" />
@@ -370,7 +370,7 @@ export function SessionOrchestrationFlow({
                         {/* 任务内容 (Todo 项文本) */}
                         <div className="mt-1.5 leading-relaxed">
                           <p
-                            className={`line-clamp-3 text-[11px] ${
+                            className={`line-clamp-3 text-[0.6875rem] ${
                               done
                                 ? 'text-agent-foreground/90 font-medium'
                                 : active
@@ -385,7 +385,7 @@ export function SessionOrchestrationFlow({
 
                         {/* 追加指令 (Steer) */}
                         {node.steers.length > 0 ? (
-                          <div className="mt-1.5 space-y-0.5 rounded border border-amber-800/20 bg-amber-100 px-1.5 py-1 text-[10px] text-amber-950">
+                          <div className="mt-1.5 space-y-0.5 rounded border border-amber-800/20 bg-amber-100 px-1.5 py-1 text-[0.625rem] text-amber-950">
                             {node.steers.map((s, sIdx) => (
                               <div key={sIdx} className="flex items-start gap-1">
                                 <LuMessageSquare className="mt-0.5 h-2.5 w-2.5 shrink-0 text-amber-900" />
@@ -398,8 +398,8 @@ export function SessionOrchestrationFlow({
 
                       {/* 底部产出结果 (Answer 绿色结果徽章) */}
                       {node.answer ? (
-                        <div className="mt-2 rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 text-[11px]">
-                          <div className="flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 text-[10px]">
+                        <div className="mt-2 rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 text-[0.6875rem]">
+                          <div className="flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 text-[0.625rem]">
                             <LuCheck className="h-3 w-3" />
                             <span>{t('Conclusion:')}</span>
                             <span className="font-mono text-emerald-950 dark:text-emerald-50 truncate">
@@ -408,7 +408,7 @@ export function SessionOrchestrationFlow({
                           </div>
                         </div>
                       ) : node.error ? (
-                        <div className="mt-2 rounded bg-agent-destructive/10 px-1.5 py-1 text-[10px] text-agent-destructive truncate">
+                        <div className="mt-2 rounded bg-agent-destructive/10 px-1.5 py-1 text-[0.625rem] text-agent-destructive truncate">
                           {t('Failed: {error}', { error: node.error })}
                         </div>
                       ) : null}
@@ -433,7 +433,7 @@ export function SessionOrchestrationFlow({
           }
         }}
         className={[
-          'flex h-6 max-w-[260px] sm:max-w-[340px] items-center gap-1.5 rounded-full px-2 text-left text-[11px] transition-all duration-200 select-none shadow-2xs',
+          'flex h-6 max-w-[260px] sm:max-w-[340px] items-center gap-1.5 rounded-full px-2 text-left text-[0.6875rem] transition-all duration-200 select-none shadow-2xs',
           isAllCompleted
             ? 'border border-emerald-500/25 bg-emerald-500/[0.04] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/[0.08]'
             : hasActive
@@ -462,7 +462,7 @@ export function SessionOrchestrationFlow({
 
         {summaryCopy ? (
           <span
-            className={`shrink-0 rounded-full px-1.5 py-0.2 text-[10px] font-medium ${
+            className={`shrink-0 rounded-full px-1.5 py-0.2 text-[0.625rem] font-medium ${
               isAllCompleted
                 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                 : hasActive
@@ -495,13 +495,13 @@ export function SessionOrchestrationFlow({
             <div className="flex items-center gap-1.5 text-xs font-semibold text-agent-foreground">
               <LuGitFork className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
               <span>{t('Multi-agent flow')}</span>
-              <span className="rounded-full bg-violet-500/10 px-1.5 py-0.2 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+              <span className="rounded-full bg-violet-500/10 px-1.5 py-0.2 text-[0.625rem] font-medium text-violet-700 dark:text-violet-300">
                 Fork-Join
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <span
-                className={`rounded-full px-1.5 py-0.2 text-[10px] font-medium ${
+                className={`rounded-full px-1.5 py-0.2 text-[0.625rem] font-medium ${
                   isAllCompleted
                     ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                     : hasActive
@@ -529,7 +529,7 @@ export function SessionOrchestrationFlow({
               <div className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-3.5 py-1 text-xs font-semibold text-violet-800 dark:text-violet-200 shadow-2xs">
                 <LuBot className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
                 <span>{t('Goal dispatch (Fork)')}</span>
-                <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+                <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-[0.625rem] font-medium text-violet-700 dark:text-violet-300">
                   {t('{count} parallel branches', { count: nodes.length })}
                 </span>
               </div>
@@ -543,7 +543,7 @@ export function SessionOrchestrationFlow({
                   <div key={`layer-${layerIndex}`} className="space-y-1.5">
                     {layers.length > 1 ? (
                       // 只有多层时才标层级：单层加个「深度 1」只是噪音。
-                      <div className="flex items-center gap-1.5 text-[10px] font-medium text-agent-muted-foreground">
+                      <div className="flex items-center gap-1.5 text-[0.625rem] font-medium text-agent-muted-foreground">
                         <span className="h-px flex-1 bg-agent-border/60" />
                         <span>
                           {t('Depth {n}', {
@@ -581,7 +581,7 @@ export function SessionOrchestrationFlow({
               >
                 <LuCircleCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>{t('Result merge (Join)')}</span>
-                <span className="text-[10px] opacity-80">
+                <span className="text-[0.625rem] opacity-80">
                   {isAllCompleted
                     ? t('All branches merged and answered')
                     : hasActive

@@ -58,7 +58,7 @@ export const AnalysisDocumentCard: React.FC<AnalysisDocumentCardProps> = ({
           <BookIcon size={14} className="text-[var(--agent-muted-foreground,#4b5563)]" />
           <h3 className="text-sm font-medium">{payload.title || '分析报告'}</h3>
           {payload.modelId && (
-            <span className="ml-auto rounded-full bg-[var(--agent-muted,#f3f4f6)] px-2 py-0.5 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
+            <span className="ml-auto rounded-full bg-[var(--agent-muted,#f3f4f6)] px-2 py-0.5 text-[0.625rem] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
               {payload.modelId}
             </span>
           )}

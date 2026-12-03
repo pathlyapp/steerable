@@ -79,12 +79,12 @@ export function OrchestrationPlanCard(props: OrchestrationPlanCardProps) {
           <span className="text-sm font-semibold text-agent-foreground">
             {title}
           </span>
-          <span className="rounded-full border border-agent-border px-2 py-0.5 text-[10px] uppercase tracking-wide text-agent-muted-foreground">
+          <span className="rounded-full border border-agent-border px-2 py-0.5 text-[0.625rem] uppercase tracking-wide text-agent-muted-foreground">
             {summary.done}/{summary.total}
           </span>
         </div>
         {summary.errored > 0 ? (
-          <span className="text-[11px] font-medium text-agent-destructive">
+          <span className="text-[0.6875rem] font-medium text-agent-destructive">
             {summary.errored} error{summary.errored === 1 ? '' : 's'}
           </span>
         ) : null}
@@ -133,7 +133,7 @@ export function OrchestrationPlanCard(props: OrchestrationPlanCardProps) {
                       {step.title}
                     </span>
                     {step.kind ? (
-                      <span className="shrink-0 rounded-full border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-agent-muted-foreground">
+                      <span className="shrink-0 rounded-full border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wide text-agent-muted-foreground">
                         {step.kind}
                       </span>
                     ) : null}
@@ -145,7 +145,7 @@ export function OrchestrationPlanCard(props: OrchestrationPlanCardProps) {
                   ) : null}
                 </div>
                 {step.finishedAt ? (
-                  <span className="shrink-0 text-[10px] text-agent-muted-foreground">
+                  <span className="shrink-0 text-[0.625rem] text-agent-muted-foreground">
                     {step.finishedAt}
                   </span>
                 ) : null}

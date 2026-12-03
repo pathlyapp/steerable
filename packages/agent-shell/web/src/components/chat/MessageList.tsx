@@ -226,7 +226,7 @@ function CompactionSummaryDivider({ content }: { content: string }) {
     : content;
   return (
     <div data-testid="compaction-divider" className="my-2">
-      <div className="flex items-center gap-2 text-[11px] text-agent-muted-foreground">
+      <div className="flex items-center gap-2 text-[0.6875rem] text-agent-muted-foreground">
         <div className="h-px flex-1 bg-agent-border/60" />
         <button
           type="button"
@@ -789,7 +789,7 @@ export function MessageList({
                 className="mx-auto w-full max-w-3xl"
                 data-testid="child-action-error"
               >
-                <div className="flex items-start justify-between gap-2 rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 px-2.5 py-1.5 text-[11px] text-agent-destructive">
+                <div className="flex items-start justify-between gap-2 rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 px-2.5 py-1.5 text-[0.6875rem] text-agent-destructive">
                   <span className="min-w-0 break-words">{childActionError}</span>
                   {onDismissChildActionError ? (
                     <button

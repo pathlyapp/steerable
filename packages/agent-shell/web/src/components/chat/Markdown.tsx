@@ -136,7 +136,7 @@ const components: Components = {
   // ── Tables ───────────────────────────────────────────────────────────
   table: (props: ComponentPropsWithoutRef<'table'>) => (
     <div className="my-2 w-full overflow-x-auto rounded-lg border border-agent-border">
-      <table {...props} className="w-full min-w-max border-collapse text-[12px]" />
+      <table {...props} className="w-full min-w-max border-collapse text-[0.75rem]" />
     </div>
   ),
   thead: (props: ComponentPropsWithoutRef<'thead'>) => (
@@ -168,7 +168,7 @@ const components: Components = {
     return (
       <pre
         {...props}
-        className="my-1.5 overflow-x-auto rounded-md border border-agent-border bg-agent-muted/60 p-2 text-[12px] leading-relaxed text-agent-foreground"
+        className="my-1.5 overflow-x-auto rounded-md border border-agent-border bg-agent-muted/60 p-2 text-[0.75rem] leading-relaxed text-agent-foreground"
       />
     );
   },
@@ -197,7 +197,7 @@ function renderCode(chatId: string | null): Components['code'] {
     const isBlock = typeof className === 'string' && className.startsWith('language-');
     if (isBlock) {
       return (
-        <code {...rest} className={`${className} font-mono text-[12px]`}>
+        <code {...rest} className={`${className} font-mono text-[0.75rem]`}>
           {children}
         </code>
       );
@@ -312,7 +312,7 @@ function renderTextWithMentions(
               className="inline-flex items-center gap-1.5 mx-0.5 px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400 border border-indigo-500/20 font-medium text-xs select-all align-middle"
             >
               <span
-                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white"
+                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[0.5rem] font-semibold text-white"
                 style={{ backgroundColor: agent.color || '#7c3aed' }}
               >
                 {agent.name.trim()[0]?.toUpperCase() ?? 'A'}

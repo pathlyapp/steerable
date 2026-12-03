@@ -57,7 +57,7 @@ export function MemorySaveNoticeBar({
     return (
       <div
         data-testid="memory-notice-withdrawn"
-        className="mt-1.5 flex items-center gap-2 text-[11px] text-agent-muted-foreground"
+        className="mt-1.5 flex items-center gap-2 text-[0.6875rem] text-agent-muted-foreground"
       >
         <span>{t('Withdrawn from memory and blocked from re-learning.')}</span>
       </div>
@@ -72,7 +72,7 @@ export function MemorySaveNoticeBar({
   return (
     <div
       data-testid="memory-save-notice-bar"
-      className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-agent-muted-foreground"
+      className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.6875rem] text-agent-muted-foreground"
     >
       <span>{summary ? `${label}:` : label}</span>
       {summary ? (

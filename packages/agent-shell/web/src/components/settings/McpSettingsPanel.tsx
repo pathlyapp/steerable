@@ -293,10 +293,10 @@ export function McpSettingsPanel() {
           placeholder={'{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/"]\n    }\n  }\n}'}
           rows={5}
           disabled={mcpImporting}
-          className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+          className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
         />
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[10px] text-agent-muted-foreground">
+          <p className="text-[0.625rem] text-agent-muted-foreground">
             {t('Same mcpServers format as Claude Desktop / Cursor. You can paste the whole block.')}
           </p>
           <button
@@ -313,7 +313,7 @@ export function McpSettingsPanel() {
           </button>
         </div>
         {mcpImportStatus && (
-          <p className="text-[10px] text-agent-muted-foreground bg-agent-muted/10 px-2 py-1 rounded border border-agent-border/20">
+          <p className="text-[0.625rem] text-agent-muted-foreground bg-agent-muted/10 px-2 py-1 rounded border border-agent-border/20">
             {mcpImportStatus}
           </p>
         )}
@@ -368,7 +368,7 @@ export function McpSettingsPanel() {
                 onChange={(e) => setMcpFormArgs(e.target.value)}
                 placeholder={t('Arguments (one per line)')}
                 rows={3}
-                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
               />
               <textarea
                 value={mcpFormEnv}
@@ -379,7 +379,7 @@ export function McpSettingsPanel() {
                     : t('Environment variables (one KEY=VALUE per line)')
                 }
                 rows={2}
-                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
               />
               <input
                 type="text"
@@ -400,14 +400,14 @@ export function McpSettingsPanel() {
                     : t('Plain headers (one Header=Value per line)')
                 }
                 rows={2}
-                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
               />
               <textarea
                 value={mcpFormHeadersFromEnv}
                 onChange={(e) => setMcpFormHeadersFromEnv(e.target.value)}
                 placeholder={t('Headers from environment variables (one Header=ENV_NAME per line)')}
                 rows={2}
-                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                className="w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2 font-mono text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
               />
               <input
                 type="text"
@@ -487,7 +487,7 @@ export function McpSettingsPanel() {
                       {server.name}
                     </span>
                     <span
-                      className={`px-1 py-0.2 rounded text-[9px] font-medium flex-shrink-0 scale-95 origin-left ${
+                      className={`px-1 py-0.2 rounded text-[0.5625rem] font-medium flex-shrink-0 scale-95 origin-left ${
                         server.enabled
                           ? 'bg-green-500/10 text-green-600'
                           : 'bg-agent-muted text-agent-muted-foreground'
@@ -496,23 +496,23 @@ export function McpSettingsPanel() {
                       {server.enabled ? t('Enabled') : t('Disabled')}
                     </span>
                     {server.enabled && server.toolCount > 0 && (
-                      <span className="px-1 py-0.2 rounded bg-agent-muted text-[9px] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left">
+                      <span className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left">
                         {t('{count} tools', { count: server.toolCount })}
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-agent-muted-foreground font-mono truncate">
+                  <p className="text-[0.6875rem] text-agent-muted-foreground font-mono truncate">
                     {server.transport === 'streamable-http'
                       ? server.url
                       : `${server.command ?? ''} ${(server.args ?? []).join(' ')}`}
                   </p>
                   {server.lastError && (
-                    <p className="text-[10px] text-agent-destructive line-clamp-2">
+                    <p className="text-[0.625rem] text-agent-destructive line-clamp-2">
                       {t('Connection failed: {error}', { error: server.lastError })}
                     </p>
                   )}
                   {!server.lastError && server.toolsPreview.length > 0 && (
-                    <p className="text-[10px] text-agent-muted-foreground/80 line-clamp-1">
+                    <p className="text-[0.625rem] text-agent-muted-foreground/80 line-clamp-1">
                       {t('Tools: {names}', { names: server.toolsPreview.join(t(', ')) })}
                       {server.toolCount > server.toolsPreview.length ? ' …' : ''}
                     </p>
@@ -571,7 +571,7 @@ export function McpSettingsPanel() {
           </div>
         )}
       </div>
-      <p className="text-[10px] text-agent-muted-foreground">
+      <p className="text-[0.625rem] text-agent-muted-foreground">
         {t(
           'Supports stdio and Streamable HTTP. Enter secrets as environment variable names, not in plain headers. Tools from enabled servers reach the assistant through tool_search.',
         )}

@@ -127,7 +127,7 @@ export function WebSearchSettingsPanel() {
                   }`}
                 >
                   <div className="text-xs font-medium text-agent-foreground">{t(opt.label)}</div>
-                  <div className="mt-0.5 text-[11px] text-agent-muted-foreground">
+                  <div className="mt-0.5 text-[0.6875rem] text-agent-muted-foreground">
                     {t(opt.hint)}
                   </div>
                 </button>

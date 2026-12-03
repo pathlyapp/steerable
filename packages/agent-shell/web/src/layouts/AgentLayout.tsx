@@ -109,7 +109,7 @@ export type { RightPanelMap, RightPanelTabs };
  */
 const SIDEBAR_WIDTH_KEY = 'deeppath.agent.sidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'deeppath.agent.sidebarCollapsed';
-const DEFAULT_SIDEBAR_WIDTH = 224;
+const DEFAULT_SIDEBAR_WIDTH = 244;
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 420;
 
@@ -1001,7 +1001,7 @@ function AgentLayoutContent() {
         <>
           <div
             className="hidden h-full flex-shrink-0 select-none sm:block"
-            style={{ width: Math.max(sidebarWidth, 224) }}
+            style={{ width: Math.max(sidebarWidth, DEFAULT_SIDEBAR_WIDTH) }}
           >
             <SettingsSidebar
               entries={settingsEntries}

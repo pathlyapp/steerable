@@ -204,7 +204,7 @@ export function TaskPanelModal({
                     </button>
                     {task.worktreeBranch && (
                       <span
-                        className="flex shrink-0 items-center gap-1 rounded bg-agent-foreground/5 px-1.5 py-0.5 font-mono text-[10px] text-agent-muted-foreground"
+                        className="flex shrink-0 items-center gap-1 rounded bg-agent-foreground/5 px-1.5 py-0.5 font-mono text-[0.625rem] text-agent-muted-foreground"
                         title={task.worktreePath ?? undefined}
                       >
                         <LuGitBranch className="h-3 w-3" />
@@ -231,7 +231,7 @@ export function TaskPanelModal({
                     </button>
                   </div>
 
-                  <div className="mt-1 pl-5 text-[10px] text-agent-muted-foreground/80">
+                  <div className="mt-1 pl-5 text-[0.625rem] text-agent-muted-foreground/80">
                     {task.status === 'running'
                       ? t('In progress')
                       : task.status === 'blocked'
@@ -271,7 +271,7 @@ export function TaskPanelModal({
                             type="button"
                             disabled={actingId !== null}
                             onClick={() => void runAction(task, 'merge')}
-                            className="flex items-center gap-1 rounded bg-agent-foreground/10 px-2 py-1 text-[11px] font-medium text-agent-foreground transition-colors hover:bg-agent-foreground/15 disabled:opacity-50"
+                            className="flex items-center gap-1 rounded bg-agent-foreground/10 px-2 py-1 text-[0.6875rem] font-medium text-agent-foreground transition-colors hover:bg-agent-foreground/15 disabled:opacity-50"
                             data-task-merge
                           >
                             {acting ? (
@@ -285,7 +285,7 @@ export function TaskPanelModal({
                             type="button"
                             disabled={actingId !== null}
                             onClick={() => void runAction(task, 'discard')}
-                            className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-agent-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50 dark:hover:text-red-400"
+                            className="flex items-center gap-1 rounded px-2 py-1 text-[0.6875rem] text-agent-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50 dark:hover:text-red-400"
                             data-task-discard
                           >
                             <LuTrash2 className="h-3 w-3" />
@@ -306,7 +306,7 @@ export function TaskPanelModal({
           )}
         </div>
 
-        <div className="border-t border-agent-border px-3 py-1.5 text-[10px] text-agent-muted-foreground/80">
+        <div className="border-t border-agent-border px-3 py-1.5 text-[0.625rem] text-agent-muted-foreground/80">
           {t(
             'Background agents run tasks on their own. Click a task name to see its reasoning on the right. Press Esc to close.',
           )}

@@ -352,12 +352,12 @@ export const ChatPanelInput = forwardRef<ChatPanelInputHandle, ChatPanelInputPro
             <div className="flex items-center gap-1">{toolbarLeft}</div>
             <div className="flex items-center gap-3">
               {toolbarRight}
-              <div className="hidden text-[11px] text-agent-muted-foreground/80 sm:block">
-                <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
+              <div className="hidden text-[0.6875rem] text-agent-muted-foreground/80 sm:block">
+                <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[0.625rem]">
                   {MOD_LABEL}
                 </kbd>
                 <span className="mx-0.5">+</span>
-                <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
+                <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[0.625rem]">
                   {isStreaming ? '.' : 'Enter'}
                 </kbd>
               </div>
@@ -490,7 +490,7 @@ function ChatPanelStreamingStatus(props: ChatPanelStreamingStatusProps) {
       </span>
       <span>{text}</span>
       {round > 1 ? (
-        <span className="rounded-full border border-agent-border bg-agent-muted/40 px-1.5 py-[1px] font-mono text-[10px] text-agent-muted-foreground">
+        <span className="rounded-full border border-agent-border bg-agent-muted/40 px-1.5 py-[1px] font-mono text-[0.625rem] text-agent-muted-foreground">
           round {round}
         </span>
       ) : null}
