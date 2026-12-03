@@ -30,6 +30,7 @@ import type {
   TaskRecord,
 } from '../../src/storage/index.js';
 import type { LocalBackendBroadcast } from '../../src/local-backend/router.js';
+import { normalizeLlmSettingsDocument } from '../../src/storage/llm-settings.js';
 
 // ---------------------------------------------------------------------------
 // 内存 FakeLocalStore：语义镜像 src/storage/index.ts 的 SQL 实现
@@ -414,6 +415,17 @@ class FakeLocalStore {
     return this.state.llmSettings;
   }
 
+  async getLlmSettingsDocument() {
+    if (!this.state.llmSettings) return null;
+    return normalizeLlmSettingsDocument(this.state.llmSettings);
+  }
+
+  async setLlmSettingsDocument(document: unknown) {
+    const saved = normalizeLlmSettingsDocument(document);
+    this.state.llmSettings = saved as unknown as Record<string, unknown>;
+    return saved;
+  }
+
   async getInsightsSettings(): Promise<FakeStoreState['insights']> {
     return this.state.insights;
   }
@@ -571,6 +583,9 @@ vi.mock('../../src/llm/index.js', () => ({
   llmService: {
     getSettings: () => h.llmSettings,
     setSettings: h.setSettings,
+    initialize: (settings: Record<string, unknown>) => {
+      h.llmSettings = { ...h.llmSettings, ...settings };
+    },
   },
   getSidecarSupervisor: () => h.supervisor,
   whenSidecarSupervisor: async () => h.pendingSupervisor,

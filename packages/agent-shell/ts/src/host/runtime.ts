@@ -190,11 +190,8 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
   // 恢复设置界面里配置的"命令默认超时"（保存时由 local-backend router 即时
   // 生效，这里负责进程重启后的恢复）。
   {
-    const persistedLlmSettings = await defaultStore.getLlmSettings();
+    const persistedLlmSettings = await defaultStore.getLlmSettings(isProductLlmLocked());
     const runtimeLlmSettings = resolveRuntimeLlmSettings(persistedLlmSettings);
-    if (isProductLlmLocked()) {
-      await defaultStore.setLlmSettings(runtimeLlmSettings);
-    }
     setDefaultExecTimeoutMs(
       runtimeLlmSettings.execTimeoutSeconds
         ? runtimeLlmSettings.execTimeoutSeconds * 1000

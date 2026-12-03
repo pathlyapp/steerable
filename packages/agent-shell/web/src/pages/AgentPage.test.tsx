@@ -100,6 +100,36 @@ vi.mock('@/lib/local-api', () => ({
   LLM_SETTINGS_CHANGED_EVENT: 'steerable:llm-settings-changed',
   getLlmModels: (draft?: unknown) => getLlmModels(draft),
   getLlmSettings: () => getLlmSettings(),
+  setLlmSettingsDocument: async (document: {
+    defaultConnectionId: string;
+    connections: Array<Record<string, unknown> & { id: string }>;
+    systemPrompt?: string;
+    execTimeoutSeconds?: number;
+  }) => {
+    const connection = document.connections.find((item) => item.id === document.defaultConnectionId)
+      ?? document.connections[document.connections.length - 1];
+    await setLlmSettings({
+      ...connection,
+      systemPrompt: document.systemPrompt,
+      execTimeoutSeconds: document.execTimeoutSeconds,
+    });
+    return document;
+  },
+  getLlmSettingsDocument: async () => {
+    const settings = await getLlmSettings();
+    return {
+      defaultConnectionId: 'demo',
+      connections: [{
+        id: 'demo',
+        enabled: true,
+        provider: settings.provider ?? 'openai-compat',
+        vendorId: settings.vendorId,
+        model: settings.model,
+        baseUrl: settings.baseUrl,
+        apiKey: settings.apiKey,
+      }],
+    };
+  },
   setLlmSettings: (s: unknown) => setLlmSettings(s),
   getLlmCredential: () => getLlmCredential(),
   getCompatFlags: vi.fn(async () => ({ flags: [] })),
@@ -495,7 +525,7 @@ describe('AgentPage 落地页（EmptyChatGate）', () => {
     expect(screen.getByTestId('llm-intercept-notice').textContent).toContain(
       'your message will be sent automatically',
     );
-    expect(screen.getByTestId('llm-advanced-disclosure')).toBeTruthy();
+    expect(await screen.findByTestId('llm-advanced-disclosure')).toBeTruthy();
 
     // 未填 Key 直接点保存：留在弹窗并给出提示，不误发必败请求
     fireEvent.click(await screen.findByTestId('llm-settings-save'));
@@ -587,9 +617,7 @@ describe('AgentPage 落地页（EmptyChatGate）', () => {
     // 再次发送并保存密钥：自动续发本轮消息
     pressEnter();
     expect(await screen.findByTestId('llm-settings-dialog')).toBeTruthy();
-    const keyInput = document.querySelector<HTMLInputElement>(
-      '[data-settings-field="llm-api-key"]',
-    )!;
+    const keyInput = await screen.findByLabelText('API Key');
     fireEvent.change(keyInput, { target: { value: 'sk-session-key' } });
     fireEvent.keyDown(keyInput, { key: 'Enter' });
 

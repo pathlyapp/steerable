@@ -35,8 +35,9 @@ export interface UseLlmCredentialStatusResult {
   refresh: () => Promise<LlmCredentialStatus | null>;
 }
 
-export function useLlmCredentialStatus(enabled: boolean): UseLlmCredentialStatusResult {
-  const [status, setStatus] = useState<LlmCredentialStatus | null>(null);
+export function useLlmCredentialStatus(enabled: boolean, connectionId?: string): UseLlmCredentialStatusResult {
+  const [probe, setProbe] = useState<{ connectionId?: string; status: LlmCredentialStatus } | null>(null);
+  const status = enabled && probe?.connectionId === connectionId ? probe?.status ?? null : null;
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -49,28 +50,28 @@ export function useLlmCredentialStatus(enabled: boolean): UseLlmCredentialStatus
 
   const refresh = useCallback(async (): Promise<LlmCredentialStatus | null> => {
     if (!enabled || typeof getLlmCredential !== 'function') {
-      if (mountedRef.current) setStatus(null);
+      if (mountedRef.current) setProbe(null);
       return null;
     }
     const reqId = ++requestIdRef.current;
     try {
-      const next = await getLlmCredential();
+      const next = await getLlmCredential(connectionId);
       const normalized = next ?? null;
       if (mountedRef.current && reqId === requestIdRef.current) {
-        setStatus(normalized);
+        setProbe(normalized ? { connectionId, status: normalized } : null);
       }
       return normalized;
     } catch {
       if (mountedRef.current && reqId === requestIdRef.current) {
-        setStatus(null);
+        setProbe(null);
       }
       return null;
     }
-  }, [enabled]);
+  }, [enabled, connectionId]);
 
   useEffect(() => {
     if (!enabled) {
-      setStatus(null);
+      setProbe(null);
       return;
     }
     void refresh();
@@ -80,6 +81,7 @@ export function useLlmCredentialStatus(enabled: boolean): UseLlmCredentialStatus
     window.addEventListener('focus', onRefresh);
     window.addEventListener(SETTINGS_EVENT, onRefresh);
     return () => {
+      ++requestIdRef.current;
       window.removeEventListener('focus', onRefresh);
       window.removeEventListener(SETTINGS_EVENT, onRefresh);
     };

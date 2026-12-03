@@ -16,6 +16,7 @@ vi.mock('@/lib/local-api', () => ({
   LLM_SETTINGS_CHANGED_EVENT: 'steerable:llm-settings-changed',
   getLlmModels: () => getLlmModels(),
   getLlmSettings: () => getLlmSettings(),
+  getLlmSettingsDocument: undefined,
 }));
 
 const { ModelPicker } = await import('./ModelPicker');

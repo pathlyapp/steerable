@@ -76,12 +76,12 @@ import {
 import { getBrand } from '../brand.js';
 import { recordInsightEvent, recordInsightTurn, recordInsightProfile } from '../insights/record.js';
 import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle } from '../insights/flush.js';
-import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey } from '../storage/llm-settings.js';
+import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, factoryLlmSettingsDocument, normalizeLlmSettingsDocument, resolveConnectionSettings } from '../storage/llm-settings.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
 import { ensureCodeScratchDir } from '../code-scratch.js';
 import { listChatGrantedDirectories } from './session-directory-grants.js';
-import { allowEgressForBaseUrl, getActiveEgressBroker, getEgressPosture } from '../sidecar/egress-proxy.js';
+import { allowEgressForBaseUrl, egressBrokerOwnsCredential, getActiveEgressBroker, getEgressPosture } from '../sidecar/egress-proxy.js';
 import { buildExecSandbox, parseExecPolicy } from '../sidecar/exec-sandbox.js';
 import { storedAskResult, type ResolvedAsk } from '../sidecar/reverse-ask-user.js';
 import { clampExecPolicy } from '../host-tools.js';
@@ -668,6 +668,15 @@ function forkTitle(source: string, requestedLocale: unknown): string {
     ? requestedLocale
     : getLocale();
   return tFor(locale, '{title} (fork)', { title });
+}
+
+function sameSettingsHost(left: string | undefined, right: string | undefined): boolean {
+  if (!left || !right) return false;
+  try {
+    return new URL(left).host === new URL(right).host;
+  } catch {
+    return left === right;
+  }
 }
 
 export class LocalBackendRouter {
@@ -2779,12 +2788,17 @@ export class LocalBackendRouter {
     // Bearer、Anthropic x-api-key、Google x-goog-api-key），再与 models.dev
     // 能力表 join。refresh=1 绕过 60s 缓存。凭证随设置显式下发。
     if (method === 'GET' && pathname === '/api/v2/llm/models') {
-      const settings = withResolvedApiKey(llmService.getSettings());
+      const connectionId = url.searchParams.get('connectionId') || undefined;
+      const settings = await this.settingsForConnection(connectionId);
+      const hasDraftBase = url.searchParams.has('baseUrl');
+      const hasDraftKey = url.searchParams.has('apiKey');
       const draftBase = url.searchParams.get('baseUrl');
       const draftKey = url.searchParams.get('apiKey');
       const provider = sanitizeLlmProvider(url.searchParams.get('provider') || settings.provider);
-      const baseUrl = listingBaseUrl(provider, draftBase || settings.baseUrl);
-      const apiKey = draftKey != null ? draftKey : settings.apiKey;
+      const baseUrl = listingBaseUrl(provider, (hasDraftBase ? draftBase || undefined : undefined) || settings.baseUrl);
+      // 表单正在验一个还没保存的地址时，不能把另一条连接的 Key 带过去。
+      const draftHostDiffers = hasDraftBase && !sameSettingsHost(draftBase || undefined, settings.baseUrl);
+      const apiKey = hasDraftKey ? (draftKey || undefined) : (draftHostDiffers ? undefined : settings.apiKey);
       const refresh = url.searchParams.get('refresh') === '1';
       try {
         const wire = sidecarWireProvider(provider);
@@ -2994,7 +3008,8 @@ export class LocalBackendRouter {
     // first-run page and the CLI preflight both read this rather than
     // inspecting the settings object themselves.
     if (method === 'GET' && pathname === '/api/v2/llm/credential') {
-      const settings = resolveRuntimeLlmSettings(await this.store.getLlmSettings());
+      const connectionId = url.searchParams.get('connectionId') || undefined;
+      const settings = await this.settingsForConnection(connectionId);
       const resolved = resolveApiKey(settings, process.env);
       return {
         status: 200,
@@ -3056,6 +3071,30 @@ export class LocalBackendRouter {
           status: 200,
           data: saved,
         };
+      }
+    }
+
+    if (pathname === '/api/v2/local-settings/llm/connections') {
+      if (method === 'GET') {
+        return {
+          status: 200,
+          data: await this.store.getLlmSettingsDocument() ?? factoryLlmSettingsDocument(),
+        };
+      }
+      if (method === 'POST') {
+        if (isProductLlmLocked()) {
+          return { status: 403, data: { error: 'LLM settings are product-locked' } };
+        }
+        const payload = this.toRecord(request.body);
+        if (!Array.isArray(payload.connections) || payload.connections.length === 0) {
+          return { status: 400, data: { error: 'connections required' } };
+        }
+        const saved = await this.store.setLlmSettingsDocument(normalizeLlmSettingsDocument(payload));
+        const flat = resolveConnectionSettings(saved);
+        llmService.initialize(flat, this.store);
+        setDefaultExecTimeoutMs(flat.execTimeoutSeconds ? flat.execTimeoutSeconds * 1000 : null);
+        await allowEgressForBaseUrl(flat.baseUrl);
+        return { status: 200, data: saved };
       }
     }
 
@@ -5139,6 +5178,37 @@ export class LocalBackendRouter {
     return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   }
 
+  /** 扁平设置。指定连接时用那一条；锁定产品忽略连接列表。 */
+  private async settingsForConnection(connectionId?: string) {
+    if (!connectionId || isProductLlmLocked()) {
+      return resolveRuntimeLlmSettings(await this.store.getLlmSettings(isProductLlmLocked()));
+    }
+    const document = await this.store.getLlmSettingsDocument();
+    if (!document) return resolveRuntimeLlmSettings(null);
+    return withResolvedApiKey(resolveConnectionSettings(document, connectionId));
+  }
+
+  /**
+   * 一轮对话实际调用的连接。没点名、点了已关闭的，都回到默认连接。
+   * 没带 llmConnectionId 时沿用进程内缓存，避免测试里只改了缓存的回合被库里的空记录换掉。
+   */
+  private async settingsForTurn(payload: Record<string, unknown>): Promise<{
+    settings: ReturnType<typeof withResolvedApiKey>;
+    connectionId?: string;
+  }> {
+    const requested = typeof payload.llmConnectionId === 'string' ? payload.llmConnectionId.trim() : '';
+    const cached = withResolvedApiKey(llmService.getSettings());
+    if (!requested || isProductLlmLocked()) return { settings: cached };
+    const document = await this.store.getLlmSettingsDocument?.();
+    const chosen = document?.connections.find((connection) => connection.id === requested && connection.enabled);
+    if (!document || !chosen) return { settings: cached };
+    const settings = withResolvedApiKey(resolveConnectionSettings(document, chosen.id));
+    if (chosen.id !== document.defaultConnectionId && settings.baseUrl) {
+      await allowEgressForBaseUrl(settings.baseUrl);
+    }
+    return { settings, connectionId: chosen.id };
+  }
+
   /**
    * A4 CoreLoop turn: the sidecar runs the whole agent loop; this method
    * translates its wire notifications into the existing SSE contract and
@@ -5176,7 +5246,9 @@ export class LocalBackendRouter {
       return { status: 503 };
     }
 
-    const settings = withResolvedApiKey(llmService.getSettings());
+    const turnLlm = await this.settingsForTurn(payload);
+    const settings = turnLlm.settings;
+    const turnConnectionId = turnLlm.connectionId;
     const PLACEHOLDER_MODELS = new Set(['default', 'auto', '', 'undefined', 'null']);
     const rawModel = typeof payload.model === 'string' ? payload.model.trim() : '';
     const overrideModel = PLACEHOLDER_MODELS.has(rawModel) ? undefined : rawModel;
@@ -5356,14 +5428,7 @@ export class LocalBackendRouter {
           const hit =
             broker &&
             settings.provider !== 'ollama' &&
-            typeof settings.baseUrl === 'string' &&
-            (() => {
-              try {
-                return new URL(settings.baseUrl as string).hostname === broker.host;
-              } catch {
-                return false;
-              }
-            })();
+            egressBrokerOwnsCredential(settings.baseUrl, settings.apiKey);
           return hit
             ? {
                 baseUrl: (settings.baseUrl as string).replace(/^https:/, 'http:'),
@@ -5821,6 +5886,7 @@ export class LocalBackendRouter {
       ...(autoContinuations > 0 ? { autoContinuations } : {}),
       ...(turnFiles.length > 0 ? { turnFiles } : {}),
       ...(savedMemories.length > 0 ? { savedMemories } : {}),
+      ...(turnConnectionId ? { llmConnectionId: turnConnectionId } : {}),
       // R6: the turn's bill, kept on the row so a replayed message shows
       // the same figures the live turn did — the child rows only carry
       // their own slice, and the per-turn total is not derivable from

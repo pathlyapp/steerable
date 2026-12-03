@@ -136,7 +136,7 @@ export function buildSettingsNavEntries(
       id: 'llm',
       group: 'capabilities',
       label: t('Models'),
-      description: t('Configure model provider, gateway URL, API key, and advanced parameters.'),
+      description: t('Save provider connections and choose which ones appear in chat.'),
       keywords: [
         t('Local model settings'),
         t('Provider'),

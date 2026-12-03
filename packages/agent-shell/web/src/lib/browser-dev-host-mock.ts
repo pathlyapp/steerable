@@ -13,6 +13,7 @@ import type {
   LocalChatMessage,
   LocalProject,
   LlmSettings,
+  LlmSettingsDocument,
 } from './local-api';
 import { pickDefaultAgentId } from '@/brand';
 import { isDemoMode } from './demo-flag';
@@ -49,6 +50,7 @@ interface BrowserMockState {
   chats: MutableChat[];
   messagesByChatId: Record<string, MutableMessage[]>;
   llmSettings: LlmSettings;
+  connections?: LlmSettingsDocument;
   webSearchSettings: { provider: 'ddg' | 'tavily'; apiKey: string };
   telemetrySettings: { endpoint: string; privacyMode: 'metadata' | 'full'; serviceName: string };
   insightsSettings: {
@@ -749,12 +751,37 @@ async function request<T>(input: LocalBackendRequestInput): Promise<T> {
   }
 
   // ---- LLM settings / catalog / models / diagnostics ----
+  if (cleanPath === '/api/v2/local-settings/llm/connections') {
+    if (!state.connections) {
+      const { systemPrompt, execTimeoutSeconds, ...flat } = state.llmSettings;
+      state.connections = { systemPrompt, execTimeoutSeconds, defaultConnectionId: 'demo',
+        connections: [{ ...flat, id: 'demo', enabled: true }] };
+    }
+    if (method === 'POST') {
+      const next = structuredClone(input.body as LlmSettingsDocument);
+      if (!next.connections.length) throw new Error('Empty connection list');
+      const selected = next.connections.find(c => c.enabled && c.id === next.defaultConnectionId)
+        ?? next.connections.find(c => c.enabled) ?? next.connections[0];
+      selected.enabled = true;
+      next.defaultConnectionId = selected.id;
+      const { id, enabled, label, ...flat } = selected;
+      state.llmSettings = { ...flat, systemPrompt: next.systemPrompt, execTimeoutSeconds: next.execTimeoutSeconds };
+      state.connections = next;
+    }
+    return structuredClone(state.connections) as T;
+  }
   if (method === 'GET' && cleanPath === '/api/v2/local-settings/llm') {
     return state.llmSettings as T;
   }
 
   if (method === 'POST' && cleanPath === '/api/v2/local-settings/llm') {
     state.llmSettings = { ...state.llmSettings, ...(input.body as Partial<LlmSettings>) };
+    if (state.connections) {
+      const doc = state.connections;
+      const { systemPrompt, execTimeoutSeconds, ...flat } = state.llmSettings;
+      Object.assign(doc, { systemPrompt, execTimeoutSeconds });
+      doc.connections = doc.connections.map(c => c.id === doc.defaultConnectionId ? { ...c, ...flat } : c);
+    }
     return state.llmSettings as T;
   }
 

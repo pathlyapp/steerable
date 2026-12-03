@@ -6,7 +6,7 @@
  * neither works under plain Node/vitest).
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { getBrand } from '../brand.js';
 
 /**
@@ -516,4 +516,296 @@ export function sanitizePresetsChoice(input: unknown): ProviderPresetsChoice | u
     if (Object.keys(override).length > 0) out.override = override;
   }
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+// ─── 多连接信封 ─────────────────────────────────────────────────────────────
+// 库里的 `llm_settings` 从一份扁平设置改为信封。扁平 JSON 仍能读：包成一条
+// id 固定的连接，这样同一次安装在写回之前反复读取得到同一个 id。
+
+/** 从旧的单份设置包出来的那条连接。写回之前 id 保持不变。 */
+export const LEGACY_CONNECTION_ID = 'llmconn_legacy';
+
+/** 出厂信封里那条 DeepSeek 连接。 */
+export const FACTORY_CONNECTION_ID = 'llmconn_default';
+
+export interface LlmConnection {
+  id: string;
+  vendorId?: string;
+  provider: LlmProvider;
+  /** 空字符串视为没有。缺省时界面用服务商目录里的名称。 */
+  label?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  model: string;
+  temperature?: number;
+  maxTotalTokens?: number;
+  compat?: OpenAICompatOverrides;
+  presets?: ProviderPresetsChoice;
+  /** 关闭后不出现在聊天的模型选择里，也不能当默认。 */
+  enabled: boolean;
+}
+
+export interface LlmSettingsDocument {
+  systemPrompt?: string;
+  execTimeoutSeconds?: number;
+  defaultConnectionId: string;
+  connections: LlmConnection[];
+}
+
+/** 新建连接的 id。只保证唯一，改名和改 Key 都不换。 */
+export function createLlmConnectionId(): string {
+  return `llmconn_${randomBytes(9).toString('base64url')}`;
+}
+
+/** 全新安装的信封：一条启用的 DeepSeek 连接，Key 为空。 */
+export function factoryLlmSettingsDocument(): LlmSettingsDocument {
+  return {
+    systemPrompt: OPENAI_COMPAT_DEFAULTS.systemPrompt,
+    defaultConnectionId: FACTORY_CONNECTION_ID,
+    connections: [
+      {
+        id: FACTORY_CONNECTION_ID,
+        vendorId: OPENAI_COMPAT_DEFAULTS.vendorId,
+        provider: OPENAI_COMPAT_DEFAULTS.provider,
+        model: OPENAI_COMPAT_DEFAULTS.model,
+        baseUrl: OPENAI_COMPAT_DEFAULTS.baseUrl,
+        maxTotalTokens: OPENAI_COMPAT_DEFAULTS.maxTotalTokens,
+        enabled: true,
+      },
+    ],
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function optionalText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function optionalTimeout(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.floor(value);
+}
+
+function connectionFromRecord(raw: Record<string, unknown>, id: string): LlmConnection | null {
+  const model = optionalText(raw.model);
+  if (!model) return null;
+  const connection: LlmConnection = {
+    id,
+    provider: sanitizeLlmProvider(raw.provider),
+    model,
+    enabled: raw.enabled !== false,
+  };
+  const vendorId = sanitizeVendorId(raw.vendorId);
+  if (vendorId) connection.vendorId = vendorId;
+  const label = optionalText(raw.label);
+  if (label) connection.label = label;
+  const baseUrl = optionalText(raw.baseUrl);
+  if (baseUrl) connection.baseUrl = baseUrl;
+  const apiKey = optionalText(raw.apiKey);
+  if (apiKey) connection.apiKey = apiKey;
+  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) {
+    connection.temperature = raw.temperature;
+  }
+  if (typeof raw.maxTotalTokens === 'number' && Number.isFinite(raw.maxTotalTokens)) {
+    connection.maxTotalTokens = raw.maxTotalTokens;
+  }
+  const compat = sanitizeCompatOverrides(raw.compat);
+  if (compat) connection.compat = compat;
+  const presets = sanitizePresetsChoice(raw.presets);
+  if (presets) connection.presets = presets;
+  return connection;
+}
+
+function documentGlobals(
+  raw: Record<string, unknown>,
+): Pick<LlmSettingsDocument, 'systemPrompt' | 'execTimeoutSeconds'> {
+  const systemPrompt = optionalText(raw.systemPrompt);
+  const execTimeoutSeconds = optionalTimeout(raw.execTimeoutSeconds);
+  return {
+    ...(systemPrompt ? { systemPrompt } : {}),
+    ...(execTimeoutSeconds ? { execTimeoutSeconds } : {}),
+  };
+}
+
+/**
+ * 把库里的 JSON、扁平旧设置或调用方交来的信封收成满足不变量的文档。
+ *
+ * 至少一条连接。默认 id 指向一条启用的连接；全部关闭时打开第一条并当作默认。
+ * 重复 id 保留第一条。没有 `model` 的连接丢掉。清洗后一条不剩则用出厂信封。
+ */
+export function normalizeLlmSettingsDocument(input: unknown): LlmSettingsDocument {
+  if (!isRecord(input)) return factoryLlmSettingsDocument();
+  const globals = documentGlobals(input);
+  const connections: LlmConnection[] = [];
+  if (Array.isArray(input.connections)) {
+    const seen = new Set<string>();
+    for (const item of input.connections) {
+      if (!isRecord(item)) continue;
+      const id = optionalText(item.id);
+      if (!id || seen.has(id)) continue;
+      const connection = connectionFromRecord(item, id);
+      if (!connection) continue;
+      seen.add(id);
+      connections.push(connection);
+    }
+  } else if (typeof input.provider === 'string' || typeof input.model === 'string') {
+    const connection = connectionFromRecord(input, LEGACY_CONNECTION_ID);
+    if (connection) {
+      connection.enabled = true;
+      connections.push(connection);
+    }
+  }
+  if (connections.length === 0) {
+    return { ...factoryLlmSettingsDocument(), ...globals };
+  }
+  if (!connections.some((connection) => connection.enabled)) {
+    connections[0] = { ...connections[0], enabled: true };
+  }
+  const requested = optionalText(input.defaultConnectionId);
+  const requestedConnection = requested
+    ? connections.find((connection) => connection.id === requested && connection.enabled)
+    : undefined;
+  const fallback = connections.find((connection) => connection.enabled);
+  return {
+    ...globals,
+    defaultConnectionId: requestedConnection?.id ?? fallback?.id ?? connections[0].id,
+    connections,
+  };
+}
+
+/**
+ * 把一条启用的连接和信封上的全局项收成 sidecar 仍接受的扁平设置。
+ *
+ * `connectionId` 缺失、未启用或不存在时用默认连接。
+ */
+export function resolveConnectionSettings(
+  document: LlmSettingsDocument,
+  connectionId?: string,
+): LlmSettings {
+  const normalized = normalizeLlmSettingsDocument(document);
+  const requested = connectionId
+    ? normalized.connections.find((connection) => connection.id === connectionId && connection.enabled)
+    : undefined;
+  const connection =
+    requested ??
+    normalized.connections.find((item) => item.id === normalized.defaultConnectionId) ??
+    normalized.connections[0];
+  const settings: LlmSettings = {
+    provider: connection.provider,
+    model: connection.model,
+  };
+  if (connection.vendorId) settings.vendorId = connection.vendorId;
+  if (connection.baseUrl) settings.baseUrl = connection.baseUrl;
+  if (connection.apiKey) settings.apiKey = connection.apiKey;
+  if (connection.temperature !== undefined) settings.temperature = connection.temperature;
+  if (connection.maxTotalTokens !== undefined) settings.maxTotalTokens = connection.maxTotalTokens;
+  if (connection.compat) settings.compat = connection.compat;
+  if (connection.presets) settings.presets = connection.presets;
+  if (normalized.systemPrompt) settings.systemPrompt = normalized.systemPrompt;
+  if (normalized.execTimeoutSeconds) settings.execTimeoutSeconds = normalized.execTimeoutSeconds;
+  return settings;
+}
+
+/**
+ * 用一份扁平设置更新默认连接，其它连接保持原样。
+ *
+ * 命令行的 login / config set 仍提交扁平对象。缺省的 Key 会清掉默认连接上的
+ * Key，和原先整份覆盖时的行为一致。
+ */
+export function patchDefaultConnection(
+  document: LlmSettingsDocument,
+  flat: LlmSettings,
+): LlmSettingsDocument {
+  const normalized = normalizeLlmSettingsDocument(document);
+  const connections = normalized.connections.map((connection) => {
+    if (connection.id !== normalized.defaultConnectionId) return connection;
+    const next: LlmConnection = {
+      ...connection,
+      provider: sanitizeLlmProvider(flat.provider || connection.provider),
+      model: optionalText(flat.model) || connection.model,
+      enabled: true,
+    };
+    const vendorId = sanitizeVendorId(flat.vendorId);
+    if (vendorId) next.vendorId = vendorId;
+    else delete next.vendorId;
+    const baseUrl = optionalText(flat.baseUrl);
+    if (baseUrl) next.baseUrl = baseUrl;
+    else delete next.baseUrl;
+    const apiKey = optionalText(flat.apiKey);
+    if (apiKey) next.apiKey = apiKey;
+    else delete next.apiKey;
+    if (typeof flat.temperature === 'number' && Number.isFinite(flat.temperature)) {
+      next.temperature = flat.temperature;
+    } else {
+      delete next.temperature;
+    }
+    if (typeof flat.maxTotalTokens === 'number' && Number.isFinite(flat.maxTotalTokens)) {
+      next.maxTotalTokens = flat.maxTotalTokens;
+    } else {
+      delete next.maxTotalTokens;
+    }
+    const compat = sanitizeCompatOverrides(flat.compat);
+    if (compat) next.compat = compat;
+    else delete next.compat;
+    const presets = sanitizePresetsChoice(flat.presets);
+    if (presets) next.presets = presets;
+    else delete next.presets;
+    return next;
+  });
+  return normalizeLlmSettingsDocument({
+    systemPrompt: optionalText(flat.systemPrompt),
+    execTimeoutSeconds: flat.execTimeoutSeconds,
+    defaultConnectionId: normalized.defaultConnectionId,
+    connections,
+  });
+}
+
+/**
+ * 启动时要不要把信封写回。
+ *
+ * 没有记录时种出厂信封。只剩一条从未改过的 Ollama 出厂配置时换成 DeepSeek。
+ * 作废的内置 Key 和已下线的 `deepseek-chat` 按连接清理，其它连接不动。
+ */
+export function startupLlmSettingsDocument(current: LlmSettingsDocument | null): {
+  document: LlmSettingsDocument;
+  changed: boolean;
+} {
+  if (!current) return { document: factoryLlmSettingsDocument(), changed: true };
+  const normalized = normalizeLlmSettingsDocument(current);
+  if (
+    normalized.connections.length === 1 &&
+    llmSettingsMatchOllamaDefaults(resolveConnectionSettings(normalized))
+  ) {
+    return { document: factoryLlmSettingsDocument(), changed: true };
+  }
+  let changed = false;
+  const connections = normalized.connections.map((connection) => {
+    let next = connection;
+    const probe: LlmSettings = {
+      provider: connection.provider,
+      model: connection.model,
+      ...(connection.baseUrl ? { baseUrl: connection.baseUrl } : {}),
+      ...(connection.apiKey ? { apiKey: connection.apiKey } : {}),
+    };
+    if (llmSettingsCarryExpiredBakedKey(probe)) {
+      const { apiKey: _dropped, ...rest } = next;
+      next = rest;
+      changed = true;
+    }
+    if (llmSettingsCarryRetiredDeepSeekModel({ ...probe, model: next.model })) {
+      next = { ...next, model: DEFAULT_LLM_SETTINGS.model };
+      changed = true;
+    }
+    return next;
+  });
+  if (!changed) return { document: normalized, changed: false };
+  return {
+    document: normalizeLlmSettingsDocument({ ...normalized, connections }),
+    changed: true,
+  };
 }

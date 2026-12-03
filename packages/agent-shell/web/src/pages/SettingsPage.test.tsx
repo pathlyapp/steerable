@@ -18,13 +18,13 @@ vi.mock('@/components/settings/LlmSettingsPanel', async () => {
   const react = await import('react');
   return {
     LlmSettingsPanel: react.forwardRef(function MockLlm(
-      props: { onSaveUiChange?: (ui: { saving: boolean; savedOk: boolean; loading: boolean }) => void },
+      props: { onSaveUiChange?: (ui: { saving: boolean; savedOk: boolean; loading: boolean; detail?: boolean }) => void },
       ref,
     ) {
       react.useImperativeHandle(ref, () => ({ save }));
       react.useEffect(() => {
         llmMounted();
-        props.onSaveUiChange?.({ saving: false, savedOk: false, loading: false });
+        props.onSaveUiChange?.({ saving: false, savedOk: false, loading: false, detail: true });
       }, [props.onSaveUiChange]);
       return <div data-testid="llm-panel" />;
     }),

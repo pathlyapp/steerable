@@ -860,12 +860,14 @@ export async function getCatalogProviders() {
 
 /** 聊天输入框 / 设置页的模型目录。设置页可带尚未保存的 draft 凭证。 */
 export async function getLlmModels(draft?: {
+  connectionId?: string;
   baseUrl?: string;
   apiKey?: string;
   provider?: LlmProvider;
   refresh?: boolean;
 }) {
   const query = new URLSearchParams();
+  if (draft?.connectionId) query.set('connectionId', draft.connectionId);
   if (draft?.baseUrl) query.set('baseUrl', draft.baseUrl);
   if (draft?.apiKey) query.set('apiKey', draft.apiKey);
   if (draft?.provider) query.set('provider', draft.provider);
@@ -955,10 +957,10 @@ export interface LlmCredentialStatus {
  * The first-run page uses it instead of inspecting settings itself, so the web
  * shell and the command line agree on what "configured" means.
  */
-export async function getLlmCredential() {
+export async function getLlmCredential(connectionId?: string) {
   return bridge().localBackend.request<LlmCredentialStatus>({
     method: 'GET',
-    path: '/api/v2/llm/credential',
+    path: `/api/v2/llm/credential${connectionId ? `?connectionId=${encodeURIComponent(connectionId)}` : ''}`,
   });
 }
 
@@ -971,6 +973,31 @@ export async function getLlmSettings() {
 
 /** 模型设置保存后通知侧栏重新读取供应商余额。 */
 export const LLM_SETTINGS_CHANGED_EVENT = 'steerable:llm-settings-changed';
+
+export interface LlmConnection extends Omit<LlmSettings, 'systemPrompt' | 'execTimeoutSeconds'> {
+  id: string;
+  enabled: boolean;
+  label?: string;
+}
+
+export interface LlmSettingsDocument extends Pick<LlmSettings, 'systemPrompt' | 'execTimeoutSeconds'> {
+  defaultConnectionId: string;
+  connections: LlmConnection[];
+}
+
+const connectionsPath = '/api/v2/local-settings/llm/connections';
+
+export function getLlmSettingsDocument() {
+  return bridge().localBackend.request<LlmSettingsDocument>({ method: 'GET', path: connectionsPath });
+}
+
+export async function setLlmSettingsDocument(document: LlmSettingsDocument) {
+  const saved = await bridge().localBackend.request<LlmSettingsDocument>({
+    method: 'POST', path: connectionsPath, body: document,
+  });
+  window.dispatchEvent(new Event(LLM_SETTINGS_CHANGED_EVENT));
+  return saved;
+}
 
 export async function setLlmSettings(input: LlmSettings) {
   const saved = await bridge().localBackend.request<LlmSettings>({

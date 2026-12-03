@@ -55,6 +55,7 @@ export function SettingsPage() {
     saving: false,
     savedOk: false,
     loading: true,
+    detail: false,
   });
 
   const navEntries = useMemo(
@@ -162,11 +163,12 @@ export function SettingsPage() {
         <SettingPageShell
           title={t('Models')}
           description={t(
-            'Configure model provider, gateway URL, API key, and advanced parameters.',
+            'Save provider connections and choose which ones appear in chat.',
           )}
           banner={previewBanner}
           testId="settings-section-llm"
           headerAction={
+            llmSaveUi.detail ? (
             <SettingsSaveButton
               testId="settings-header-save"
               saving={llmSaveUi.saving}
@@ -174,12 +176,20 @@ export function SettingsPage() {
               disabled={llmSaveUi.saving || llmSaveUi.loading}
               onClick={() => void llmPanelRef.current?.save()}
             />
+            ) : undefined
           }
         >
           <LlmSettingsPanel
             ref={llmPanelRef}
             showFooterSave={false}
             collapseAdvanced
+            connectionRoute={searchParams.get('connection')}
+            onNavigate={(route) => {
+              const next = new URLSearchParams(searchParams);
+              if (route) next.set('connection', route);
+              else next.delete('connection');
+              setSearchParams(next, { replace: true });
+            }}
             onSaveUiChange={setLlmSaveUi}
           />
         </SettingPageShell>

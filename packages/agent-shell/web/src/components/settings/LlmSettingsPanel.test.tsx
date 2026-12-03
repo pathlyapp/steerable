@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   CompatFlagDescriptor,
   LlmSettings,
+  LlmSettingsDocument,
   ProviderPresetDescriptor,
 } from '@/lib/local-api';
 import type { LlmSettingsPanelHandle } from './LlmSettingsPanel';
@@ -33,9 +34,50 @@ vi.mock('@/lib/host-bridge', () => ({
   hasHostBridge: () => electronState.active,
   getHostBridge: () => undefined,
 }));
+function documentFrom(settings: Partial<LlmSettings>): LlmSettingsDocument {
+  const flat = { ...BASE_SETTINGS, ...settings };
+  return {
+    defaultConnectionId: 'llmconn_test',
+    systemPrompt: flat.systemPrompt,
+    execTimeoutSeconds: flat.execTimeoutSeconds,
+    connections: [{
+      id: 'llmconn_test',
+      enabled: true,
+      provider: flat.provider,
+      vendorId: flat.vendorId,
+      model: flat.model,
+      baseUrl: flat.baseUrl,
+      apiKey: flat.apiKey,
+      temperature: flat.temperature,
+      maxTotalTokens: flat.maxTotalTokens,
+      compat: flat.compat,
+      presets: flat.presets,
+    }],
+  };
+}
+
 vi.mock('@/lib/local-api', () => ({
   getLlmSettings: () => getLlmSettings(),
   setLlmSettings: (s: LlmSettings) => setLlmSettings(s),
+  getLlmSettingsDocument: () => getLlmSettings().then((settings: LlmSettings) => documentFrom(settings ?? {})),
+  setLlmSettingsDocument: async (document: LlmSettingsDocument) => {
+    const connection = document.connections.find((item) => item.id === document.defaultConnectionId)
+      ?? document.connections[document.connections.length - 1];
+    await setLlmSettings({
+      provider: connection.provider,
+      vendorId: connection.vendorId,
+      model: connection.model,
+      baseUrl: connection.baseUrl,
+      apiKey: connection.apiKey,
+      temperature: connection.temperature,
+      maxTotalTokens: connection.maxTotalTokens,
+      compat: connection.compat,
+      presets: connection.presets,
+      systemPrompt: document.systemPrompt,
+      execTimeoutSeconds: document.execTimeoutSeconds,
+    });
+    return document;
+  },
   getCompatFlags: () => getCompatFlags(),
   getProviderPresets: () => getProviderPresets(),
   resolveProviderPreset: (baseUrl?: string, model?: string) =>
@@ -124,17 +166,18 @@ beforeEach(() => {
 afterEach(cleanup);
 
 interface PanelProps {
-  onSaved?: (settings: LlmSettings) => void;
-  onSaveUiChange?: (ui: { saving: boolean; savedOk: boolean; loading: boolean }) => void;
+  onSaved?: (document: LlmSettingsDocument) => void;
+  onSaveUiChange?: (ui: { saving: boolean; savedOk: boolean; loading: boolean; detail?: boolean }) => void;
   showFooterSave?: boolean;
   collapseAdvanced?: boolean;
   ref?: React.Ref<LlmSettingsPanelHandle>;
 }
 
-/** 渲染并等 reload 完成（服务商下拉出现即数据就绪）。 */
+/** 渲染列表，打开那条连接，等服务商下拉出现。 */
 async function renderPanel(settings: Partial<LlmSettings> = {}, props: PanelProps = {}) {
   getLlmSettings.mockResolvedValue({ ...BASE_SETTINGS, ...settings });
   const utils = render(<LlmSettingsPanel {...props} />);
+  fireEvent.click(await screen.findByTestId('llm-connection-row'));
   await screen.findByTestId('llm-vendor-select');
   return utils;
 }
@@ -152,7 +195,7 @@ describe('LlmSettingsPanel — 环境与加载', () => {
     expect(getLlmSettings).not.toHaveBeenCalled();
   });
 
-  it('加载期间显示加载态并禁用保存，完成后渲染表单', async () => {
+  it('加载期间显示加载态，完成后先是连接列表，打开后才是表单', async () => {
     let resolveSettings: (s: LlmSettings) => void = () => {};
     getLlmSettings.mockReturnValue(
       new Promise((resolve) => {
@@ -161,11 +204,14 @@ describe('LlmSettingsPanel — 环境与加载', () => {
     );
     render(<LlmSettingsPanel />);
     expect(await screen.findByText('Loading current settings...')).toBeTruthy();
-    expect((screen.getByTestId('llm-settings-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId('llm-settings-save')).toBeNull();
 
     resolveSettings({ ...BASE_SETTINGS });
+    fireEvent.click(await screen.findByTestId('llm-connection-row'));
     expect(await screen.findByTestId('llm-vendor-select')).toBeTruthy();
-    expect((screen.getByTestId('llm-settings-save') as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => {
+      expect((screen.getByTestId('llm-settings-save') as HTMLButtonElement).disabled).toBe(false);
+    });
   });
 
   it('读取配置失败时展示错误', async () => {
@@ -347,7 +393,7 @@ describe('LlmSettingsPanel — 保存流程', () => {
     await renderPanel({}, { onSaved, onSaveUiChange });
     fireEvent.click(screen.getByTestId('llm-settings-save'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(onSaved.mock.calls[0][0]).toMatchObject({
+    expect(onSaved.mock.calls[0][0].connections[0]).toMatchObject({
       provider: 'openai-compat',
       vendorId: 'acme',
       model: 'acme-chat',

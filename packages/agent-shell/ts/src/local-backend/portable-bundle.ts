@@ -7,6 +7,7 @@
  */
 
 import { t } from '../i18n.js';
+import { normalizeLlmSettingsDocument, resolveConnectionSettings, type LlmConnection, type LlmSettingsDocument } from '../storage/llm-settings.js';
 
 export const PORTABLE_SCHEMA_VERSION = 1;
 export const PORTABLE_MESSAGE_LIMIT = 1000;
@@ -81,6 +82,8 @@ export interface PortablePreview {
 }
 
 export interface PortableLlmSection {
+  connections?: LlmConnection[];
+  defaultConnectionId?: string;
   provider?: string;
   vendorId?: string;
   model?: string;
@@ -271,25 +274,18 @@ function execLabel(policy: unknown): string {
 }
 
 export function llmSectionFromSettings(
-  settings: Record<string, unknown>,
+  input: unknown,
   includeSecrets: boolean,
 ): PortableLlmSection {
-  const apiKey = asString(settings.apiKey);
-  const includeKey = includeSecrets && Boolean(apiKey);
+  const document = normalizeLlmSettingsDocument(input);
+  const { apiKey, ...flat } = resolveConnectionSettings(document);
   return {
-    provider: asString(settings.provider),
-    vendorId: asString(settings.vendorId),
-    model: asString(settings.model),
-    baseUrl: asString(settings.baseUrl),
-    temperature: typeof settings.temperature === 'number' ? settings.temperature : undefined,
-    systemPrompt: asString(settings.systemPrompt),
-    maxTotalTokens: typeof settings.maxTotalTokens === 'number' ? settings.maxTotalTokens : undefined,
-    compat: settings.compat,
-    presets: settings.presets,
-    execTimeoutSeconds:
-      typeof settings.execTimeoutSeconds === 'number' ? settings.execTimeoutSeconds : undefined,
-    apiKeyIncluded: includeKey,
-    ...(includeKey ? { apiKey } : {}),
+    ...flat,
+    ...(includeSecrets && apiKey ? { apiKey } : {}),
+    apiKeyIncluded: includeSecrets && document.connections.some((connection) => Boolean(connection.apiKey)),
+    defaultConnectionId: document.defaultConnectionId,
+    connections: document.connections.map(({ apiKey: key, ...connection }) =>
+      includeSecrets && key ? { ...connection, apiKey: key } : connection),
   };
 }
 
@@ -373,10 +369,13 @@ function sectionPreview(id: PortableSectionId, value: unknown): PortablePreviewS
     const model = asString(value.model) || '未填模型';
     const vendor = asString(value.vendorId) || asString(value.provider) || '模型';
     const hasSecret = value.apiKeyIncluded === true;
+    const summary = Array.isArray(value.connections)
+      ? value.connections.length === 1 ? t('1 connection') : t('{count} connections', { count: value.connections.length })
+      : `${vendor} · ${model}`;
     return {
       id,
       label,
-      detail: `${vendor} · ${model}${hasSecret ? ' · 含钥匙' : ''}`,
+      detail: `${summary}${hasSecret ? ' · 含钥匙' : ''}`,
       clientOnly,
       hasSecret,
     };

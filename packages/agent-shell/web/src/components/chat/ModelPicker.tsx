@@ -4,6 +4,7 @@ import { ModelCapabilityChips } from '@/components/settings/ModelCapabilityChips
 import {
   getLlmModels,
   getLlmSettings,
+  getLlmSettingsDocument,
   LLM_SETTINGS_CHANGED_EVENT,
   type GatewayModelCatalog,
   type GatewayModelEntry,
@@ -32,9 +33,12 @@ const SETTINGS_CHANGED_EVENT = LLM_SETTINGS_CHANGED_EVENT ?? 'steerable:llm-sett
 export interface ModelPickerProps {
   /** 当前每轮覆盖的模型；null = 跟随全局设置。 */
   model: string | null;
+  /** 当前每轮选中的连接。和 onSelectConnectionModel 一起出现时按连接分组。 */
+  connectionId?: string | null;
   /** 当前每轮 reasoning 档位；null = 自动。 */
   reasoningEffort: string | null;
   onSelectModel: (model: string | null) => void;
+  onSelectConnectionModel?: (value: { connectionId: string; model: string } | null) => void;
   onSelectEffort: (effort: string | null) => void;
   /** 打开 LLM 设置弹窗。 */
   onOpenSettings?: () => void;
@@ -43,16 +47,45 @@ export interface ModelPickerProps {
   disabled?: boolean;
 }
 
+interface PickerGroup {
+  connectionId: string;
+  label: string;
+  model: string;
+  catalog: GatewayModelCatalog | null;
+}
+
+function savedEntry(model: string): GatewayModelEntry {
+  return {
+    id: model,
+    name: null,
+    window: null,
+    modalities: [],
+    reasoningLevels: [],
+    pricing: null,
+    joinedFrom: null,
+    capabilities: 'unknown',
+  };
+}
+
+function groupRows(group: PickerGroup): GatewayModelEntry[] {
+  const models = group.catalog?.models ?? [];
+  if (!group.model || models.some((entry) => entry.id === group.model)) return models;
+  return [...models, savedEntry(group.model)];
+}
+
 export function ModelPicker({
   model,
+  connectionId = null,
   reasoningEffort,
   onSelectModel,
+  onSelectConnectionModel,
   onSelectEffort,
   onOpenSettings,
   missingCredential = false,
   disabled = false,
 }: ModelPickerProps) {
   const [catalog, setCatalog] = useState<GatewayModelCatalog | null>(null);
+  const [groups, setGroups] = useState<PickerGroup[] | null>(null);
   const [settingsModel, setSettingsModel] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -62,19 +95,45 @@ export function ModelPicker({
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
+      if (onSelectConnectionModel && typeof getLlmSettingsDocument === 'function') {
+        const document = await getLlmSettingsDocument();
+        const enabled = document.connections.filter((connection) => connection.enabled);
+        const loaded = await Promise.all(enabled.map(async (connection) => {
+          let nextCatalog: GatewayModelCatalog | null = null;
+          try {
+            nextCatalog = await getLlmModels({ connectionId: connection.id });
+          } catch {
+            nextCatalog = { models: [], catalogStatus: 'offline' };
+          }
+          return {
+            connectionId: connection.id,
+            label: connection.label || connection.vendorId || connection.provider,
+            model: connection.model,
+            catalog: nextCatalog,
+          };
+        }));
+        const fallback = enabled.find((connection) => connection.id === document.defaultConnectionId) ?? enabled[0];
+        setGroups(loaded);
+        setSettingsModel(fallback?.model ?? '');
+        setCatalog(loaded.find((group) => group.connectionId === (connectionId || fallback?.id))?.catalog
+          ?? { models: [], catalogStatus: 'offline' });
+        return;
+      }
       const [modelsResult, settingsResult] = await Promise.all([
         getLlmModels(),
         getLlmSettings(),
       ]);
+      setGroups(null);
       setCatalog(modelsResult);
       setSettingsModel(settingsResult.model);
     } catch {
       // 桥不可达（浏览器预览等）：视同目录不可用，选择器退化为纯展示。
+      setGroups(null);
       setCatalog({ models: [], catalogStatus: 'offline' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [connectionId, onSelectConnectionModel]);
 
   useEffect(() => {
     void refresh();
@@ -228,6 +287,7 @@ export function ModelPicker({
               role="menuitem"
               onClick={() => {
                 onSelectModel(null);
+                onSelectConnectionModel?.(null);
                 setModelMenuOpen(false);
               }}
               className={[
@@ -239,21 +299,26 @@ export function ModelPicker({
             >
               <span className="min-w-0 flex-1 truncate">
                 {settingsModel
-                  ? t('Follow settings ({model})', { model: settingsModel })
-                  : t('Follow settings')}
+                  ? t(groups ? 'Follow default ({model})' : 'Follow settings ({model})', { model: settingsModel })
+                  : t(groups ? 'Follow default' : 'Follow settings')}
               </span>
             </button>
-            {catalog?.models.map((entry) => {
-              const isActive = entry.id === effectiveModel && model != null;
+            {(groups ?? [{ connectionId: '', label: '', model: settingsModel, catalog }]).flatMap((group) => {
+              const entries = groups ? groupRows(group) : (group.catalog?.models ?? []);
+              const rows = entries.map((entry) => {
+              const isActive = groups
+                ? entry.id === model && group.connectionId === connectionId
+                : entry.id === effectiveModel && model != null;
               const displayName =
                 entry.name && entry.name !== entry.id ? entry.name : null;
               return (
                 <button
-                  key={entry.id}
+                  key={groups ? `${group.connectionId}:${entry.id}` : entry.id}
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     onSelectModel(entry.id);
+                    if (groups) onSelectConnectionModel?.({ connectionId: group.connectionId, model: entry.id });
                     // 换模型后旧档位未必支持：清掉让 sidecar 按新模型的
                     // 目录校验，而不是把旧档位硬发给新模型。
                     onSelectEffort(null);
@@ -281,6 +346,15 @@ export function ModelPicker({
                   </span>
                 </button>
               );
+              });
+              if (!groups) return rows;
+              return [
+                <div key={`${group.connectionId}:label`} className="px-2 pt-2 text-[0.625rem] font-medium text-agent-muted-foreground">
+                  {group.label}
+                  {group.catalog?.catalogStatus === 'offline' ? ` · ${t('Catalog unavailable')}` : ''}
+                </div>,
+                ...rows,
+              ];
             })}
             {catalog != null && catalog.models.length === 0 && (
               <div className="px-2 py-2 text-[0.6875rem] text-agent-muted-foreground">
