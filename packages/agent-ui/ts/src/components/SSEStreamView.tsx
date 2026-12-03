@@ -98,7 +98,7 @@ export function SSEStreamView(props: SSEStreamViewProps) {
     <div
       ref={containerRef}
       className={cn(
-        'h-full overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas font-mono text-[11px] leading-relaxed',
+        'h-full overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas font-mono text-[0.6875rem] leading-relaxed',
         'focus:outline-none focus-visible:ring-2 focus-visible:ring-agent-accent',
         className,
       )}

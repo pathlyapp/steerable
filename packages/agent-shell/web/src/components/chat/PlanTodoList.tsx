@@ -101,11 +101,11 @@ export function PlanTodoList({
     >
       <div className="flex items-center gap-2 border-b border-amber-400/30 bg-amber-400/10 px-3 py-2 dark:border-amber-500/20">
         <LuListChecks className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-        <span className="flex-1 truncate text-[13px] font-semibold text-amber-900 dark:text-amber-100">
+        <span className="flex-1 truncate text-[0.8125rem] font-semibold text-amber-900 dark:text-amber-100">
           {title || t('Execution plan')}
         </span>
         {items.length > 0 && (
-          <span className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+          <span className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[0.625rem] font-medium text-amber-700 dark:text-amber-300">
             {items.filter((i) => i.done).length}/{items.length}
           </span>
         )}
@@ -116,7 +116,7 @@ export function PlanTodoList({
             title={copied ? t('Copied') : t('Copy plan')}
             aria-label={copied ? t('Copied') : t('Copy plan')}
             data-testid="plan-copy"
-            className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11px] text-amber-800/80 transition-colors hover:bg-amber-400/20 hover:text-amber-900 dark:text-amber-200/80 dark:hover:text-amber-100"
+            className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[0.6875rem] text-amber-800/80 transition-colors hover:bg-amber-400/20 hover:text-amber-900 dark:text-amber-200/80 dark:hover:text-amber-100"
           >
             {copied ? (
               <>
@@ -134,7 +134,7 @@ export function PlanTodoList({
       </div>
 
       {hasRichMarkdown && renderRichMarkdown && bodyMarkdown ? (
-        <div className="px-3 py-2.5 text-[12.5px] leading-relaxed text-agent-foreground [&_pre]:bg-agent-canvas/90">
+        <div className="px-3 py-2.5 text-[0.78125rem] leading-relaxed text-agent-foreground [&_pre]:bg-agent-canvas/90">
           {renderRichMarkdown(bodyMarkdown)}
         </div>
       ) : (
@@ -142,7 +142,7 @@ export function PlanTodoList({
           {items.length > 0 && (
             <ol className="m-0 list-none space-y-1 px-3 py-2">
               {items.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2 text-[13px] leading-relaxed">
+                <li key={idx} className="flex items-start gap-2 text-[0.8125rem] leading-relaxed">
                   {item.done ? (
                     <LuCircleCheck className="mt-[3px] h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                   ) : (
@@ -162,7 +162,7 @@ export function PlanTodoList({
             </ol>
           )}
           {notes.length > 0 && (
-            <div className="border-t border-amber-400/20 px-3 py-1.5 text-[12px] text-agent-muted-foreground">
+            <div className="border-t border-amber-400/20 px-3 py-1.5 text-[0.75rem] text-agent-muted-foreground">
               {notes.map((note, idx) => (
                 <p key={idx} className="my-0.5">
                   {note}
@@ -183,7 +183,7 @@ export function PlanTodoList({
               {t('Plan ready. How would you like to proceed?')}
             </span>
             {contextUsedPercent !== null && contextUsedPercent >= 25 && (
-              <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+              <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[0.625rem] text-amber-700 dark:text-amber-300">
                 {t('{percent}% context used', { percent: contextUsedPercent })}
               </span>
             )}

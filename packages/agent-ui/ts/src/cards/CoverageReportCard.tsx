@@ -91,11 +91,11 @@ export const CoverageReportCard: React.FC<CoverageReportCardProps> = ({
 
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-md border border-[var(--agent-border,#e5e7eb)] bg-[var(--agent-background,#fff)] p-2">
-            <p className="text-[11px] text-[var(--agent-muted-foreground,#4b5563)]">整体覆盖率</p>
+            <p className="text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)]">整体覆盖率</p>
             <p className="text-base font-semibold">{pct(payload.overallCoverage)}</p>
           </div>
           <div className="rounded-md border border-[var(--agent-border,#e5e7eb)] bg-[var(--agent-background,#fff)] p-2">
-            <p className="text-[11px] text-[var(--agent-muted-foreground,#4b5563)]">整体掌握率</p>
+            <p className="text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)]">整体掌握率</p>
             <p className="text-base font-semibold">{pct(payload.overallMastery)}</p>
           </div>
         </div>
@@ -132,7 +132,7 @@ export const CoverageReportCard: React.FC<CoverageReportCardProps> = ({
                   />
                 </div>
                 {renderSectionStats && (
-                  <div className="mt-1 text-[11px] text-[var(--agent-muted-foreground,#4b5563)]">
+                  <div className="mt-1 text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)]">
                     {asReactNode(renderSectionStats(section))}
                   </div>
                 )}

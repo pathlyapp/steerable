@@ -244,7 +244,7 @@ export const QuizCard: React.FC<QuizCardProps> = ({
                     {idx + 1}. {q.stem}
                   </p>
                   {metaNode && (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--agent-muted-foreground,#4b5563)]">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)]">
                       {metaNode}
                     </div>
                   )}

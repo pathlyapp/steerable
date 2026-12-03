@@ -252,7 +252,7 @@ export function SettingStatusBadge({
   return (
     <span
       data-testid={testId}
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${toneClass}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium ${toneClass}`}
     >
       {children}
     </span>
@@ -293,7 +293,7 @@ export function SettingDisclosure({
           <span>{title}</span>
         </span>
         {!open && summary ? (
-          <span className="truncate text-[11px] text-agent-muted-foreground">{summary}</span>
+          <span className="truncate text-[0.6875rem] text-agent-muted-foreground">{summary}</span>
         ) : null}
       </button>
       {open ? <div className="mt-3 space-y-4 pl-5">{children}</div> : null}

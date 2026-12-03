@@ -223,7 +223,7 @@ export function UnifiedDiff({
 
   return (
     <div
-      className={`rounded border border-agent-border/60 bg-agent-muted/30 font-mono text-[11px] leading-[1.55] ${
+      className={`rounded border border-agent-border/60 bg-agent-muted/30 font-mono text-[0.6875rem] leading-[1.55] ${
         wrap ? 'overflow-x-hidden' : 'overflow-x-auto'
       }`}
       data-testid="unified-diff"
@@ -236,7 +236,7 @@ export function UnifiedDiff({
                 <tr key={i} className="bg-sky-500/[0.07] text-agent-muted-foreground">
                   <td
                     colSpan={4}
-                    className="select-none border-y border-agent-border/50 px-2.5 py-0.5 text-[10px]"
+                    className="select-none border-y border-agent-border/50 px-2.5 py-0.5 text-[0.625rem]"
                     data-diff-hunk=""
                   >
                     {row.header}
@@ -248,7 +248,7 @@ export function UnifiedDiff({
             if (row.kind === 'meta') {
               return (
                 <tr key={i} className="text-agent-muted-foreground/80">
-                  <td colSpan={4} className="select-none px-2.5 py-0.5 italic text-[10px]">
+                  <td colSpan={4} className="select-none px-2.5 py-0.5 italic text-[0.625rem]">
                     {row.text}
                   </td>
                 </tr>

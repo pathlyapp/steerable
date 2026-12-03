@@ -375,7 +375,7 @@ export function PortableSettingsPanel() {
             />
             {t('Include API keys')}
           </label>
-          <p className="text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {t('When checked, the file is as sensitive as a key. Do not send it to anyone or commit it to a repository.')}
           </p>
           <div className="flex gap-1.5">
@@ -402,7 +402,7 @@ export function PortableSettingsPanel() {
       {mode === 'export-chats' && (
         <fieldset className="space-y-1.5" data-testid="portable-export-chats-form">
           <legend className="text-xs font-medium text-agent-foreground">{t('Chats to export')}</legend>
-          <p className="text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {t(
               'The projects these chats belong to are written into the file too, keeping only their names and directory locations. Files in the directories are not packaged.',
             )}
@@ -485,7 +485,7 @@ export function PortableSettingsPanel() {
       {mode === 'import' && preview && (
         <fieldset className="space-y-1.5" data-testid="portable-import-form">
           <legend className="text-xs font-medium text-agent-foreground">{t('Sections to import')}</legend>
-          <p className="text-[11px] leading-relaxed text-agent-muted-foreground">{describeImport(preview)}</p>
+          <p className="text-[0.6875rem] leading-relaxed text-agent-muted-foreground">{describeImport(preview)}</p>
           {preview.sections.map((section) => (
             <label key={section.id} className="flex items-center gap-1.5 text-xs text-agent-foreground">
               <input

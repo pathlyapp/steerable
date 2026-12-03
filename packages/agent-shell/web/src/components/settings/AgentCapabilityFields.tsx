@@ -91,17 +91,17 @@ function CheckRow({
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <span className="truncate text-[11px] font-medium text-agent-foreground">
+          <span className="truncate text-[0.6875rem] font-medium text-agent-foreground">
             {title}
           </span>
           {badge && (
-            <span className="shrink-0 rounded bg-agent-muted px-1 py-0.5 text-[9px] text-agent-muted-foreground">
+            <span className="shrink-0 rounded bg-agent-muted px-1 py-0.5 text-[0.5625rem] text-agent-muted-foreground">
               {badge}
             </span>
           )}
         </span>
         {description && (
-          <span className="mt-0.5 line-clamp-2 block text-[10px] text-agent-muted-foreground">
+          <span className="mt-0.5 line-clamp-2 block text-[0.625rem] text-agent-muted-foreground">
             {description}
           </span>
         )}
@@ -133,8 +133,8 @@ function SwitchRow({
         className="mt-0.5 h-3 w-3 shrink-0 accent-agent-foreground"
       />
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-medium text-agent-foreground">{label}</span>
-        <span className="block text-[10px] text-agent-muted-foreground">{hint}</span>
+        <span className="block text-[0.6875rem] font-medium text-agent-foreground">{label}</span>
+        <span className="block text-[0.625rem] text-agent-muted-foreground">{hint}</span>
       </span>
     </label>
   );
@@ -204,25 +204,25 @@ export function AgentCapabilityFields({
     <div className="space-y-3 rounded-agent-md border border-agent-border/50 bg-agent-canvas/60 p-3">
       <section className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <h5 className="text-[11px] font-semibold text-agent-foreground">{t('Skills')}</h5>
+          <h5 className="text-[0.6875rem] font-semibold text-agent-foreground">{t('Skills')}</h5>
           {value.skillIds.length > 0 && (
-            <span className="text-[10px] text-agent-muted-foreground">
+            <span className="text-[0.625rem] text-agent-muted-foreground">
               {t('{count} selected', { count: value.skillIds.length })}
             </span>
           )}
         </div>
-        <p className="text-[10px] text-agent-muted-foreground">
+        <p className="text-[0.625rem] text-agent-muted-foreground">
           {t(
             "Checked skills stay in this agent's system prompt without waiting for their triggers to match.",
           )}
         </p>
         {loading ? (
-          <div className="flex items-center gap-2 py-3 text-[11px] text-agent-muted-foreground">
+          <div className="flex items-center gap-2 py-3 text-[0.6875rem] text-agent-muted-foreground">
             <LuLoaderCircle className="h-3 w-3 animate-spin" />
             {t('Loading skill catalog...')}
           </div>
         ) : skills.length === 0 ? (
-          <p className="py-2 text-[11px] text-agent-muted-foreground">
+          <p className="py-2 text-[0.6875rem] text-agent-muted-foreground">
             {t('No skills to check yet. Import them in "Skill settings".')}
           </p>
         ) : (
@@ -235,7 +235,7 @@ export function AgentCapabilityFields({
                   value={skillFilter}
                   onChange={(event) => setSkillFilter(event.target.value)}
                   placeholder={t('Filter skills')}
-                  className="h-7 w-full rounded-agent-md border border-agent-border bg-agent-canvas pl-7 pr-2 text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                  className="h-7 w-full rounded-agent-md border border-agent-border bg-agent-canvas pl-7 pr-2 text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
                   data-testid="agent-form-skill-filter"
                 />
               </div>
@@ -278,7 +278,7 @@ export function AgentCapabilityFields({
       </section>
 
       <section className="space-y-1.5 border-t border-agent-border/40 pt-3">
-        <h5 className="text-[11px] font-semibold text-agent-foreground">{t('Tool permissions')}</h5>
+        <h5 className="text-[0.6875rem] font-semibold text-agent-foreground">{t('Tool permissions')}</h5>
         <div className="flex flex-wrap gap-1" data-testid="agent-form-tool-modes">
           {TOOL_POLICY_MODES.map((item) => (
             <button
@@ -287,7 +287,7 @@ export function AgentCapabilityFields({
               onClick={() => onChange({ ...value, toolPolicy: { ...policy, mode: item.mode } })}
               data-testid={`agent-form-tool-mode-${item.mode}`}
               aria-pressed={policy.mode === item.mode}
-              className={`h-6 rounded-full px-2.5 text-[10px] font-medium transition-colors ${
+              className={`h-6 rounded-full px-2.5 text-[0.625rem] font-medium transition-colors ${
                 policy.mode === item.mode
                   ? 'bg-agent-foreground text-agent-canvas'
                   : 'bg-agent-muted text-agent-muted-foreground hover:text-agent-foreground'
@@ -298,13 +298,13 @@ export function AgentCapabilityFields({
           ))}
         </div>
         {activeMode && (
-          <p className="text-[10px] text-agent-muted-foreground">{t(activeMode.hint)}</p>
+          <p className="text-[0.625rem] text-agent-muted-foreground">{t(activeMode.hint)}</p>
         )}
         {policy.mode !== 'all' && (
           <>
             {policy.tools.length === 0 && (
               <p
-                className="text-[10px] text-agent-destructive"
+                className="text-[0.625rem] text-agent-destructive"
                 data-testid="agent-form-tool-policy-empty"
               >
                 {t('No tool is checked. Saving treats this as "All tools".')}
@@ -317,7 +317,7 @@ export function AgentCapabilityFields({
                 value={toolFilter}
                 onChange={(event) => setToolFilter(event.target.value)}
                 placeholder={t('Filter tools')}
-                className="h-7 w-full rounded-agent-md border border-agent-border bg-agent-canvas pl-7 pr-2 text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                className="h-7 w-full rounded-agent-md border border-agent-border bg-agent-canvas pl-7 pr-2 text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
                 data-testid="agent-form-tool-filter"
               />
             </div>

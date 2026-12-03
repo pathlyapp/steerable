@@ -188,7 +188,7 @@ function SandboxPill({
     <span
       data-sandbox-pill={sandbox.enforcement}
       title={tooltip}
-      className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] leading-none ${tone}`}
+      className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[0.625rem] leading-none ${tone}`}
     >
       {label}
     </span>
@@ -207,7 +207,7 @@ function ApprovalPill({
     ? 'border border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300'
     : 'bg-agent-muted text-agent-muted-foreground';
   return (
-    <span className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] leading-none ${tone}`}>
+    <span className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[0.625rem] leading-none ${tone}`}>
       {label}
     </span>
   );
@@ -248,7 +248,7 @@ function CopySnippetButton({
       type="button"
       onClick={handleCopy}
       aria-label={copied ? t('Copied') : label}
-      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
     >
       {copied ? (
         <LuCheck className="h-3 w-3 text-emerald-600" />
@@ -280,16 +280,16 @@ function TerminalExecutionDetails({ action }: { action: ExecutedAction }) {
   ].filter(Boolean);
 
   return (
-    <div className="space-y-1.5 text-[11px] text-agent-foreground" data-testid="terminal-details">
+    <div className="space-y-1.5 text-[0.6875rem] text-agent-foreground" data-testid="terminal-details">
       {parsed.command ? (
         <div className="rounded bg-agent-muted/50 px-2 py-1.5">
           <div className="flex items-start justify-between gap-2">
-            <pre className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] text-agent-foreground">
+            <pre className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[0.6875rem] text-agent-foreground">
               {isSnippet ? parsed.command : `$ ${parsed.command}`}
             </pre>
             <div className="flex shrink-0 items-center gap-1.5">
               {parsed.language ? (
-                <span className="rounded bg-agent-muted px-1 py-0.5 font-mono text-[10px] text-agent-muted-foreground">
+                <span className="rounded bg-agent-muted px-1 py-0.5 font-mono text-[0.625rem] text-agent-muted-foreground">
                   {parsed.language}
                 </span>
               ) : null}
@@ -298,7 +298,7 @@ function TerminalExecutionDetails({ action }: { action: ExecutedAction }) {
           </div>
           {metaParts.length > 0 ? (
             <div
-              className="mt-1 truncate font-mono text-[10px] text-agent-muted-foreground"
+              className="mt-1 truncate font-mono text-[0.625rem] text-agent-muted-foreground"
               title={metaParts.join(' · ')}
             >
               {metaParts.join(' · ')}
@@ -310,11 +310,11 @@ function TerminalExecutionDetails({ action }: { action: ExecutedAction }) {
         <section className="space-y-1">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] uppercase tracking-wider text-agent-muted-foreground">
+              <span className="text-[0.625rem] uppercase tracking-wider text-agent-muted-foreground">
                 {t('Output')}
               </span>
               {parsed.exitCode !== null && parsed.exitCode !== 0 ? (
-                <span className="rounded bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] text-rose-700">
+                <span className="rounded bg-rose-500/10 px-1.5 py-0.5 font-mono text-[0.625rem] text-rose-700">
                   {t('Exit code {code}', { code: parsed.exitCode })}
                 </span>
               ) : null}
@@ -327,7 +327,7 @@ function TerminalExecutionDetails({ action }: { action: ExecutedAction }) {
           {parsed.stderr ? <MiddleTruncatedPre text={parsed.stderr} tone="error" /> : null}
           {parsed.error ? <MiddleTruncatedPre text={parsed.error} tone="error" /> : null}
           {!parsed.stdout && !parsed.stderr && !parsed.error ? (
-            <div className="text-[11px] italic text-agent-muted-foreground">
+            <div className="text-[0.6875rem] italic text-agent-muted-foreground">
               {t('(No output)')}
             </div>
           ) : null}
@@ -339,7 +339,7 @@ function TerminalExecutionDetails({ action }: { action: ExecutedAction }) {
 
 function MergedReadDetails({ actions }: { actions: readonly ExecutedAction[] }) {
   return (
-    <div className="space-y-2 text-[11px]" data-testid="merged-read-details">
+    <div className="space-y-2 text-[0.6875rem]" data-testid="merged-read-details">
       {actions.map((action, idx) => {
         const term = parseTerminalExecution(action);
         const env = parseToolEnvelope(action.result);
@@ -359,7 +359,7 @@ function MergedReadDetails({ actions }: { actions: readonly ExecutedAction[] }) 
           '';
         return (
           <section key={action.id ?? `${header}-${idx}`} className="space-y-1">
-            <div className="font-mono text-[10px] font-medium text-agent-muted-foreground">
+            <div className="font-mono text-[0.625rem] font-medium text-agent-muted-foreground">
               {header}
             </div>
             {body ? <MiddleTruncatedPre text={body} /> : null}
@@ -426,7 +426,7 @@ function renderAskOutput(output: unknown): ReactNode {
   const replay = askReplay(output);
   if (!replay) return renderActionOutput(output);
   return (
-    <div className="space-y-1 text-[11px] text-agent-foreground">
+    <div className="space-y-1 text-[0.6875rem] text-agent-foreground">
       {replay.lines.map((line, index) => (
         <p key={`${index}-${line}`} className="whitespace-pre-wrap break-words">
           {line}
@@ -499,7 +499,7 @@ function DelegateLead({
   return (
     <span
       data-agent-color-dot=""
-      className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white"
+      className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[0.5rem] font-semibold text-white"
       style={{ backgroundColor: color }}
       aria-hidden
     >
@@ -525,25 +525,25 @@ function renderDelegateArgs(
   const { profile, task } = parseDelegateSubagent(args);
   if (!profile && !task) {
     return (
-      <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-agent-muted/40 px-2 py-1.5 text-[11px] text-agent-foreground">
+      <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-agent-muted/40 px-2 py-1.5 text-[0.6875rem] text-agent-foreground">
         {typeof args === 'string' ? args : JSON.stringify(args, null, 2)}
       </pre>
     );
   }
   const displayName = delegateSubagentDisplayName(profile, agents);
   return (
-    <div className="space-y-1.5 text-[11px] text-agent-foreground">
+    <div className="space-y-1.5 text-[0.6875rem] text-agent-foreground">
       {profile ? (
         <section>
-          <div className="mb-0.5 text-[10px] uppercase tracking-wider text-agent-muted-foreground">
+          <div className="mb-0.5 text-[0.625rem] uppercase tracking-wider text-agent-muted-foreground">
             {t('Subagent')}
           </div>
-          <div className="text-[11px]">{displayName}</div>
+          <div className="text-[0.6875rem]">{displayName}</div>
         </section>
       ) : null}
       {task ? (
         <section>
-          <div className="mb-0.5 text-[10px] uppercase tracking-wider text-agent-muted-foreground">
+          <div className="mb-0.5 text-[0.625rem] uppercase tracking-wider text-agent-muted-foreground">
             {t('Task')}
           </div>
           <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-agent-muted/40 px-2 py-1.5">
@@ -570,7 +570,7 @@ function renderDelegateOutput(output: unknown): ReactNode {
     );
   }
   if (env.error || env.success === false) {
-    return <div className="text-[11px] text-agent-muted-foreground">{t('No text report')}</div>;
+    return <div className="text-[0.6875rem] text-agent-muted-foreground">{t('No text report')}</div>;
   }
   return renderActionOutput(output);
 }
@@ -597,10 +597,10 @@ const TASK_STATUS_LABELS: Record<string, string> = {
 function kvBlock(label: string, value: ReactNode): ReactNode {
   return (
     <section>
-      <div className="mb-0.5 text-[10px] uppercase tracking-wider text-agent-muted-foreground">
+      <div className="mb-0.5 text-[0.625rem] uppercase tracking-wider text-agent-muted-foreground">
         {label}
       </div>
-      <div className="text-[11px] text-agent-foreground">{value}</div>
+      <div className="text-[0.6875rem] text-agent-foreground">{value}</div>
     </section>
   );
 }
@@ -698,7 +698,7 @@ function renderTaskOutput(output: unknown): ReactNode {
   );
 }
 
-const CODE_SUMMARY_CLASS = 'font-mono text-[11px] text-agent-foreground';
+const CODE_SUMMARY_CLASS = 'font-mono text-[0.6875rem] text-agent-foreground';
 
 interface ResolvedActionPresentation {
   label?: string;
@@ -753,10 +753,10 @@ function resolveActionPresentation(
       lead: <CardLeadIcon icon={LuSparkles} className="text-violet-600 dark:text-violet-400" />,
       summary: skill.skillName,
       tooltip: skill.path ?? skill.skillName,
-      summaryClassName: 'font-medium text-[11px] text-agent-foreground',
+      summaryClassName: 'font-medium text-[0.6875rem] text-agent-foreground',
       renderBody: skill.path
         ? () => (
-            <div className="font-mono text-[10px] text-agent-muted-foreground">
+            <div className="font-mono text-[0.625rem] text-agent-muted-foreground">
               {skill.path}
             </div>
           )
@@ -859,7 +859,7 @@ function resolveActionPresentation(
       tooltip: webSearch.query || undefined,
       trailingMeta:
         webSearch.resultCount !== null ? (
-          <span className="text-[10px] tabular-nums text-agent-muted-foreground">
+          <span className="text-[0.625rem] tabular-nums text-agent-muted-foreground">
             {t('{count} results', { count: webSearch.resultCount })}
           </span>
         ) : undefined,
@@ -915,7 +915,7 @@ function resolveActionPresentation(
         tooltip: classified.rawCommand,
         summaryClassName: CODE_SUMMARY_CLASS,
         trailingMeta: statusInfo.benignNoMatch ? (
-          <span className="text-[10px] text-agent-muted-foreground">{t('no matches')}</span>
+          <span className="text-[0.625rem] text-agent-muted-foreground">{t('no matches')}</span>
         ) : undefined,
         renderBody: () => <TerminalExecutionDetails action={action} />,
       };
@@ -924,7 +924,7 @@ function resolveActionPresentation(
       statusInfo.status === 'failed' &&
       statusInfo.terminal?.exitCode !== null &&
       statusInfo.terminal?.exitCode !== undefined ? (
-        <span className="font-mono text-[10px] text-rose-600 dark:text-rose-400">
+        <span className="font-mono text-[0.625rem] text-rose-600 dark:text-rose-400">
           (exit {statusInfo.terminal.exitCode})
         </span>
       ) : undefined;
@@ -948,7 +948,7 @@ function resolveActionPresentation(
         term.packages && term.packages.length > 0 ? (
           <span
             data-testid="snippet-packages-badge"
-            className="rounded bg-agent-muted px-1.5 py-0.5 font-mono text-[10px] text-agent-muted-foreground"
+            className="rounded bg-agent-muted px-1.5 py-0.5 font-mono text-[0.625rem] text-agent-muted-foreground"
             title={term.packages.join(', ')}
           >
             +{term.packages.length === 1 ? term.packages[0] : `${term.packages[0]} +${term.packages.length - 1}`}
@@ -1323,7 +1323,7 @@ export function ExecutedActionsCard({
             {t('Ran {count} actions automatically', { count: expanded.length })}
           </span>
         </div>
-        <span className="text-[11px] text-agent-muted-foreground">
+        <span className="text-[0.6875rem] text-agent-muted-foreground">
           {runningCount > 0
             ? t('{count} running', { count: runningCount })
             : failureCount > 0

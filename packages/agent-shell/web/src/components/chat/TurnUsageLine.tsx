@@ -19,7 +19,7 @@ export function TurnUsageLine({ usage }: { usage?: TurnUsage }) {
   if (breakdown.totalTokens <= 0) return null;
   return (
     <p
-      className="flex flex-wrap items-center gap-x-1.5 text-[10px] tabular-nums text-[var(--agent-muted-foreground,#6b7280)]"
+      className="flex flex-wrap items-center gap-x-1.5 text-[0.625rem] tabular-nums text-[var(--agent-muted-foreground,#6b7280)]"
       data-testid="turn-usage"
     >
       <span>

@@ -18,7 +18,7 @@ describe('SuggestedReplies', () => {
     expect(onSelect).toHaveBeenCalledWith('把个人简介写得更具体');
     const chips = screen.getByTestId('suggested-replies').querySelectorAll('[data-testid="suggested-reply"]');
     expect(chips).toHaveLength(3);
-    expect(chips[0].className).toContain('text-[12px]');
+    expect(chips[0].className).toContain('text-[0.75rem]');
   });
 
   it('技能下一步多于 3 条时全部画出', () => {

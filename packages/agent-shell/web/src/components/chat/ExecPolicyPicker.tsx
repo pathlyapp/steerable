@@ -69,7 +69,7 @@ export function ExecPolicyPicker({
         title={descriptionText}
         onClick={() => setOpen((next) => !next)}
         className={[
-          'inline-flex h-6 max-w-[150px] shrink-0 items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+          'inline-flex h-6 max-w-[150px] shrink-0 items-center gap-1 rounded-full border px-2 text-[0.75rem] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
           compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : '',
           isFull
             ? 'border-amber-400/55 bg-amber-400/12 font-medium text-amber-700 dark:text-amber-300'
@@ -97,7 +97,7 @@ export function ExecPolicyPicker({
           aria-label={t('Command sandbox')}
           className="absolute bottom-full left-0 z-40 mb-1.5 w-64 max-w-[calc(100cqw-1rem)] rounded-agent-lg border border-agent-border bg-agent-canvas p-3 shadow-lg"
         >
-          <p className="m-0 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="m-0 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {descriptionText}
           </p>
           <div className="my-2.5 border-t border-agent-border/60" />
@@ -110,7 +110,7 @@ export function ExecPolicyPicker({
               onChange(isFull ? 'workspace' : 'full');
               setOpen(false);
             }}
-            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-agent-sm py-0.5 text-left text-[12px] font-medium text-agent-foreground transition-opacity hover:opacity-90"
+            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-agent-sm py-0.5 text-left text-[0.75rem] font-medium text-agent-foreground transition-opacity hover:opacity-90"
           >
             <span>{t('Allow full access')}</span>
             <span

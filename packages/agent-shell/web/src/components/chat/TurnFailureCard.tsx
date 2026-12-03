@@ -112,7 +112,7 @@ export function TurnFailureCard({
             <DetailRow label={t('Cause')}>
               <span className="block">{causeSummary(detail, reason)}</span>
               {presentation.classified && reason !== causeSummary(detail, reason) ? (
-                <code className="mt-0.5 block break-all font-mono text-[11px] text-agent-muted-foreground">
+                <code className="mt-0.5 block break-all font-mono text-[0.6875rem] text-agent-muted-foreground">
                   {reason}
                 </code>
               ) : null}
@@ -131,12 +131,12 @@ export function TurnFailureCard({
             ) : null}
             {happenedAt ? (
               <DetailRow label={t('Time')}>
-                <span className="font-mono text-[11px]">{happenedAt}</span>
+                <span className="font-mono text-[0.6875rem]">{happenedAt}</span>
               </DetailRow>
             ) : null}
             {traceId ? (
               <DetailRow label={t('Trace ID')}>
-                <span className="font-mono text-[11px]">{traceId}</span>
+                <span className="font-mono text-[0.6875rem]">{traceId}</span>
               </DetailRow>
             ) : null}
           </dl>
@@ -264,13 +264,13 @@ function CopyDiagnostics({
       <button
         type="button"
         onClick={() => void copy()}
-        className="inline-flex items-center gap-1 rounded-agent-md border border-agent-border bg-agent-card px-2 py-0.5 text-[11px] hover:bg-agent-muted"
+        className="inline-flex items-center gap-1 rounded-agent-md border border-agent-border bg-agent-card px-2 py-0.5 text-[0.6875rem] hover:bg-agent-muted"
         data-action="copy-diagnostics"
       >
         <LuCopy className="h-3 w-3" />
         {copied ? t('Copied') : t('Copy diagnostic info')}
       </button>
-      <span className="text-[11px] text-agent-muted-foreground">
+      <span className="text-[0.6875rem] text-agent-muted-foreground">
         {t("Doesn't include your API key")}
       </span>
     </div>

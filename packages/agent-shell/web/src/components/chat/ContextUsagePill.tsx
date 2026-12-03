@@ -202,7 +202,7 @@ export function ContextUsagePill({
         onClick={() => setOpen((prev) => !prev)}
         aria-label={`${t('Context window and payload usage')} (${dominantPct}%)`}
         title={`${t('Context window and payload usage')} (${tooltipDetail})`}
-        className={`inline-flex h-6 items-center gap-1 rounded-full border text-[11px] leading-tight tabular-nums transition-colors ${toneClass}`}
+        className={`inline-flex h-6 items-center gap-1 rounded-full border text-[0.6875rem] leading-tight tabular-nums transition-colors ${toneClass}`}
       >
         <ContextRing ratio={dominantRatio} />
         {!isQuietLow && (
@@ -224,7 +224,7 @@ export function ContextUsagePill({
 
           <div className="mt-2 space-y-2">
             <div>
-              <div className="flex items-center justify-between text-[11px] text-agent-muted-foreground">
+              <div className="flex items-center justify-between text-[0.6875rem] text-agent-muted-foreground">
                 <span>{t('Token window')}</span>
                 <span>
                   {formatCompactCount(estTokens)} / {formatCompactCount(maxTokens)} (
@@ -240,7 +240,7 @@ export function ContextUsagePill({
             </div>
 
             <div>
-              <div className="flex items-center justify-between text-[11px] text-agent-muted-foreground">
+              <div className="flex items-center justify-between text-[0.6875rem] text-agent-muted-foreground">
                 <span>{t('Request body')}</span>
                 <span>
                   {formatMegabytes(estBytes)} / {formatMegabytes(maxBytes)} (
@@ -256,7 +256,7 @@ export function ContextUsagePill({
               {showByteDominantHint && (
                 <div
                   data-testid="context-byte-dominant-hint"
-                  className="mt-1 text-[11px] text-agent-muted-foreground"
+                  className="mt-1 text-[0.6875rem] text-agent-muted-foreground"
                 >
                   {t('Primarily used by embedded images or attachments.')}
                 </div>
@@ -264,14 +264,14 @@ export function ContextUsagePill({
             </div>
 
             {cacheHitPct !== null && (
-              <div className="flex items-center justify-between text-[11px] text-agent-muted-foreground">
+              <div className="flex items-center justify-between text-[0.6875rem] text-agent-muted-foreground">
                 <span>{t('Prompt cache hit')}</span>
                 <span>{cacheHitPct}%</span>
               </div>
             )}
 
             {(status?.compactionCount ?? 0) > 0 && (
-              <div className="text-[11px] text-agent-muted-foreground">
+              <div className="text-[0.6875rem] text-agent-muted-foreground">
                 {t('Auto-compacted {count} times in this chat', {
                   count: status?.compactionCount ?? 0,
                 })}
@@ -280,7 +280,7 @@ export function ContextUsagePill({
           </div>
 
           <div className="mt-3 border-t border-agent-border/60 pt-2.5">
-            <label className="block text-[11px] text-agent-muted-foreground">
+            <label className="block text-[0.6875rem] text-agent-muted-foreground">
               {t('Keep specific details (optional)')}
             </label>
             <input
@@ -304,7 +304,7 @@ export function ContextUsagePill({
               <div
                 role="status"
                 data-testid="compact-feedback"
-                className="mt-1.5 text-[11px] text-agent-muted-foreground"
+                className="mt-1.5 text-[0.6875rem] text-agent-muted-foreground"
               >
                 {feedback}
               </div>

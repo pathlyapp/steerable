@@ -73,7 +73,7 @@ export interface ToolExecutionCardProps {
   label?: string;
   /** Structured inline badge rendered between `label` and `payload.summary` (e.g. sandbox posture). */
   badge?: React.ReactNode;
-  /** Typography override for `payload.summary` (e.g. `font-mono text-[11px]`). */
+  /** Typography override for `payload.summary` (e.g. `font-mono text-[0.6875rem]`). */
   summaryClassName?: string;
   /** Native tooltip for untruncated single-line summary; defaults to `payload.summary`. */
   summaryTitle?: string;
@@ -135,7 +135,7 @@ function defaultRender(value: unknown): React.ReactNode {
     text = String(value);
   }
   return (
-    <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-[var(--agent-muted,#f3f4f6)] px-2 py-1.5 text-[11px] text-[var(--agent-foreground,#111827)]">
+    <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-[var(--agent-muted,#f3f4f6)] px-2 py-1.5 text-[0.6875rem] text-[var(--agent-foreground,#111827)]">
       {text}
     </pre>
   );
@@ -342,7 +342,7 @@ export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
             <>
               {payload.args !== undefined && (
                 <section>
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
+                  <div className="mb-1 text-[0.625rem] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
                     {mergedLabels.input}
                   </div>
                   {renderArgs ? renderArgs(payload.args) : defaultRender(payload.args)}
@@ -350,7 +350,7 @@ export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
               )}
               {payload.output !== undefined && (
                 <section>
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
+                  <div className="mb-1 text-[0.625rem] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
                     {mergedLabels.output}
                   </div>
                   {renderOutput ? renderOutput(payload.output) : defaultRender(payload.output)}
@@ -358,10 +358,10 @@ export const ToolExecutionCard: React.FC<ToolExecutionCardProps> = ({
               )}
               {payload.error && (
                 <section>
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-rose-700">
+                  <div className="mb-1 text-[0.625rem] uppercase tracking-wider text-rose-700">
                     {mergedLabels.error}
                   </div>
-                  <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-rose-50/60 px-2 py-1.5 text-[11px] text-rose-700">
+                  <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-rose-50/60 px-2 py-1.5 text-[0.6875rem] text-rose-700">
                     {payload.error}
                   </pre>
                 </section>

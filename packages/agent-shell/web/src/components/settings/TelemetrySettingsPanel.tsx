@@ -94,7 +94,7 @@ export function TelemetrySettingsPanel() {
         ) : (
           <>
             <div className="space-y-1.5">
-              <label className="text-[11px] font-medium text-agent-muted-foreground">
+              <label className="text-[0.6875rem] font-medium text-agent-muted-foreground">
                 {t('Collector URL (/v1/traces)')}
               </label>
               <input
@@ -102,12 +102,12 @@ export function TelemetrySettingsPanel() {
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.target.value)}
                 placeholder={t('http://127.0.0.1:4318/v1/traces (leave blank = telemetry off)')}
-                className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 font-mono text-[11px] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 font-mono text-[0.6875rem] text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-medium text-agent-muted-foreground">
+              <label className="text-[0.6875rem] font-medium text-agent-muted-foreground">
                 {t('Privacy level')}
               </label>
               <div className="flex gap-2">
@@ -128,14 +128,14 @@ export function TelemetrySettingsPanel() {
                     }`}
                   >
                     <div className="text-xs font-medium text-agent-foreground">{t(opt.label)}</div>
-                    <div className="text-[10px] text-agent-muted-foreground">{t(opt.hint)}</div>
+                    <div className="text-[0.625rem] text-agent-muted-foreground">{t(opt.hint)}</div>
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[10px] text-agent-muted-foreground">
+              <p className="text-[0.625rem] text-agent-muted-foreground">
                 {t('At either level, keys and tokens are redacted before export. Leave the URL blank to export nothing.')}
               </p>
               <button
@@ -153,7 +153,7 @@ export function TelemetrySettingsPanel() {
             </div>
 
             {status && (
-              <p className="text-[10px] text-agent-muted-foreground bg-agent-muted/10 px-2 py-1 rounded border border-agent-border/20">
+              <p className="text-[0.625rem] text-agent-muted-foreground bg-agent-muted/10 px-2 py-1 rounded border border-agent-border/20">
                 {status}
               </p>
             )}

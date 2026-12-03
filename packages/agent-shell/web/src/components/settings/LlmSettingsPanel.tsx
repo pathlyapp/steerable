@@ -451,7 +451,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                       </optgroup>
                     )}
                   </select>
-                  <p className="mt-1.5 text-[11px] text-agent-muted-foreground">
+                  <p className="mt-1.5 text-[0.6875rem] text-agent-muted-foreground">
                     {selectedVendor?.id === 'ollama'
                       ? t('Make sure `ollama serve` is running on this computer and you have run `ollama pull <model>`.')
                       : selectedVendor?.id === 'custom'
@@ -484,7 +484,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                     }
                     className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 text-xs text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
                   />
-                  <p className="mt-1.5 text-[11px] text-agent-muted-foreground">
+                  <p className="mt-1.5 text-[0.6875rem] text-agent-muted-foreground">
                     {selectedVendor?.apiBaseUrl
                       ? t('The provider default URL is filled in. Change it for a private deployment.')
                       : t('The catalog has no default URL. Enter it manually.')}
@@ -544,7 +544,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                     </div>
                     <p
                       className={[
-                        'mt-1.5 text-[11px]',
+                        'mt-1.5 text-[0.6875rem]',
                         keyTest.status === 'fail'
                           ? 'text-agent-destructive'
                           : keyTest.status === 'idle' && !settings.apiKey?.trim()
@@ -597,7 +597,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                   {(liveCatalogStatus === 'live' || liveCatalogStatus === 'stale') && (
                     <div
                       data-testid="llm-model-capabilities"
-                      className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-agent-muted-foreground"
+                      className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[0.6875rem] text-agent-muted-foreground"
                     >
                       <span>{t('Current')}</span>
                       {selectedEntry ? (
@@ -611,7 +611,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                       )}
                     </div>
                   )}
-                  <p className="mt-1.5 text-[11px] text-agent-muted-foreground">
+                  <p className="mt-1.5 text-[0.6875rem] text-agent-muted-foreground">
                     {liveCatalogStatus === 'live'
                       ? t('Fetched {count} models from the gateway. You can also type one in.', {
                           count: liveEntries.length,
@@ -637,7 +637,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                       <h4 className="text-xs font-semibold text-agent-muted-foreground uppercase tracking-wide">
                         {t('Vendor parameter presets')}
                       </h4>
-                      <p className="mt-1 text-[11px] text-agent-muted-foreground">
+                      <p className="mt-1 text-[0.6875rem] text-agent-muted-foreground">
                         {t(
                           'Fill requests automatically with the best sampling parameters from vendor docs (temperature / top_p / top_k, etc.).',
                         )}{' '}
@@ -688,11 +688,11 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                           ))}
                         </select>
                       ) : (
-                        <p className="text-[11px] text-agent-muted-foreground">
+                        <p className="text-[0.6875rem] text-agent-muted-foreground">
                           {t('The preset registry comes from the sidecar. Nothing is available while the sidecar is not ready.')}
                         </p>
                       ))}
-                    <p className="text-[11px] text-agent-muted-foreground/80" data-preset-preview>
+                    <p className="text-[0.6875rem] text-agent-muted-foreground/80" data-preset-preview>
                       {presetMode === 'off'
                         ? t('Off: vendor preset parameters are not sent.')
                         : presetMode === 'pinned'
@@ -716,14 +716,14 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                       <h4 className="text-xs font-semibold text-agent-muted-foreground uppercase tracking-wide">
                         {t('Advanced compatibility flags (optional)')}
                       </h4>
-                      <p className="mt-1 text-[11px] text-agent-muted-foreground">
+                      <p className="mt-1 text-[0.6875rem] text-agent-muted-foreground">
                         {t(
                           'Change these only when the vendor gateway differs from the OpenAI protocol and auto-detection does not cover it. "Auto" = the framework matches known vendors by Base URL host name (DeepSeek / Moonshot / OpenRouter / DashScope) and falls back to OpenAI reference behavior otherwise.',
                         )}
                       </p>
                     </div>
                     {compatFlags.length === 0 ? (
-                      <p className="text-[11px] text-agent-muted-foreground">
+                      <p className="text-[0.6875rem] text-agent-muted-foreground">
                         {t('The flag vocabulary comes from the sidecar. This stays empty while the sidecar is not ready; saving is not affected.')}
                       </p>
                     ) : (
@@ -787,7 +787,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                               className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-2 text-xs text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
                             />
                           )}
-                          <p className="mt-1 text-[11px] text-agent-muted-foreground/80">
+                          <p className="mt-1 text-[0.6875rem] text-agent-muted-foreground/80">
                             {flag.description}
                           </p>
                         </div>
@@ -822,7 +822,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                                   : (prev.temperature ?? resolvedPreset?.temperature ?? 0.3),
                             }))
                           }
-                          className={`h-6 rounded-agent-md px-2.5 text-[11px] transition-all ${
+                          className={`h-6 rounded-agent-md px-2.5 text-[0.6875rem] transition-all ${
                             (settings.temperature === undefined ? 'auto' : 'manual') === opt.value
                               ? 'bg-agent-foreground text-agent-canvas'
                               : 'bg-agent-muted text-agent-muted-foreground hover:text-agent-foreground'
@@ -834,7 +834,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                     </div>
                   </div>
                   {settings.temperature === undefined ? (
-                    <p className="text-[11px] text-agent-muted-foreground">
+                    <p className="text-[0.6875rem] text-agent-muted-foreground">
                       {t(
                         'Auto: uses the preset temperature when a vendor preset matches{match}. Otherwise nothing is sent (the vendor server default applies). An explicit manual value takes precedence over the preset.',
                         {
@@ -874,7 +874,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                     placeholder="60000"
                     className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 text-xs text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
                   />
-                  <p className="mt-1.5 text-[11px] text-agent-muted-foreground">
+                  <p className="mt-1.5 text-[0.6875rem] text-agent-muted-foreground">
                     {t(
                       'Maximum tokens a single conversation may consume in total (default 60,000). It stops automatically when the limit is exceeded, to prevent endless model loops or unexpected token usage.',
                     )}
@@ -899,7 +899,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                       placeholder={t('Blank = default (background 30s / terminal 60s)')}
                       className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 text-xs text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
                     />
-                    <p className="mt-1.5 text-[11px] text-agent-muted-foreground">
+                    <p className="mt-1.5 text-[0.6875rem] text-agent-muted-foreground">
                       {t(
                         'Default wait time for local commands that do not set a timeout explicitly. Launch commands containing "gui" are exempt: on timeout they are treated as "program started and still running", not as a failure or a repeated launch.',
                       )}

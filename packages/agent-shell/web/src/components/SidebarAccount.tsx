@@ -128,7 +128,7 @@ export function SidebarAccount() {
           </span>
         ) : (
           <span
-            className="truncate text-[11px] text-agent-muted-foreground"
+            className="truncate text-[0.6875rem] text-agent-muted-foreground"
             title={t('Balance unavailable')}
           >
             {t('Balance unavailable')}

@@ -66,7 +66,7 @@ export const CompactListRow: Story = {
   args: {
     label: 'Terminal',
     compactStatus: true,
-    summaryClassName: 'font-mono text-[11px] text-[var(--agent-foreground,#111827)]',
+    summaryClassName: 'font-mono text-[0.6875rem] text-[var(--agent-foreground,#111827)]',
     payload: {
       id: 'tool-exec-3',
       name: 'local_exec_shell',
@@ -87,9 +87,9 @@ export const GhostTreeRow: Story = {
     variant: 'ghost',
     quietSuccess: true,
     label: 'Edited',
-    summaryClassName: 'font-mono text-[11px] text-[var(--agent-foreground,#111827)]',
+    summaryClassName: 'font-mono text-[0.6875rem] text-[var(--agent-foreground,#111827)]',
     trailingMeta: (
-      <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums">
+      <span className="inline-flex items-center gap-1 font-mono text-[0.6875rem] tabular-nums">
         <span className="text-emerald-700">+18</span>
         <span className="text-rose-700">-5</span>
       </span>

@@ -56,9 +56,11 @@ describe('ui scale', () => {
     expect(document.documentElement.style.getPropertyValue('--agent-ui-scale')).toBe('');
   });
 
-  it('scales the root with zoom so pixel type and rem spacing move together', () => {
+  it('scales the root with zoom and uses a 110% root rem baseline', () => {
     const css = readFileSync(resolve(here, '../styles/index.css'), 'utf8');
     const html = readFileSync(resolve(here, '../../app/index.html'), 'utf8');
+    expect(css).toContain('font-size: 110%;');
+    expect(css).toContain('font-size: 0.75rem;');
     expect(css).toContain('zoom: var(--agent-ui-scale, 1);');
     expect(html).toContain(UI_SCALE_STORAGE_KEY);
     expect(html).toContain('--agent-ui-scale');

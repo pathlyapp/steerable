@@ -122,7 +122,7 @@ export function UsagePanel() {
             {t('Loading usage...')}
           </div>
         ) : !summary || summary.byModel.length === 0 ? (
-          <p className="text-[11px] text-agent-muted-foreground py-2">
+          <p className="text-[0.6875rem] text-agent-muted-foreground py-2">
             {t('No usage in this time window yet. After a conversation turn finishes, tokens and cost are grouped by model here.')}
           </p>
         ) : (
@@ -130,26 +130,26 @@ export function UsagePanel() {
             {/* 总计卡片 */}
             <div className="grid grid-cols-4 gap-2">
               <div className="rounded-agent-md border border-agent-border bg-agent-canvas px-2.5 py-2">
-                <div className="text-[10px] text-agent-muted-foreground">{t('Total turns')}</div>
+                <div className="text-[0.625rem] text-agent-muted-foreground">{t('Total turns')}</div>
                 <div className="text-xs font-semibold text-agent-foreground">{summary.totals.turns}</div>
               </div>
               <div className="rounded-agent-md border border-agent-border bg-agent-canvas px-2.5 py-2">
-                <div className="text-[10px] text-agent-muted-foreground">{t('Total tokens')}</div>
+                <div className="text-[0.625rem] text-agent-muted-foreground">{t('Total tokens')}</div>
                 <div className="text-xs font-semibold text-agent-foreground">{formatTokens(summary.totals.totalTokens)}</div>
               </div>
               <div className="rounded-agent-md border border-agent-border bg-agent-canvas px-2.5 py-2">
-                <div className="text-[10px] text-agent-muted-foreground">{t('Cache hits')}</div>
+                <div className="text-[0.625rem] text-agent-muted-foreground">{t('Cache hits')}</div>
                 <div className="text-xs font-semibold text-agent-foreground">{formatTokens(summary.totals.cachedPromptTokens)}</div>
               </div>
               <div className="rounded-agent-md border border-agent-border bg-agent-canvas px-2.5 py-2">
-                <div className="text-[10px] text-agent-muted-foreground">{t('Estimated cost')}</div>
+                <div className="text-[0.625rem] text-agent-muted-foreground">{t('Estimated cost')}</div>
                 <div className="text-xs font-semibold text-agent-foreground">{formatCost(summary.totals.costUsd)}</div>
               </div>
             </div>
 
             {/* 按模型分桶 */}
             <div className="rounded-agent-md border border-agent-border overflow-hidden">
-              <table className="w-full text-[11px]">
+              <table className="w-full text-[0.6875rem]">
                 <thead>
                   <tr className="bg-agent-muted/40 text-agent-muted-foreground">
                     <th className="text-left font-medium px-2.5 py-1.5">{t('Model')}</th>
@@ -175,7 +175,7 @@ export function UsagePanel() {
               </table>
             </div>
 
-            <p className="text-[10px] text-agent-muted-foreground">
+            <p className="text-[0.625rem] text-agent-muted-foreground">
               {t(
                 'Cost is estimated from the framework price table and converted to RMB at about 1 USD = 7.2 CNY. Only models with a price are counted; "—" means the model has no price (local or unknown). Cache hits are the tokens served from the prompt cache.',
               )}
@@ -183,7 +183,7 @@ export function UsagePanel() {
             {summary.totals.partialTurns > 0 && (
               // 外部引擎子代理不报 token，那几轮存下的数字只是下限。
               // 不加这句，偏小的合计会被读成完整账单。
-              <p className="text-[10px] text-agent-muted-foreground">
+              <p className="text-[0.625rem] text-agent-muted-foreground">
                 {t(
                   '{turns} turns exclude sub-agents whose engine reports no tokens; their share is not counted.',
                   { turns: summary.totals.partialTurns },

@@ -162,14 +162,14 @@ export function ToolCallRenderer(props: ToolCallRendererProps) {
           </span>
           <span
             className={cn(
-              'shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+              'shrink-0 rounded-full border px-1.5 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wide',
               modeBadgeClass[status.mode],
             )}
           >
             {status.mode}
           </span>
         </span>
-        <span className="shrink-0 text-[10px] uppercase tracking-wide text-agent-muted-foreground">
+        <span className="shrink-0 text-[0.625rem] uppercase tracking-wide text-agent-muted-foreground">
           {status.status}
         </span>
       </button>

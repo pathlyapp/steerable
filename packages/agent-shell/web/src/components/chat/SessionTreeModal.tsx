@@ -207,7 +207,7 @@ export function SessionTreeModal({ chatId, onClose, onBranchSwitched }: SessionT
         </div>
 
         {!loading && !isEmpty && (
-          <div className="border-t border-agent-border px-3 py-1.5 text-[10px] text-agent-muted-foreground/80">
+          <div className="border-t border-agent-border px-3 py-1.5 text-[0.625rem] text-agent-muted-foreground/80">
             {data?.truncated
               ? t('Too many branches. The tree is truncated (only some nodes are shown).')
               : t('Click to switch branches. ↑↓ to move, Enter to switch, Esc to close.')}

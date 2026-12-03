@@ -82,7 +82,7 @@ export function ProjectTrustBanner({ chatId, project, onTrustChanged }: ProjectT
   }
 
   return (
-    <div className="mx-3 mb-1 flex items-center justify-between gap-3 rounded-agent-md border border-agent-border bg-agent-muted/30 px-3 py-1.5 text-[11px] text-agent-muted-foreground">
+    <div className="mx-3 mb-1 flex items-center justify-between gap-3 rounded-agent-md border border-agent-border bg-agent-muted/30 px-3 py-1.5 text-[0.6875rem] text-agent-muted-foreground">
       <div className="flex items-center gap-1.5">
         <LuShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
         <span>

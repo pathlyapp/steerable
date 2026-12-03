@@ -213,9 +213,9 @@ export function InsightsSettingsPanel() {
           )}
         </p>
         {!hasHostBridge() ? (
-          <p className="text-[11px] text-agent-muted-foreground">{t('Open this in the desktop app')}</p>
+          <p className="text-[0.6875rem] text-agent-muted-foreground">{t('Open this in the desktop app')}</p>
         ) : loading ? (
-          <p className="text-[11px] text-agent-muted-foreground">{t('Loading…')}</p>
+          <p className="text-[0.6875rem] text-agent-muted-foreground">{t('Loading…')}</p>
         ) : (
           <>
             <label className="flex items-start gap-2 text-xs">
@@ -226,7 +226,7 @@ export function InsightsSettingsPanel() {
               />
               <span>
                 {t('Auto-upload')} <strong>{t('behavior')}</strong>
-                <span className="block text-[10px] text-agent-muted-foreground">{t('Opens, sends, stuck settings, and so on. No question or answer text.')}</span>
+                <span className="block text-[0.625rem] text-agent-muted-foreground">{t('Opens, sends, stuck settings, and so on. No question or answer text.')}</span>
               </span>
             </label>
             <label className="flex items-start gap-2 text-xs">
@@ -237,7 +237,7 @@ export function InsightsSettingsPanel() {
               />
               <span>
                 {t('Auto-upload')} <strong>{t('conversations')}</strong>
-                <span className="block text-[10px] text-agent-muted-foreground">{t('Questions and answers (keys and user directories are redacted)')}</span>
+                <span className="block text-[0.625rem] text-agent-muted-foreground">{t('Questions and answers (keys and user directories are redacted)')}</span>
               </span>
             </label>
             <label className="flex items-start gap-2 text-xs">
@@ -248,7 +248,7 @@ export function InsightsSettingsPanel() {
               />
               <span>
                 {t('Auto-upload')} <strong>{t('user info')}</strong>
-                <span className="block text-[10px] text-agent-muted-foreground">{t('Separate from the two above. If unchecked, your name and email stay on this device only.')}</span>
+                <span className="block text-[0.625rem] text-agent-muted-foreground">{t('Separate from the two above. If unchecked, your name and email stay on this device only.')}</span>
               </span>
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -260,7 +260,7 @@ export function InsightsSettingsPanel() {
                   ['note', 'Anything to tell us'],
                 ] as const
               ).map(([key, label]) => (
-                <label key={key} className="space-y-1 text-[11px] text-agent-muted-foreground">
+                <label key={key} className="space-y-1 text-[0.6875rem] text-agent-muted-foreground">
                   {t(label)}
                   <input
                     value={data.profile[key]}
@@ -272,7 +272,7 @@ export function InsightsSettingsPanel() {
                 </label>
               ))}
             </div>
-            <p className="text-[10px] text-agent-muted-foreground">
+            <p className="text-[0.625rem] text-agent-muted-foreground">
               {t(
                 'Recorded on this device: behavior {events} / conversations {turns} / profile {profile}, pending upload {pending}',
                 {
@@ -310,7 +310,7 @@ export function InsightsSettingsPanel() {
             </div>
           </>
         )}
-        {status && <p className="text-[10px] text-agent-muted-foreground">{status}</p>}
+        {status && <p className="text-[0.625rem] text-agent-muted-foreground">{status}</p>}
       </div>
       {error && (
         <div className="rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 p-2.5 text-xs text-agent-destructive">

@@ -34,7 +34,7 @@ export function ModelCapabilityChips({
           data-capability={chip.key}
           title={chip.title}
           className={[
-            'inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] leading-none',
+            'inline-flex items-center rounded border px-1.5 py-0.5 text-[0.625rem] leading-none',
             CHIP_CLASS[chip.kind],
           ].join(' ')}
         >

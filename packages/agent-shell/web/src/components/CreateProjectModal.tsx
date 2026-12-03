@@ -167,14 +167,14 @@ export function CreateProjectModal({
             />
           </label>
           {!isEdit && (
-            <p className="px-1 text-[11px] text-agent-muted-foreground">
+            <p className="px-1 text-[0.6875rem] text-agent-muted-foreground">
               {t('Default location: {path}', { path: homePreview })}
             </p>
           )}
 
           <div>
             <div className="mb-1 text-sm text-agent-foreground">{t('Source folders')}</div>
-            <p className="mb-2 text-[11px] text-agent-muted-foreground">
+            <p className="mb-2 text-[0.6875rem] text-agent-muted-foreground">
               {t('These folders and their subfolders are readable and writable.')}
             </p>
             <div className="overflow-hidden rounded-2xl border border-agent-border">

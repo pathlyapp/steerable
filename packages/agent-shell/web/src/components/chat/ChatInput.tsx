@@ -2243,7 +2243,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         )}
         {mentionQuery && mentionSuggestions.length > 0 && (
           <div className="absolute bottom-full left-3 z-50 mb-1 max-h-72 w-80 max-w-[calc(100cqw-1.5rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg">
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
+            <div className="px-2 py-1 text-[0.625rem] font-semibold uppercase tracking-wider text-agent-muted-foreground">
               {t('@ Choose an Agent or past chat')}
             </div>
             {mentionSuggestions.map((item, idx) => (
@@ -2265,7 +2265,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 {item.type === 'agent' ? (
                   <span
                     aria-hidden="true"
-                    className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
+                    className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[0.5625rem] font-semibold text-white"
                     style={{ backgroundColor: item.color || '#7c3aed' }}
                   >
                     {item.label.trim()[0]?.toUpperCase() ?? 'A'}
@@ -2278,12 +2278,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
                     <span className="truncate text-xs font-medium">@{item.label}</span>
-                    <span className="shrink-0 rounded-full bg-agent-muted px-1.5 py-0.5 text-[10px] text-agent-muted-foreground">
+                    <span className="shrink-0 rounded-full bg-agent-muted px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground">
                       {item.type === 'agent' ? 'Agent' : t('Chat')}
                     </span>
                   </span>
                   {item.description && (
-                    <span className="mt-0.5 line-clamp-1 block text-[10px] text-agent-muted-foreground/80">
+                    <span className="mt-0.5 line-clamp-1 block text-[0.625rem] text-agent-muted-foreground/80">
                       {item.description}
                     </span>
                   )}
@@ -2301,7 +2301,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               row.type === 'header' ? (
                 <div
                   key={`header-${row.label}`}
-                  className="px-2 py-1 text-[10px] font-semibold text-agent-muted-foreground uppercase tracking-wider"
+                  className="px-2 py-1 text-[0.625rem] font-semibold text-agent-muted-foreground uppercase tracking-wider"
                 >
                   {row.label}
                 </div>
@@ -2337,11 +2337,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                       <>
                         <div className="text-xs font-medium truncate">
                           {row.item.label}
-                          <span className="ml-1.5 text-[10px] font-normal text-agent-muted-foreground/70">
+                          <span className="ml-1.5 text-[0.625rem] font-normal text-agent-muted-foreground/70">
                             /{row.item.insertToken}
                           </span>
                         </div>
-                        <div className="text-[10px] text-agent-muted-foreground/80 line-clamp-1">
+                        <div className="text-[0.625rem] text-agent-muted-foreground/80 line-clamp-1">
                           {row.item.description}
                         </div>
                       </>
@@ -2351,7 +2351,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                           {row.item.skill.displayName ? (
                             <>
                               {t(row.item.skill.displayName)}
-                              <span className="ml-1.5 text-[10px] font-normal text-agent-muted-foreground/70">
+                              <span className="ml-1.5 text-[0.625rem] font-normal text-agent-muted-foreground/70">
                                 /{row.item.skill.name}
                               </span>
                             </>
@@ -2360,7 +2360,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                           )}
                         </div>
                         {row.item.skill.description && (
-                          <div className="text-[10px] text-agent-muted-foreground/80 line-clamp-1">
+                          <div className="text-[0.625rem] text-agent-muted-foreground/80 line-clamp-1">
                             {row.item.skill.description}
                           </div>
                         )}
@@ -2369,15 +2369,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                       <>
                         <div className="text-xs font-medium truncate">
                           {row.item.mcp.toolName}
-                          <span className="ml-1.5 text-[10px] font-normal text-agent-muted-foreground/70">
+                          <span className="ml-1.5 text-[0.625rem] font-normal text-agent-muted-foreground/70">
                             · {row.item.mcp.serverName}
                           </span>
                         </div>
-                        <div className="text-[10px] text-agent-muted-foreground/60 truncate">
+                        <div className="text-[0.625rem] text-agent-muted-foreground/60 truncate">
                           /{row.item.mcp.token}
                         </div>
                         {row.item.mcp.description && (
-                          <div className="text-[10px] text-agent-muted-foreground/80 line-clamp-1">
+                          <div className="text-[0.625rem] text-agent-muted-foreground/80 line-clamp-1">
                             {row.item.mcp.description}
                           </div>
                         )}
@@ -2413,7 +2413,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         >
           {pendingFollowUps.length > 0 && (
             <div className="flex flex-col gap-1 border-b border-agent-border bg-agent-muted/30 px-2.5 py-1.5">
-              <div className="text-[11px] font-medium text-agent-muted-foreground">
+              <div className="text-[0.6875rem] font-medium text-agent-muted-foreground">
                 {t(
                   'Queued ({count}) · Sent when this turn ends · Restored to the input box if stopped',
                   { count: pendingFollowUps.length },
@@ -2442,7 +2442,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           {steerNotice && (
             <div
               role="status"
-              className="border-b border-agent-border bg-agent-muted/20 px-2.5 py-1 text-[11px] text-agent-muted-foreground"
+              className="border-b border-agent-border bg-agent-muted/20 px-2.5 py-1 text-[0.6875rem] text-agent-muted-foreground"
             >
               {steerNotice}
             </div>
@@ -2493,7 +2493,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           )}
           <div
             ref={toolbarRowRef}
-            className="select-none flex items-center justify-between gap-1.5 px-2 py-1.5 text-[12px] leading-[1.45] @max-[280px]:flex-wrap"
+            className="select-none flex items-center justify-between gap-1.5 px-2 py-1.5 text-[0.75rem] leading-[1.45] @max-[280px]:flex-wrap"
           >
             {/* Left cluster: shrink-0 prevents visual overflow onto right-side Plan toggle in narrow columns. */}
             <div ref={toolbarLeftRef} className="flex shrink-0 items-center gap-1">
@@ -2537,11 +2537,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               {isStreaming && (
                 <div
                   ref={hintRef}
-                  className={`${hintsSuppressed ? 'hidden' : 'block'} shrink-0 text-[11px] text-agent-muted-foreground/80`}
+                  className={`${hintsSuppressed ? 'hidden' : 'block'} shrink-0 text-[0.6875rem] text-agent-muted-foreground/80`}
                 >
                   {onFollowUp && (
                     <span className="ml-1.5">
-                      <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
+                      <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[0.625rem]">
                         Enter
                       </kbd>
                       <span className="ml-1">{t('Queue')}</span>
@@ -2549,18 +2549,18 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   )}
                   {onSteer && (
                     <span className="ml-1.5">
-                      <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
+                      <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[0.625rem]">
                         {MOD_KEY_LABEL}
                       </kbd>
                       <span className="mx-0.5">+</span>
-                      <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
+                      <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[0.625rem]">
                         Enter
                       </kbd>
                       <span className="ml-1">{t('Interject')}</span>
                     </span>
                   )}
                   <span className="ml-1.5">
-                    <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[10px]">
+                    <kbd className="rounded border border-agent-border bg-agent-muted px-1 font-sans text-[0.625rem]">
                       Esc
                     </kbd>
                     <span className="ml-1">{t('Stop')}</span>
@@ -2679,7 +2679,7 @@ function ModePlanToggle({
       }
       data-testid="mode-plan"
       className={[
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70 @max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0',
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[0.75rem] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70 @max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0',
         isPlan
           ? 'border-amber-400/55 bg-amber-400/15 font-medium text-amber-700 dark:text-amber-300'
           : 'border-transparent bg-transparent text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
@@ -2740,7 +2740,7 @@ function AgentSelect({
         type="button"
         onClick={() => onOpenChange(!open)}
         disabled={disabled}
-        className="inline-flex h-6 max-w-[140px] items-center gap-1.5 rounded-full px-2 text-[11px] leading-none text-agent-muted-foreground/85 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]"
+        className="inline-flex h-6 max-w-[140px] items-center gap-1.5 rounded-full px-2 text-[0.6875rem] leading-none text-agent-muted-foreground/85 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]"
         title={buttonTitle}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -2766,7 +2766,7 @@ function AgentSelect({
           role="menu"
           className="absolute bottom-full left-0 z-50 mb-1 max-h-64 w-72 max-w-[calc(100cqw-1.5rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
         >
-          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
+          <div className="px-2 py-1 text-[0.625rem] font-semibold uppercase tracking-wider text-agent-muted-foreground">
             {t('Choose an expert')}
           </div>
           {agents.map((item) => {
@@ -2797,18 +2797,18 @@ function AgentSelect({
                       {agentLabel(item)}
                     </span>
                     {isPrimary && (
-                      <span className="inline-flex items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[9px] font-medium text-agent-foreground">
+                      <span className="inline-flex items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[0.5625rem] font-medium text-agent-foreground">
                         {t('Current')}
                       </span>
                     )}
                     {!isPrimary && isMentioned && (
-                      <span className="inline-flex items-center rounded bg-agent-muted px-1 py-0.5 text-[9px] font-medium text-agent-muted-foreground border border-agent-border">
+                      <span className="inline-flex items-center rounded bg-agent-muted px-1 py-0.5 text-[0.5625rem] font-medium text-agent-muted-foreground border border-agent-border">
                         {t('Mentioned')}
                       </span>
                     )}
                   </span>
                   {item.description && (
-                    <span className="mt-0.5 line-clamp-2 block text-[10px] text-agent-muted-foreground/80">
+                    <span className="mt-0.5 line-clamp-2 block text-[0.625rem] text-agent-muted-foreground/80">
                       {item.description}
                     </span>
                   )}
@@ -2841,7 +2841,7 @@ function AgentDot({ agent }: { agent: LocalChatAgent }) {
   return (
     <span
       aria-hidden="true"
-      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
+      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-full text-[0.5625rem] font-semibold text-white"
       style={{
         width: 14,
         height: 14,

@@ -153,13 +153,13 @@ function ArgumentPreviewBox({ preview }: { preview: ArgumentPreview }) {
       return (
         <div className="overflow-hidden rounded-agent-md border border-agent-border/70 bg-agent-muted/40">
           {(preview.language || preview.packages.length > 0 || preview.cwd) && (
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-agent-border/60 bg-agent-muted/60 px-2.5 py-1 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-agent-border/60 bg-agent-muted/60 px-2.5 py-1 text-[0.6875rem]">
               {preview.language && (
                 <span className="font-medium text-agent-foreground">{preview.language}</span>
               )}
               {preview.packages.length > 0 && (
                 <span
-                  className="rounded border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-amber-900 dark:text-amber-200"
+                  className="rounded border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-amber-900 dark:text-amber-200"
                   data-testid="approval-snippet-packages"
                 >
                   {t('Install packages: {packages}', {
@@ -185,7 +185,7 @@ function ArgumentPreviewBox({ preview }: { preview: ArgumentPreview }) {
             <span>{preview.command}</span>
           </pre>
           {preview.cwd && (
-            <div className="border-t border-agent-border/60 px-3 py-1 font-mono text-[11px] text-agent-muted-foreground">
+            <div className="border-t border-agent-border/60 px-3 py-1 font-mono text-[0.6875rem] text-agent-muted-foreground">
               cwd: {preview.cwd}
             </div>
           )}
@@ -198,7 +198,7 @@ function ArgumentPreviewBox({ preview }: { preview: ArgumentPreview }) {
             {preview.path}
           </div>
           {preview.body && (
-            <pre className="whitespace-pre-wrap break-words border-t border-agent-border/60 px-3 py-2 font-mono text-[11px] leading-relaxed text-agent-muted-foreground">
+            <pre className="whitespace-pre-wrap break-words border-t border-agent-border/60 px-3 py-2 font-mono text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
               {preview.body}
             </pre>
           )}
@@ -442,7 +442,7 @@ export function ApprovalPromptMenu({
             )}
           </div>
           {pendingCount > 0 && (
-            <div className="mt-0.5 text-[11px] text-agent-muted-foreground">
+            <div className="mt-0.5 text-[0.6875rem] text-agent-muted-foreground">
               {t('{count} more awaiting approval', { count: pendingCount })}
             </div>
           )}
@@ -452,32 +452,32 @@ export function ApprovalPromptMenu({
       <div className="max-h-48 overflow-auto px-3 py-2">
         <ArgumentPreviewBox preview={shownPreview} />
         {isOutward ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {t(
               'This action submits data to an external system or modifies authoritative records. Session and permanent auto-allow grants are disabled.',
             )}
           </p>
         ) : isEgress ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {t(
               'This domain is not on the egress allowlist. Check the full spelling before allowing it (lookalike domains often use similar spellings, such as cdn.jsdelivr.net.evil.com). Allowing it applies only to this chat. To allow it permanently, add the domain to the egress allowlist in Settings.',
             )}
           </p>
         ) : isSandboxEscalation ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {t(
               'The workspace sandbox blocked this command. Allowing it retries only this command, without limiting where it can write.',
             )}
           </p>
         ) : isBrowser ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {t(
               'Opening pages, clicking, filling, and pressing keys act on that site and can send information off this computer. Scrolling, reading, and screenshots do not need approval.',
             )}
           </p>
         ) : isDangerous ? (
           <p
-            className="mt-2 text-[11px] leading-relaxed text-agent-destructive"
+            className="mt-2 text-[0.6875rem] leading-relaxed text-agent-destructive"
             data-testid="approval-dangerous-reason"
           >
             {t('This command can delete or overwrite data: {reason}', {
@@ -486,14 +486,14 @@ export function ApprovalPromptMenu({
           </p>
         ) : folderGrant ? (
           <p
-            className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground"
+            className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground"
             data-testid="approval-folder-grant"
           >
             {t('Target folder: {dir}', { dir: folderGrant })}
           </p>
         ) : missingPackages.length > 0 ? (
           <p
-            className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground"
+            className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground"
             data-testid="approval-missing-packages"
           >
             {t('Needs a new package: {packages}', {
@@ -501,7 +501,7 @@ export function ApprovalPromptMenu({
             })}
           </p>
         ) : outsideWorkspace ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {current.outsideWorkspaceKind === 'workspace'
               ? cwd
                 ? t(
@@ -521,7 +521,7 @@ export function ApprovalPromptMenu({
                   )}
           </p>
         ) : isSnippet ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {shownPreview.kind === 'snippet' && shownPreview.packages.length > 0
               ? sandboxOff
                 ? t('Installs {packages} before running. The command sandbox is off.', {
@@ -537,7 +537,7 @@ export function ApprovalPromptMenu({
         ) : (
           <>
             {current.category !== current.toolName && (
-              <p className="mt-2 text-[11px] text-agent-muted-foreground">
+              <p className="mt-2 text-[0.6875rem] text-agent-muted-foreground">
                 {t(
                   'Saved category: {category} (a chat or always decision applies to every call in this category)',
                   { category: current.category },
@@ -545,7 +545,7 @@ export function ApprovalPromptMenu({
               </p>
             )}
             {isSandboxedShell && !sandboxOff && (
-              <p className="mt-2 text-[11px] leading-relaxed text-agent-muted-foreground">
+              <p className="mt-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
                 {t(
                   'Runs in the workspace sandbox. Writes outside it are blocked. To write outside, switch the sandbox to "Full access" and try again.',
                 )}
@@ -669,7 +669,7 @@ export function ApprovalPromptMenu({
                             prefix: commandPrefix.join(' '),
                           })}
                         </span>
-                        <span className="text-[11px] leading-snug text-agent-muted-foreground">
+                        <span className="text-[0.6875rem] leading-snug text-agent-muted-foreground">
                           {t('Saved on this computer and applies to matching commands in every chat')}
                         </span>
                       </button>
@@ -689,7 +689,7 @@ export function ApprovalPromptMenu({
                           <span className="text-xs font-medium text-agent-foreground">
                             {alwaysAllowLabel}
                           </span>
-                          <span className="text-[11px] leading-snug text-agent-muted-foreground">
+                          <span className="text-[0.6875rem] leading-snug text-agent-muted-foreground">
                             {t('Saved on this computer and applies to every chat')}
                           </span>
                         </button>
@@ -709,7 +709,7 @@ export function ApprovalPromptMenu({
                       <span className="text-xs font-medium text-agent-foreground">
                         {t('Deny for this chat')}
                       </span>
-                      <span className="text-[11px] leading-snug text-agent-muted-foreground">
+                      <span className="text-[0.6875rem] leading-snug text-agent-muted-foreground">
                         {t('Automatically deny in this chat')}
                       </span>
                     </button>
@@ -727,7 +727,7 @@ export function ApprovalPromptMenu({
                         <span className="text-xs font-medium text-agent-destructive">
                           {t('Always deny')}
                         </span>
-                        <span className="text-[11px] leading-snug text-agent-muted-foreground">
+                        <span className="text-[0.6875rem] leading-snug text-agent-muted-foreground">
                           {t('Block on this computer across every chat')}
                         </span>
                       </button>
@@ -749,7 +749,7 @@ export function ApprovalPromptMenu({
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="hidden text-[11px] text-agent-muted-foreground sm:inline">
+              <span className="hidden text-[0.6875rem] text-agent-muted-foreground sm:inline">
                 {isEgress || isDangerous
                   ? t('Esc to deny')
                   : folderGrant
@@ -768,7 +768,7 @@ export function ApprovalPromptMenu({
           </div>
 
           {isEgress && (
-            <p className="text-[11px] leading-relaxed text-agent-muted-foreground">
+            <p className="text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
               {t(
                 'With no action for about 3 minutes, the request is denied and that network access fails.',
               )}

@@ -43,7 +43,7 @@ export function OrchestrationSettingsPanel() {
                 })}
               </span>
               {enabled && setting.maxDepth > 1 ? (
-                <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
+                <span className="mt-0.5 block text-[0.6875rem] text-amber-700 dark:text-amber-300">
                   {t(
                     'Allowing children to spawn further sub-agents raises token use and unpredictability with every extra layer.',
                   )}

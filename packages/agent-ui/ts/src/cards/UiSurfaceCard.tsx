@@ -71,13 +71,13 @@ export const UiSurfaceCard: React.FC<UiSurfaceCardProps> = ({
           <span className="font-semibold text-slate-900 dark:text-slate-100">
             {payload.title}
           </span>
-          <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+          <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[0.6875rem] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
             v{payload.revision}
           </span>
           {draft.selectedRowIds.length > 0 ? (
             <span
               data-testid="ui-surface-card-draft-count"
-              className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300"
+              className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[0.6875rem] font-medium text-blue-700 dark:text-blue-300"
             >
               {draft.selectedRowIds.length} selected
             </span>
@@ -100,7 +100,7 @@ export const UiSurfaceCard: React.FC<UiSurfaceCardProps> = ({
       ) : null}
 
       {stepComponent && Array.isArray(stepComponent.steps) && stepComponent.steps.length > 0 ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300">
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[0.6875rem] text-slate-700 dark:text-slate-300">
           {stepComponent.steps.map((step, idx) => {
             const mark =
               step.status === 'completed'
@@ -122,7 +122,7 @@ export const UiSurfaceCard: React.FC<UiSurfaceCardProps> = ({
         </div>
       ) : null}
 
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-[0.6875rem] text-slate-500 dark:text-slate-400">
         {tableComponent ? <span>{resolvedRows.length} rows</span> : null}
         {sourceNames.length > 0 ? (
           <span>Source: {sourceNames.join(', ')}</span>

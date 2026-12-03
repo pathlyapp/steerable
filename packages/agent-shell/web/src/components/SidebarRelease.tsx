@@ -58,7 +58,7 @@ export function SidebarVersionLabel({ release }: { release: AppReleaseView }) {
   if (!release.version) return null;
   return (
     <span
-      className="ml-auto text-[10px] tabular-nums text-agent-muted-foreground/70"
+      className="ml-auto text-[0.625rem] tabular-nums text-agent-muted-foreground/70"
       data-testid="sidebar-app-version"
       title={t('Current version {version}', { version: release.version })}
     >
