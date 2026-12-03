@@ -11,7 +11,7 @@ import type {
   InsightsSettings,
   InsightsSettingsPatch,
 } from './insights-settings.js';
-import type { LlmSettings } from './llm-settings.js';
+import type { LlmSettings, LlmSettingsDocument } from './llm-settings.js';
 import type { TelemetrySettings } from './telemetry-settings.js';
 import type { UsageSummary } from './usage-summary.js';
 import type { ReliabilitySummary } from './reliability-summary.js';
@@ -95,8 +95,11 @@ export interface ScopedStore extends Partial<Phase9ScopedStore> {
   }): Promise<void>;
   getUsageSummary(sinceDays?: number): Promise<UsageSummary>;
   getReliabilitySummary(sinceDays?: number): Promise<ReliabilitySummary>;
-  getLlmSettings(): Promise<LlmSettings | null>;
+  /** Locked deployments may consult pre-connections settings, never a connection's credentials. */
+  getLlmSettings(legacyOnly?: boolean): Promise<LlmSettings | null>;
   setLlmSettings(settings: LlmSettings): Promise<LlmSettings>;
+  getLlmSettingsDocument(): Promise<LlmSettingsDocument | null>;
+  setLlmSettingsDocument(document: LlmSettingsDocument): Promise<LlmSettingsDocument>;
   getTelemetrySettings(): Promise<TelemetrySettings | null>;
   setTelemetrySettings(settings: Partial<TelemetrySettings>): Promise<TelemetrySettings>;
   getWebSearchSettings(): Promise<WebSearchSettings | null>;

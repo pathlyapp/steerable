@@ -8,12 +8,13 @@ import {
 } from '../brand.js';
 import { isShellBuiltinAgentEnabled } from '../product-config.js';
 import {
-  DEFAULT_LLM_SETTINGS,
-  llmSettingsCarryExpiredBakedKey,
-  llmSettingsCarryRetiredDeepSeekModel,
-  llmSettingsMatchOllamaDefaults,
   mergeLlmSettings,
+  normalizeLlmSettingsDocument,
+  patchDefaultConnection,
+  resolveConnectionSettings,
+  startupLlmSettingsDocument,
   type LlmSettings,
+  type LlmSettingsDocument,
 } from './llm-settings.js';
 import { emitChatActivity } from './chat-activity.js';
 import { MESSAGE_ORDER_DESC } from './message-order.js';
@@ -202,7 +203,12 @@ function parseDependsOn(raw: unknown): string[] | null {
   }
 }
 
-export type { LlmSettings, LlmProvider } from './llm-settings.js';
+export type {
+  LlmSettings,
+  LlmSettingsDocument,
+  LlmConnection,
+  LlmProvider,
+} from './llm-settings.js';
 export { DEFAULT_SYSTEM_PROMPT } from './llm-settings.js';
 export type { TelemetrySettings, TelemetryPrivacyMode } from './telemetry-settings.js';
 export {
@@ -1038,31 +1044,8 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
       }
     }
 
-    const hasSettings = await this.getLlmSettings();
-    if (!hasSettings) {
-      // 全新安装：直接写出厂默认 (DEFAULT_LLM_SETTINGS = OpenAI 兼容 / DeepSeek)。
-      await this.setLlmSettings(DEFAULT_LLM_SETTINGS);
-    } else if (llmSettingsMatchOllamaDefaults(hasSettings)) {
-      // 老安装但用户从未改过 LLM 设置（依然停留在出厂 Ollama 预设）：静默迁移
-      // 到 DeepSeek 默认，避免 Windows 用户卡在"本机没装 ollama → 上来就不能聊"。
-      await this.setLlmSettings(DEFAULT_LLM_SETTINGS);
-    } else {
-      let next = hasSettings;
-      if (llmSettingsCarryExpiredBakedKey(next)) {
-        // 老安装保存过已作废的出厂内置 key（≤0.0.35）：静默清掉（保留其它自定义
-        // 字段），设置页会引导用户填自己的 key。不清则用户永远拿着死 key 撞 401。
-        next = { ...next, apiKey: undefined };
-      }
-      if (llmSettingsCarryRetiredDeepSeekModel(next)) {
-        // DeepSeek 官方端点已下线旧默认模型 deepseek-chat：保留用户填过的 key 与
-        // 其它自定义字段，把模型迁到当前默认模型。
-        next = { ...next, model: DEFAULT_LLM_SETTINGS.model };
-      }
-      if (next !== hasSettings) {
-        await this.setLlmSettings(next);
-      }
-    }
-    // 其它情况（用户改过 provider/model/baseUrl/apiKey 任一项）：尊重自定义，不动。
+    const migration = startupLlmSettingsDocument(await this.getLlmSettingsDocument());
+    if (migration.changed) await this.setLlmSettingsDocument(migration.document);
   }
 
   /**
@@ -1933,20 +1916,37 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
     return buildUsageSummary(rows, sinceDays);
   }
 
-  async getLlmSettings(): Promise<LlmSettings | null> {
+  private readLlmSettingsValue(): unknown {
     const value = this.getSetting('llm_settings');
     if (!value) return null;
     try {
-      return JSON.parse(value) as LlmSettings;
+      return JSON.parse(value);
     } catch {
       return null;
     }
   }
 
+  async getLlmSettingsDocument(): Promise<LlmSettingsDocument | null> {
+    const raw = this.readLlmSettingsValue();
+    return raw == null ? null : normalizeLlmSettingsDocument(raw);
+  }
+
+  async setLlmSettingsDocument(document: LlmSettingsDocument): Promise<LlmSettingsDocument> {
+    const saved = normalizeLlmSettingsDocument(document);
+    this.setSetting('llm_settings', JSON.stringify(saved));
+    return saved;
+  }
+
+  async getLlmSettings(legacyOnly = false): Promise<LlmSettings | null> {
+    const raw = this.readLlmSettingsValue();
+    if (raw == null || (legacyOnly && typeof raw === 'object' && 'connections' in raw)) return null;
+    return resolveConnectionSettings(normalizeLlmSettingsDocument(raw));
+  }
+
   async setLlmSettings(settings: LlmSettings): Promise<LlmSettings> {
-    const merged = mergeLlmSettings(settings);
-    this.setSetting('llm_settings', JSON.stringify(merged));
-    return merged;
+    const document = normalizeLlmSettingsDocument(this.readLlmSettingsValue());
+    const saved = await this.setLlmSettingsDocument(patchDefaultConnection(document, mergeLlmSettings(settings)));
+    return resolveConnectionSettings(saved);
   }
 
   // ─── W6-6 遥测(OTLP collector + 隐私模式)────────────────────────────

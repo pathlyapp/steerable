@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { LuX } from 'react-icons/lu';
-import type { LlmSettings } from '@/lib/local-api';
+import type { LlmSettingsDocument } from '@/lib/local-api';
 import {
   LlmSettingsPanel,
   type LlmSettingsPanelHandle,
@@ -11,11 +11,15 @@ import { t } from '@/i18n';
 interface LocalLlmSettingsModalProps {
   open: boolean;
   onClose: () => void;
-  onSaved?: (settings: LlmSettings) => void;
+  onSaved?: (document: LlmSettingsDocument) => void;
   /** Optional contextual notice rendered above the settings form (e.g. pre-send intercept prompt). */
   notice?: ReactNode;
   /** Collapse advanced parameters so Provider / URL / API Key / Model / Save stay above the fold. */
   collapseAdvanced?: boolean;
+  /** Open this connection. `default` opens the default connection. Omitted opens the list. */
+  initialConnectionId?: string;
+  /** Put the cursor in the API key field once the detail form is ready. */
+  focusKey?: boolean;
 }
 
 /**
@@ -28,6 +32,8 @@ export function LocalLlmSettingsModal({
   onSaved,
   notice,
   collapseAdvanced = false,
+  initialConnectionId,
+  focusKey = false,
 }: LocalLlmSettingsModalProps) {
   const panelRef = useRef<LlmSettingsPanelHandle | null>(null);
   useEffect(() => {
@@ -48,10 +54,10 @@ export function LocalLlmSettingsModal({
   // it is actually focusable. Polling the DOM found an element that had already
   // been replaced by a re-render, so the focus call landed on a detached node.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !focusKey) return;
     let cancelled = false;
     let timer: number | undefined;
-    const focusKey = () => {
+    const tryFocus = () => {
       if (cancelled) return;
       // 用户已经开始在别处输入时不要抢焦点。
       const active = document.activeElement;
@@ -63,14 +69,14 @@ export function LocalLlmSettingsModal({
           active.isContentEditable);
       if (userTyping) return;
       if (panelRef.current?.focusApiKey()) return;
-      timer = window.setTimeout(focusKey, 50);
+      timer = window.setTimeout(tryFocus, 50);
     };
-    focusKey();
+    tryFocus();
     return () => {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [open]);
+  }, [open, focusKey]);
 
   if (!open) return null;
   if (typeof document === 'undefined') return null;
@@ -107,6 +113,9 @@ export function LocalLlmSettingsModal({
             ref={panelRef}
             onSaved={onSaved}
             collapseAdvanced={collapseAdvanced}
+            initialConnectionId={initialConnectionId}
+            openDefaultDetail={initialConnectionId === 'default'}
+            focusKey={focusKey}
           />
         </div>
         <div className="flex h-9 flex-shrink-0 items-center justify-end border-t border-agent-border px-3 bg-agent-muted/10">

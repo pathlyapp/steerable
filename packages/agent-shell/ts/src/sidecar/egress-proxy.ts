@@ -470,9 +470,27 @@ export function deriveWebEgressHosts(options: {
  * 流参数构造在 router.ts，二者经此 getter 会面。
  */
 let activeBroker: { host: string; proxyUrl: string } | null = null;
+let activeBrokerAuthorization: string | null = null;
 
 export function getActiveEgressBroker(): { host: string; proxyUrl: string } | null {
   return activeBroker;
+}
+
+/**
+ * 代理只在密钥和 boot 时注入的那一把相同时改写请求。同一主机上的另一条连接
+ * 必须自己带 Key，否则代理会换成启动时那把。
+ */
+export function egressBrokerOwnsCredential(
+  baseUrl: string | undefined,
+  apiKey: string | undefined,
+): boolean {
+  if (!activeBroker || !activeBrokerAuthorization || !baseUrl || !apiKey) return false;
+  try {
+    if (new URL(baseUrl).hostname !== activeBroker.host) return false;
+  } catch {
+    return false;
+  }
+  return activeBrokerAuthorization === `Bearer ${apiKey}`;
 }
 
 /**
@@ -720,6 +738,7 @@ export async function startEgressProxy(
   activeBroker = plan.broker
     ? { host: plan.broker.host, proxyUrl: plan.proxyUrl }
     : null;
+  activeBrokerAuthorization = plan.broker?.secretValue ?? null;
   activeProxyEndpoint = plan.proxyEndpoint;
   activeControl =
     plan.control && controlPort
@@ -728,6 +747,7 @@ export async function startEgressProxy(
   let stopping = false;
   child.on('exit', (code, signal) => {
     activeBroker = null;
+    activeBrokerAuthorization = null;
     activeProxyEndpoint = null;
     activeControl = null;
     if (!stopping) {
@@ -740,6 +760,7 @@ export async function startEgressProxy(
     stop: () => {
       stopping = true;
       activeBroker = null;
+      activeBrokerAuthorization = null;
       activeProxyEndpoint = null;
       activeControl = null;
       if (!child.killed) child.kill('SIGTERM');

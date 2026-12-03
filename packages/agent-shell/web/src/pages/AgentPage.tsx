@@ -58,6 +58,7 @@ import {
   isLlmCredentialMissing,
   useLlmCredentialStatus,
 } from "@/hooks/useLlmCredentialStatus";
+import { useChatModelSelection } from "@/hooks/useChatModelSelection";
 import {
   ChatProjectBadge,
   ProjectPickerButton,
@@ -219,6 +220,7 @@ interface ComposerTurnSettings {
   execPolicy: ExecPolicy;
   mode: ChatMode;
   modelOverride: string | null;
+  connectionId: string | null;
   effortOverride: string | null;
 }
 
@@ -242,6 +244,7 @@ function applyComposerTurnSettings<T extends { metadata?: Record<string, unknown
   if (effectiveMode === "plan") metadata.mode = "plan";
   else delete metadata.mode;
   if (settings.modelOverride) metadata.model = settings.modelOverride;
+  if (settings.connectionId) metadata.llmConnectionId = settings.connectionId;
   if (settings.effortOverride) metadata.reasoningEffort = settings.effortOverride;
   // R7：对象形式带深度与并发。布尔形式仍被宿主的 `resolveTurnOrchestration`
   // 接受（旧客户端），但用户调过的上限只有对象形式能到 sidecar。
@@ -624,6 +627,7 @@ function AgentChatView({
     execPolicy: readStoredExecPolicy(),
     mode: initialSessionMode,
     modelOverride: null,
+    connectionId: null,
     effortOverride: null,
   });
   const transport = useMemo(() => {
@@ -1224,20 +1228,23 @@ function AgentChatView({
   // chat-transport, and tokens just start streaming.
   // 模型选择器的每轮覆盖：null = 跟随全局设置 / 厂商预制。网关目录由
   // ModelPicker 自取（GET /api/v2/llm/models → sidecar models.list）。
-  const [modelOverride, setModelOverride] = useState<string | null>(null);
-  const [effortOverride, setEffortOverride] = useState<string | null>(null);
+  const canConfigureLlm = hasHostBridge() && settingsChrome("llm");
+  const chatModel = useChatModelSelection(canConfigureLlm, chatId);
+  const modelOverride = chatModel.selection?.model ?? null;
+  const connectionId = chatModel.selection?.connectionId ?? null;
+  const effortOverride = chatModel.effort;
+  const setEffortOverride = chatModel.setEffort;
   composerSettingsRef.current = {
     execPolicy,
     mode,
     modelOverride,
+    connectionId,
     effortOverride,
   };
-
-  const canConfigureLlm = hasHostBridge() && settingsChrome("llm");
   const {
     missing: missingLlmKey,
     refresh: refreshLlmCredential,
-  } = useLlmCredentialStatus(canConfigureLlm);
+  } = useLlmCredentialStatus(canConfigureLlm, connectionId ?? undefined);
   const [llmModalMode, setLlmModalMode] = useState<LlmModalOpenMode>("closed");
   const [interceptStillMissing, setInterceptStillMissing] = useState(false);
   const pendingChatSubmitRef = useRef<{
@@ -1291,6 +1298,7 @@ function AgentChatView({
       const metadata = {
         ...input.metadata,
         ...(modelOverride ? { model: modelOverride } : {}),
+        ...(connectionId ? { llmConnectionId: connectionId } : {}),
         ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
         ...(execPolicy === "full" ? { execPolicy: "full" } : {}),
         orchestration: readOrchestrationSetting(),
@@ -1312,6 +1320,7 @@ function AgentChatView({
     [
       sendUserMessage,
       modelOverride,
+      connectionId,
       effortOverride,
       execPolicy,
     ],
@@ -1766,11 +1775,17 @@ function AgentChatView({
     pendingFirstSentRef.current = true;
     const pendingModel =
       typeof pending.metadata?.model === "string" ? pending.metadata.model : null;
+    const pendingConnection =
+      typeof pending.metadata?.llmConnectionId === "string"
+        ? pending.metadata.llmConnectionId
+        : null;
     const pendingEffort =
       typeof pending.metadata?.reasoningEffort === "string"
         ? pending.metadata.reasoningEffort
         : null;
-    if (pendingModel) setModelOverride(pendingModel);
+    if (pendingModel && pendingConnection) {
+      chatModel.select({ connectionId: pendingConnection, model: pendingModel });
+    }
     if (pendingEffort) setEffortOverride(pendingEffort);
     if (pending.metadata?.mode === "plan") {
       handleModeChange("plan");
@@ -1779,7 +1794,7 @@ function AgentChatView({
       content: pending.content,
       metadata: pending.metadata,
     });
-  }, [chatId, handleSubmit, handleModeChange]);
+  }, [chatId, handleSubmit, handleModeChange, chatModel.select, setEffortOverride]);
 
   // 当前会话执行计划：切回 Agent 模式并在原会话下发确认执行指令（完整复用探索上下文）。
   const handleExecutePlan = useCallback(() => {
@@ -1807,6 +1822,7 @@ function AgentChatView({
           ...(execPolicy === "full" ? { execPolicy: "full" as const } : {}),
           ...(ctx.selectedAgentId ? { agentId: ctx.selectedAgentId } : {}),
           ...(modelOverride ? { model: modelOverride } : {}),
+          ...(connectionId ? { llmConnectionId: connectionId } : {}),
           ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
         };
         setPendingFirstMessage({
@@ -1825,6 +1841,7 @@ function AgentChatView({
       showProjectsChrome,
       execPolicy,
       modelOverride,
+      connectionId,
       effortOverride,
       navigate,
     ],
@@ -2142,8 +2159,10 @@ function AgentChatView({
           <div className="inline-flex min-w-0 items-center gap-1">
             <ModelPicker
               model={modelOverride}
+              connectionId={connectionId}
               reasoningEffort={effortOverride}
-              onSelectModel={setModelOverride}
+              onSelectModel={(next) => { if (next == null) chatModel.select(null); }}
+              onSelectConnectionModel={chatModel.select}
               onSelectEffort={setEffortOverride}
               missingCredential={missingLlmKey}
               onOpenSettings={
@@ -2259,6 +2278,8 @@ function AgentChatView({
           open={llmModalMode !== "closed"}
           onClose={handleCloseChatLlmModal}
           onSaved={handleSavedChatLlmModal}
+          initialConnectionId={llmModalMode === "manual" ? undefined : (connectionId ?? "default")}
+          focusKey={llmModalMode === "onboarding" || llmModalMode === "intercept"}
           collapseAdvanced={
             llmModalMode === "onboarding" || llmModalMode === "intercept"
           }
@@ -2302,16 +2323,19 @@ function EmptyChatGate() {
   >([]);
   const [mode, setMode] = useState<ChatMode>(() => clampWebChatMode("agent"));
   const [execPolicy, setExecPolicy] = useState<ExecPolicy>(readStoredExecPolicy);
-  const [modelOverride, setModelOverride] = useState<string | null>(null);
-  const [effortOverride, setEffortOverride] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [homeMemoryNotice, setHomeMemoryNotice] = useState<SavedMemoryNotice | null>(null);
   const canConfigureLlm = hasHostBridge() && settingsChrome("llm");
+  const homeModel = useChatModelSelection(canConfigureLlm);
+  const modelOverride = homeModel.selection?.model ?? null;
+  const connectionId = homeModel.selection?.connectionId ?? null;
+  const effortOverride = homeModel.effort;
+  const setEffortOverride = homeModel.setEffort;
   const {
     missing: missingLlmKey,
     refresh: refreshLlmCredential,
-  } = useLlmCredentialStatus(canConfigureLlm);
+  } = useLlmCredentialStatus(canConfigureLlm, connectionId ?? undefined);
   const [llmModalMode, setLlmModalMode] = useState<LlmModalOpenMode>("closed");
   const [interceptStillMissing, setInterceptStillMissing] = useState(false);
   const pendingHomePromptRef = useRef<{
@@ -2467,6 +2491,7 @@ function EmptyChatGate() {
         ...(mentionedAgentIds.length > 0 ? { mentionedAgentIds } : {}),
         ...(referencedChatIds.length > 0 ? { referencedChatIds } : {}),
         ...(modelOverride ? { model: modelOverride } : {}),
+        ...(connectionId ? { llmConnectionId: connectionId } : {}),
         ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
       };
 
@@ -2519,6 +2544,7 @@ function EmptyChatGate() {
       mode,
       execPolicy,
       modelOverride,
+      connectionId,
       effortOverride,
       isCreating,
       selectedProjectId,
@@ -2649,8 +2675,10 @@ function EmptyChatGate() {
             toolbarTrailing={
               <ModelPicker
                 model={modelOverride}
+                connectionId={connectionId}
                 reasoningEffort={effortOverride}
-                onSelectModel={setModelOverride}
+                onSelectModel={(next) => { if (next == null) homeModel.select(null); }}
+                onSelectConnectionModel={homeModel.select}
                 onSelectEffort={setEffortOverride}
                 missingCredential={missingLlmKey}
                 onOpenSettings={
@@ -2729,6 +2757,8 @@ function EmptyChatGate() {
           open={llmModalMode !== "closed"}
           onClose={handleCloseHomeLlmModal}
           onSaved={handleSavedHomeLlmModal}
+          initialConnectionId={llmModalMode === "manual" ? undefined : (connectionId ?? "default")}
+          focusKey={llmModalMode === "onboarding" || llmModalMode === "intercept"}
           collapseAdvanced={
             llmModalMode === "onboarding" || llmModalMode === "intercept"
           }

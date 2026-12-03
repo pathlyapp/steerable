@@ -25,6 +25,42 @@ vi.mock('@/lib/host-bridge', () => ({
 vi.mock('@/lib/local-api', () => ({
   getLlmSettings: () => getLlmSettings(),
   setLlmSettings: (s: LlmSettings) => setLlmSettings(s),
+  getLlmSettingsDocument: async () => {
+    const flat = await getLlmSettings();
+    return {
+      defaultConnectionId: 'llmconn_test',
+      systemPrompt: flat.systemPrompt,
+      execTimeoutSeconds: flat.execTimeoutSeconds,
+      connections: [{
+        id: 'llmconn_test',
+        enabled: true,
+        provider: flat.provider,
+        vendorId: flat.vendorId,
+        model: flat.model,
+        baseUrl: flat.baseUrl,
+        apiKey: flat.apiKey,
+        temperature: flat.temperature,
+        maxTotalTokens: flat.maxTotalTokens,
+        compat: flat.compat,
+        presets: flat.presets,
+      }],
+    };
+  },
+  setLlmSettingsDocument: async (document: {
+    defaultConnectionId: string;
+    systemPrompt?: string;
+    execTimeoutSeconds?: number;
+    connections: Array<LlmSettings & { id: string }>;
+  }) => {
+    const connection = document.connections.find((item) => item.id === document.defaultConnectionId)
+      ?? document.connections[document.connections.length - 1];
+    await setLlmSettings({
+      ...connection,
+      systemPrompt: document.systemPrompt,
+      execTimeoutSeconds: document.execTimeoutSeconds,
+    });
+    return document;
+  },
   getCompatFlags: () => getCompatFlags(),
   getProviderPresets: () => getProviderPresets(),
   resolveProviderPreset: (baseUrl?: string, model?: string) =>
@@ -75,10 +111,16 @@ function presetSection(): HTMLElement {
   return screen.getByText('Vendor parameter presets').closest('div')!.parentElement as HTMLElement;
 }
 
-async function renderOpen(settings: Partial<LlmSettings> = {}) {
+async function openConnection(settings: Partial<LlmSettings> = {}) {
   getLlmSettings.mockResolvedValue({ ...BASE_SETTINGS, ...settings });
   const utils = render(<LocalLlmSettingsModal open onClose={() => {}} />);
-  // 等 reload 完成：预制区出现即数据就绪。
+  fireEvent.click(await screen.findByTestId('llm-connection-row'));
+  await screen.findByTestId('llm-vendor-select');
+  return utils;
+}
+
+async function renderOpen(settings: Partial<LlmSettings> = {}) {
+  const utils = await openConnection(settings);
   await screen.findByText('Vendor parameter presets');
   return utils;
 }
@@ -138,14 +180,12 @@ describe('LocalLlmSettingsModal — 厂商参数预制', () => {
     expect(screen.queryByText('MCP 服务')).toBeNull();
     unmount();
 
-    getLlmSettings.mockResolvedValue({
-      ...BASE_SETTINGS,
+    await openConnection({
       provider: 'ollama',
       model: 'llama3.1:8b',
       baseUrl: 'http://127.0.0.1:11434',
     });
-    render(<LocalLlmSettingsModal open onClose={() => {}} />);
-    await screen.findByText('Temperature');
+    expect(screen.getByText('Temperature')).toBeTruthy();
     expect(screen.queryByText('Vendor parameter presets')).toBeNull();
   });
 
@@ -386,7 +426,7 @@ describe('LocalLlmSettingsPanel — focusApiKey 契约（T-ERR-12）', () => {
   it('字段存在时聚焦并返回 true', async () => {
     getLlmSettings.mockResolvedValue({ ...BASE_SETTINGS });
     const ref = { current: null as LlmSettingsPanelHandle | null };
-    render(<LlmSettingsPanel ref={ref} />);
+    render(<LlmSettingsPanel ref={ref} openDefaultDetail />);
 
     // 面板挂载后自取设置，字段随数据出现。
     await waitFor(() => {

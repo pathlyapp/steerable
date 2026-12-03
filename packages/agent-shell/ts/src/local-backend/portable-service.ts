@@ -30,6 +30,9 @@ import {
   type ServerSectionId,
 } from './portable-bundle.js';
 import { isProductLlmLocked } from '../host-tools-runtime.js';
+import { llmService } from '../llm/index.js';
+import { setDefaultExecTimeoutMs } from '../local-executor.js';
+import { allowEgressForBaseUrl } from '../sidecar/egress-proxy.js';
 import { ensureProjectHome } from '../project-home.js';
 import type { ProjectRegistry } from '../project-registry.js';
 import type { CreateMcpServerInput, McpServerRegistry } from '../mcp-server-registry.js';
@@ -41,11 +44,16 @@ import {
 } from '../attachments.js';
 import {
   DEFAULT_LLM_SETTINGS,
+  createLlmConnectionId,
+  normalizeLlmSettingsDocument,
+  resolveConnectionSettings,
   sanitizeCompatOverrides,
   sanitizeLlmProvider,
   sanitizePresetsChoice,
   sanitizeVendorId,
+  type LlmConnection,
   type LlmSettings,
+  type LlmSettingsDocument,
 } from '../storage/llm-settings.js';
 import type { ScopedStore } from '../storage/scoped-store.js';
 import type { ChatMessageRecord } from '../storage/index.js';
@@ -85,9 +93,9 @@ export async function exportConfigDocument(
   includeSecrets: boolean,
 ): Promise<PortableConfigDocument> {
   const sections: PortableConfigSections = {};
-  const llm = await store.getLlmSettings();
+  const llm = await store.getLlmSettingsDocument();
   if (llm) {
-    sections.llm = llmSectionFromSettings(llm as unknown as Record<string, unknown>, includeSecrets);
+    sections.llm = llmSectionFromSettings(llm, includeSecrets);
   }
   const webSearch = await store.getWebSearchSettings();
   if (webSearch) sections.webSearch = webSearchSectionFromSettings(webSearch, includeSecrets);
@@ -206,12 +214,49 @@ export async function exportChatDocument(
   };
 }
 
+async function publishLlm(store: ScopedStore, document: LlmSettingsDocument): Promise<void> {
+  const flat = resolveConnectionSettings(document);
+  llmService.initialize(flat, store);
+  setDefaultExecTimeoutMs(flat.execTimeoutSeconds ? flat.execTimeoutSeconds * 1000 : null);
+  await allowEgressForBaseUrl(flat.baseUrl);
+}
+
 async function applyLlm(
   store: ScopedStore,
   section: NonNullable<PortableConfigSections['llm']>,
 ): Promise<string | null> {
   if (isProductLlmLocked()) return '本产品的模型由部署配置固定';
-  const current = await store.getLlmSettings();
+  const currentDocument = await store.getLlmSettingsDocument();
+  if (Array.isArray(section.connections) && section.connections.length > 0) {
+    const previous = new Map((currentDocument?.connections ?? []).map((connection) => [connection.id, connection]));
+    const connections: LlmConnection[] = [];
+    for (const raw of section.connections) {
+      if (!raw || typeof raw !== 'object') continue;
+      const row = raw as LlmConnection;
+      const id = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : createLlmConnectionId();
+      const next: LlmConnection = { ...row, id, enabled: row.enabled !== false };
+      if (!section.apiKeyIncluded) {
+        const kept = previous.get(id);
+        const sameEndpoint = kept
+          && kept.provider === next.provider
+          && (kept.baseUrl ?? '') === (next.baseUrl ?? '');
+        if (sameEndpoint && kept.apiKey) next.apiKey = kept.apiKey;
+        else delete next.apiKey;
+      }
+      connections.push(next);
+    }
+    const saved = await store.setLlmSettingsDocument(normalizeLlmSettingsDocument({
+      systemPrompt: section.systemPrompt,
+      execTimeoutSeconds: section.execTimeoutSeconds,
+      defaultConnectionId: section.defaultConnectionId,
+      connections,
+    }));
+    await publishLlm(store, saved);
+    return null;
+  }
+  const current = currentDocument
+    ? resolveConnectionSettings(currentDocument)
+    : await store.getLlmSettings();
   const next: LlmSettings = {
     provider: sanitizeLlmProvider(section.provider),
     vendorId: sanitizeVendorId(section.vendorId),
@@ -229,6 +274,8 @@ async function applyLlm(
         : undefined,
   };
   await store.setLlmSettings(next);
+  const saved = await store.getLlmSettingsDocument();
+  if (saved) await publishLlm(store, saved);
   return null;
 }
 
