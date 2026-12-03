@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.13](https://github.com/pathlyapp/steerable/compare/v0.14.12...v0.14.13) - 2026-12-03
+
+### Added
+
+- **shell:** Save more than one model provider connection.
+
 ## [0.14.12](https://github.com/pathlyapp/steerable/compare/v0.14.11...v0.14.12) - 2026-12-03
 
 ### Changed
