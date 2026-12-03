@@ -8,11 +8,18 @@ import { getHostBridge } from '@/lib/host-bridge';
 import { listChats } from '@/lib/local-api';
 import { persistExecPolicy, readStoredExecPolicy, type ExecPolicy } from '@/lib/exec-policy';
 import {
+  isColorScheme,
+  persistColorScheme,
+  readColorScheme,
+  type ColorScheme,
+} from '@/lib/color-scheme';
+import {
   isThinkingDisplayMode,
   persistThinkingDisplay,
   readThinkingDisplay,
   type ThinkingDisplayMode,
 } from '@/lib/show-thinking-content';
+import { documentOwnsUiScale, persistUiScale, readUiScale, snapUiScale } from '@/lib/ui-scale';
 
 export function isPortableEnabled(): boolean {
   return import.meta.env.VITE_PORTABLE === 'true';
@@ -96,9 +103,20 @@ export function safeDownloadName(stem: string, suffix: string): string {
   return `${cleaned || t('Export')}-${suffix}.json`;
 }
 
-export function readLocalSections(): { appearance: { thinkingDisplay: ThinkingDisplayMode }; execPolicy: { policy: ExecPolicy } } {
+export function readLocalSections(): {
+  appearance: {
+    thinkingDisplay: ThinkingDisplayMode;
+    colorScheme: ColorScheme;
+    uiScale?: number;
+  };
+  execPolicy: { policy: ExecPolicy };
+} {
   return {
-    appearance: { thinkingDisplay: readThinkingDisplay() },
+    appearance: {
+      thinkingDisplay: readThinkingDisplay(),
+      colorScheme: readColorScheme(),
+      ...(documentOwnsUiScale() ? { uiScale: readUiScale() } : {}),
+    },
     execPolicy: { policy: readStoredExecPolicy() },
   };
 }
@@ -123,9 +141,18 @@ export function applyClientSections(
   selected: ReadonlySet<string>,
 ): void {
   if (selected.has('appearance')) {
-    const appearance = sections.appearance as { thinkingDisplay?: unknown } | undefined;
+    const appearance = sections.appearance as
+      | { thinkingDisplay?: unknown; colorScheme?: unknown; uiScale?: unknown }
+      | undefined;
     if (isThinkingDisplayMode(appearance?.thinkingDisplay)) {
       persistThinkingDisplay(appearance.thinkingDisplay);
+    }
+    if (isColorScheme(appearance?.colorScheme)) persistColorScheme(appearance.colorScheme);
+    if (typeof appearance?.uiScale === 'number') {
+      const scale = snapUiScale(appearance.uiScale);
+      const zoom = getHostBridge();
+      if (zoom?.setZoom) void zoom.setZoom(scale);
+      else persistUiScale(scale);
     }
   }
   if (selected.has('execPolicy')) {

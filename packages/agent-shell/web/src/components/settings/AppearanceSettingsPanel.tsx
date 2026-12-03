@@ -1,47 +1,87 @@
 import { useEffect, useState } from 'react';
 import {
+  persistColorScheme,
+  useColorScheme,
+  type ColorScheme,
+} from '@/lib/color-scheme';
+import {
   THINKING_DISPLAY_OPTIONS,
   persistThinkingDisplay,
   useThinkingDisplay,
   type ThinkingDisplayMode,
 } from '@/lib/show-thinking-content';
+import { persistUiScale, stepUiScale, useUiScale } from '@/lib/ui-scale';
 import { getHostBridge } from '@/lib/host-bridge';
 import { localeEndonym, supportedLocales, useI18n } from '@/i18n';
 import { SettingRow, SettingSection, SettingSegmented } from './primitives';
 
-function stepZoom(scale: number, direction: -1 | 1): number {
-  const snapped = Math.round(scale * 10) / 10;
-  const next = Math.round((snapped + direction * 0.1) * 10) / 10;
-  return Math.min(2, Math.max(0.8, next));
+function ThemeRow() {
+  const { t } = useI18n();
+  const scheme = useColorScheme();
+  return (
+    <SettingRow
+      testId="color-scheme"
+      title={t('Theme')}
+      description={t('Light, dark, or match the system appearance.')}
+      control={
+        <SettingSegmented<ColorScheme>
+          value={scheme}
+          ariaLabel={t('Theme')}
+          testId="color-scheme-toggle"
+          onChange={persistColorScheme}
+          options={[
+            { value: 'light', label: t('Light'), testId: 'color-scheme-light' },
+            { value: 'dark', label: t('Dark'), testId: 'color-scheme-dark' },
+            {
+              value: 'system',
+              label: t('Follow system'),
+              testId: 'color-scheme-system',
+            },
+          ]}
+        />
+      }
+    />
+  );
 }
 
-function InterfaceZoomRow() {
+function InterfaceScaleRow() {
   const { t } = useI18n();
-  const [scale, setScale] = useState<number | null>(null);
-  const [available, setAvailable] = useState(false);
+  const localScale = useUiScale();
+  const hostZoom = getHostBridge()?.getZoom;
+  const [hostScale, setHostScale] = useState<number | null>(null);
 
   useEffect(() => {
     const zoom = getHostBridge();
     if (!zoom?.getZoom) return;
-    setAvailable(true);
     let active = true;
     void zoom.getZoom().then((next) => {
-      if (active) setScale(next);
+      if (active) setHostScale(next);
     });
-    const off = zoom.onZoomChanged?.((payload) => setScale(payload.scale));
+    const off = zoom.onZoomChanged?.((payload) => setHostScale(payload.scale));
     return () => {
       active = false;
       off?.();
     };
   }, []);
 
-  if (!available || scale == null) return null;
+  const hostOwned = hostZoom != null;
+
+  const scale = hostOwned ? hostScale : localScale;
+  if (scale == null) return null;
   const percent = Math.round(scale * 100);
+  const apply = (next: number) => {
+    if (hostOwned) {
+      setHostScale(next);
+      void getHostBridge()?.setZoom?.(next);
+      return;
+    }
+    persistUiScale(next);
+  };
   return (
     <SettingRow
       testId="interface-zoom"
-      title={t('Interface zoom')}
-      description={t('Adjust overall text size and control scale across the app.')}
+      title={t('Interface size')}
+      description={t('Scales text, spacing, and controls together.')}
       control={
         <div className="flex items-center gap-1.5">
           <button
@@ -50,11 +90,7 @@ function InterfaceZoomRow() {
             aria-label={t('Zoom out')}
             data-testid="interface-zoom-out"
             disabled={percent <= 80}
-            onClick={() => {
-              const next = stepZoom(scale, -1);
-              setScale(next);
-              void getHostBridge()?.setZoom?.(next);
-            }}
+            onClick={() => apply(stepUiScale(scale, -1))}
           >
             −
           </button>
@@ -70,11 +106,7 @@ function InterfaceZoomRow() {
             aria-label={t('Zoom in')}
             data-testid="interface-zoom-in"
             disabled={percent >= 200}
-            onClick={() => {
-              const next = stepZoom(scale, 1);
-              setScale(next);
-              void getHostBridge()?.setZoom?.(next);
-            }}
+            onClick={() => apply(stepUiScale(scale, 1))}
           >
             +
           </button>
@@ -82,10 +114,7 @@ function InterfaceZoomRow() {
             type="button"
             className="h-7 rounded-md border border-agent-border bg-agent-canvas px-2.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-muted/60 hover:text-agent-foreground"
             data-testid="interface-zoom-reset"
-            onClick={() => {
-              setScale(1);
-              void getHostBridge()?.setZoom?.(1);
-            }}
+            onClick={() => apply(1)}
           >
             {t('Reset')}
           </button>
@@ -98,7 +127,8 @@ function InterfaceZoomRow() {
 /**
  * 界面偏好（Codex 式细分割线行）：
  *   - 语言切换（多语言产品时显示，右侧紧凑分段器）；
- *   - 桌面客户端界面缩放；
+ *   - 外观（浅色 / 深色 / 跟随系统）；
+ *   - 界面大小：文字、间距和控件一起缩放；
  *   - 思考过程正文展示档位（隐藏 / 显示5行 / 完整显示），立即写入 localStorage。
  */
 export function AppearanceSettingsPanel() {
@@ -128,7 +158,8 @@ export function AppearanceSettingsPanel() {
           }
         />
       ) : null}
-      <InterfaceZoomRow />
+      <ThemeRow />
+      <InterfaceScaleRow />
       <SettingRow
         testId="appearance-settings-panel"
         title={t('Show thinking')}

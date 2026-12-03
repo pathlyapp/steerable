@@ -1,0 +1,76 @@
+/**
+ * 外观：浅色 / 深色 / 跟随系统。
+ *
+ * 默认浅色，和原先不跟系统深色的画布一致。选中结果写在 localStorage，
+ * 并立刻反映到 `<html class="dark">`。真正的配色在 styles/index.css 的 `.dark`。
+ */
+
+import { useEffect, useState } from 'react';
+
+export const COLOR_SCHEME_STORAGE_KEY = 'agent-color-scheme';
+export const COLOR_SCHEME_EVENT = 'agent-color-scheme-changed';
+
+export const COLOR_SCHEMES = ['light', 'dark', 'system'] as const;
+export type ColorScheme = (typeof COLOR_SCHEMES)[number];
+export const DEFAULT_COLOR_SCHEME: ColorScheme = 'light';
+
+export function isColorScheme(value: unknown): value is ColorScheme {
+  return value === 'light' || value === 'dark' || value === 'system';
+}
+
+export function readColorScheme(): ColorScheme {
+  if (typeof localStorage === 'undefined') return DEFAULT_COLOR_SCHEME;
+  const raw = localStorage.getItem(COLOR_SCHEME_STORAGE_KEY);
+  return isColorScheme(raw) ? raw : DEFAULT_COLOR_SCHEME;
+}
+
+export function systemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+/** 当前选项解析成要不要给根节点加上 `.dark`。 */
+export function prefersDark(scheme: ColorScheme): boolean {
+  if (scheme === 'dark') return true;
+  if (scheme === 'light') return false;
+  return systemPrefersDark();
+}
+
+export function applyColorScheme(scheme: ColorScheme): void {
+  if (typeof document === 'undefined') return;
+  const dark = prefersDark(scheme);
+  document.documentElement.classList.toggle('dark', dark);
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+}
+
+export function persistColorScheme(scheme: ColorScheme): void {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, scheme);
+  }
+  applyColorScheme(scheme);
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<ColorScheme>(COLOR_SCHEME_EVENT, { detail: scheme }));
+}
+
+/** 当前页与跨标签的外观变更都会刷新。 */
+export function useColorScheme(): ColorScheme {
+  const [scheme, setScheme] = useState(readColorScheme);
+  useEffect(() => {
+    const onCustom = (event: Event) => {
+      const detail = (event as CustomEvent<ColorScheme>).detail;
+      setScheme(isColorScheme(detail) ? detail : readColorScheme());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === COLOR_SCHEME_STORAGE_KEY) {
+        setScheme(isColorScheme(event.newValue) ? event.newValue : DEFAULT_COLOR_SCHEME);
+      }
+    };
+    window.addEventListener(COLOR_SCHEME_EVENT, onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(COLOR_SCHEME_EVENT, onCustom);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  return scheme;
+}

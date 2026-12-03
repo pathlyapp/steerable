@@ -12,8 +12,8 @@
  */
 @import "tailwindcss";
 
-/* Mirror `darkMode: 'class'` from `@steerable/agent-ui/tailwind-preset` so OS dark mode
- * (`prefers-color-scheme: dark`) never triggers `dark:*` utilities on the light canvas. */
+/* `dark:` follows the `.dark` class. The media query does not flip tokens by
+ * itself; appearance preferences add the class for dark and for “follow system”. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @source "../**/*.{ts,tsx}";
@@ -56,8 +56,52 @@
   100% { background-position: 1000px 0; }
 }
 
+/*
+ * Unlayered so these win over the `@theme` tokens above. Values follow the
+ * dark palette in `@steerable/agent-ui` `tailwind-preset.ts`. Border is a
+ * step lighter than that preset so dividers stay visible on the dark canvas.
+ * Unprefixed `--agent-*` covers cards that read those variables directly.
+ */
+.dark {
+  --color-agent-canvas: hsl(240 10% 3.9%);
+  --color-agent-background: hsl(240 10% 3.9%);
+  --color-agent-card: hsl(240 10% 3.9%);
+  --color-agent-foreground: hsl(0 0% 98%);
+  --color-agent-primary: hsl(0 0% 98%);
+  --color-agent-primary-foreground: hsl(240 10% 3.9%);
+  --color-agent-muted: hsl(240 3.7% 15.9%);
+  --color-agent-muted-foreground: hsl(240 5% 75%);
+  --color-agent-border: hsl(240 4% 22%);
+  --color-agent-accent: hsl(217 91% 65%);
+  --color-agent-accent-foreground: hsl(240 10% 3.9%);
+  --color-agent-destructive: hsl(0 75% 60%);
+  --color-agent-success: hsl(142 71% 55%);
+  --color-agent-warning: hsl(38 92% 60%);
+  --color-agent-tool-read: hsl(142 71% 60%);
+  --color-agent-tool-write: hsl(38 92% 60%);
+  --color-agent-tool-destructive: hsl(0 75% 60%);
+
+  --agent-canvas: hsl(240 10% 3.9%);
+  --agent-background: hsl(240 10% 3.9%);
+  --agent-foreground: hsl(0 0% 98%);
+  --agent-muted: hsl(240 3.7% 15.9%);
+  --agent-muted-foreground: hsl(240 5% 75%);
+  --agent-border: hsl(240 4% 22%);
+  --agent-accent: hsl(217 91% 65%);
+  --agent-accent-foreground: hsl(240 10% 3.9%);
+  --agent-primary: hsl(0 0% 98%);
+  --agent-primary-foreground: hsl(240 10% 3.9%);
+  --agent-destructive: hsl(0 75% 60%);
+}
+
 :root {
   color-scheme: light;
+  /* 100% leaves the variable unset. Any other step scales type and spacing together. */
+  zoom: var(--agent-ui-scale, 1);
+}
+
+:root.dark {
+  color-scheme: dark;
 }
 
 html, body, #root {
