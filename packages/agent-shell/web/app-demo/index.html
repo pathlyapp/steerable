@@ -3,6 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Same keys as color-scheme.ts and ui-scale.ts, applied before the module loads. -->
+    <script>
+      (function () {
+        var root = document.documentElement;
+        try {
+          var theme = localStorage.getItem('agent-color-scheme');
+          var dark =
+            theme === 'dark' ||
+            (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) root.classList.add('dark');
+        } catch (e) {}
+        try {
+          if (window.__TAURI_INTERNALS__ || window.__TAURI__) return;
+          var raw = localStorage.getItem('agent-ui-scale');
+          if (raw == null || raw === '') return;
+          var scale = Number(raw);
+          if (!isFinite(scale)) return;
+          var tenths = Math.round(scale * 10);
+          if (tenths < 8) tenths = 8;
+          if (tenths > 20) tenths = 20;
+          if (tenths !== 10) root.style.setProperty('--agent-ui-scale', String(tenths / 10));
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/png" href="./favicon.png" />
     <title>Steerable Shell Demo</title>
   </head>

@@ -1,13 +1,23 @@
-import { useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   LuCheck,
   LuChevronDown,
   LuFolder,
+  LuFolderOpen,
   LuFolderPen,
   LuFolderPlus,
   LuFolderX,
   LuLoaderCircle,
   LuPlus,
+  LuSearch,
 } from 'react-icons/lu';
 import { CreateProjectModal } from '@/components/CreateProjectModal';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
@@ -20,80 +30,193 @@ import {
 import { t } from '@/i18n';
 
 /**
- * 项目徽章 / 选择器（Codex 式 cwd 指示），渲染在输入框上方的 meta 行里，
- * 与专家选择器并排（项目在前）。
- *
- * 两个导出组件共用同一套按钮 + 上开菜单视觉：
- *   - ChatProjectBadge   — 会话内：显示当前项目（无项目时显示"选择项目"），
- *                          可关联/移动到其他项目、修改项目目录、移出项目。
- *   - ProjectPickerButton — 落地页（还没有 chat）：受控选择器，选中的
- *                          projectId 在首次发消息建会话时一并传入。
- *
- * 菜单用透明全屏 backdrop 关外击（一次性菜单，比 click-outside 管线简单）。
+ * 项目徽章 / 选择器（WorkBuddy 式项目与本地目录选择器）：
+ *   - ProjectPickerButton — 新建首屏下托盘选择器（搜索项目 + 新建项目 + 选择本地文件夹一步绑定）
+ *   - ChatProjectBadge    — 会话内项目徽章（切换/移动到其他项目、一键关联本地文件夹、修改目录、移出项目）
  */
 
+function normalizeFolderPath(raw: string): string {
+  return raw.replace(/[\\/]+$/, '') || raw;
+}
+
+async function pickOrCreateProjectFromDirectory(
+  projects: readonly LocalProject[],
+  onProjectsChanged: () => void | Promise<void>,
+): Promise<LocalProject | null> {
+  if (!hasHostBridge()) return null;
+  const result = await getHostBridge()!.local?.selectDirectory({
+    title: t('Choose local folder'),
+  });
+  if (!result || result.canceled || result.filePaths.length === 0) return null;
+
+  const chosen = normalizeFolderPath(result.filePaths[0]!);
+  const existing = projects.find(
+    (p) => normalizeFolderPath(p.folderPath) === chosen,
+  );
+  if (existing) return existing;
+
+  const baseName =
+    chosen.split(/[\\/]/).filter(Boolean).pop() || t('Untitled project');
+  const created = await createProject({ name: baseName, folderPath: chosen });
+  await onProjectsChanged();
+  return created.project ?? null;
+}
+
+function filterProjectsByQuery(
+  list: readonly LocalProject[],
+  query: string,
+): LocalProject[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...list];
+  return list.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      p.folderPath.toLowerCase().includes(q),
+  );
+}
+
 /* ---------------- 共享内部件 ---------------- */
+
+function useMenuDismiss(
+  rootRef: RefObject<HTMLElement | null>,
+  open: boolean,
+  onClose: () => void,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && rootRef.current?.contains(target)) {
+        return;
+      }
+      onClose();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [rootRef, open, onClose]);
+}
 
 function BadgeButton({
   label,
   active,
+  compact = false,
+  compactOnNarrow = false,
   open,
   busy,
   onClick,
   title,
 }: {
   label: string;
-  /** true = 已关联/已选中项目（实心图标）；false = 未选择（虚线感 + Plus 图标）。 */
   active: boolean;
+  compact?: boolean;
+  compactOnNarrow?: boolean;
   open: boolean;
   busy: boolean;
   onClick: () => void;
   title?: string;
 }) {
+  if (compact) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={busy}
+        title={title}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="project-badge-button"
+        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground/65 transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60"
+      >
+        {busy ? (
+          <LuLoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
+        ) : (
+          <LuFolderPlus className="h-3.5 w-3.5 shrink-0" />
+        )}
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={busy}
       title={title}
-      className={`flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] transition-colors disabled:opacity-60 ${
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      data-testid="project-badge-button"
+      className={`inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2 text-[12px] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
+        compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : ''
+      } ${
         active
-          ? 'text-agent-muted-foreground/80 hover:bg-agent-foreground/5 hover:text-agent-foreground'
-          : 'border border-dashed border-agent-border text-agent-muted-foreground/70 hover:border-agent-muted-foreground/50 hover:text-agent-foreground'
+          ? 'text-agent-foreground/90 font-medium'
+          : 'text-agent-muted-foreground'
       }`}
     >
       {busy ? (
-        <LuLoaderCircle className="h-3 w-3 shrink-0 animate-spin" />
+        <LuLoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
       ) : active ? (
-        <LuFolder className="h-3 w-3 shrink-0" />
+        <LuFolder className="h-3.5 w-3.5 shrink-0" />
       ) : (
-        <LuFolderPlus className="h-3 w-3 shrink-0" />
+        <LuFolderPlus className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span className="max-w-[220px] truncate font-medium">{label}</span>
+      <span className={`max-w-[180px] truncate ${compactOnNarrow ? '@max-[420px]:sr-only' : ''}`}>{label}</span>
       <LuChevronDown
-        className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+        className={`h-3 w-3 shrink-0 opacity-75 transition-transform ${open ? 'rotate-180' : ''} ${
+          compactOnNarrow ? '@max-[420px]:hidden' : ''
+        }`}
       />
     </button>
   );
 }
 
 function MenuShell({
-  onClose,
   children,
 }: {
-  onClose: () => void;
   children: ReactNode;
 }) {
   return (
-    <>
-      <div className="fixed inset-0 z-40 cursor-default" onClick={onClose} />
-      <div
-        role="menu"
-        className="absolute bottom-full left-0 z-50 mb-1 w-64 overflow-hidden rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
-      >
-        {children}
-      </div>
-    </>
+    <div
+      role="menu"
+      className="absolute bottom-full left-0 z-50 mb-1.5 w-64 max-w-[calc(100cqw-1rem)] overflow-hidden rounded-agent-lg border border-agent-border bg-agent-canvas p-1.5 shadow-lg"
+    >
+      {children}
+    </div>
+  );
+}
+
+function ProjectSearchBox({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <div className="mb-1 flex items-center gap-1.5 rounded-agent-md bg-agent-muted/60 px-2 py-1">
+      <LuSearch className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={t('Search projects…')}
+        aria-label={t('Search projects…')}
+        data-testid="project-search-input"
+        className="min-w-0 flex-1 border-0 bg-transparent text-xs text-agent-foreground placeholder:text-agent-muted-foreground/70 outline-none"
+      />
+    </div>
   );
 }
 
@@ -138,6 +261,21 @@ function CreateProjectMenuItem({ onClick }: { onClick: () => void }) {
   );
 }
 
+function ChooseLocalFolderMenuItem({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      data-testid="pick-local-folder"
+      onClick={onClick}
+      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-agent-foreground transition-colors hover:bg-agent-foreground/5"
+    >
+      <LuFolderOpen className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+      {t('Choose local folder')}
+    </button>
+  );
+}
+
 function ProjectMenuRow({
   project,
   selected,
@@ -174,28 +312,36 @@ export function ChatProjectBadge({
   onChatProjectChanged,
 }: {
   chatId: string;
-  /** 当前会话绑定的项目；null = 无项目会话（徽章变为"选择项目"）。 */
   project: LocalProject | null;
-  /** 全部项目（用于关联列表）。 */
   projects: LocalProject[];
-  /** 项目本身被修改（改目录）后回调，让父组件刷新项目列表。 */
   onProjectsChanged: () => void | Promise<void>;
-  /** 会话归属变化后回调（通常是 refreshChats）。 */
   onChatProjectChanged: () => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setQuery('');
+  }, []);
+  useMenuDismiss(rootRef, open, closeMenu);
 
   const openCreate = () => {
-    setOpen(false);
+    closeMenu();
     setCreateOpen(true);
   };
 
-  const otherProjects = project
-    ? projects.filter((p) => p.id !== project.id)
-    : projects;
+  const otherProjects = useMemo(
+    () => (project ? projects.filter((p) => p.id !== project.id) : projects),
+    [project, projects],
+  );
+  const filteredOtherProjects = useMemo(
+    () => filterProjectsByQuery(otherProjects, query),
+    [otherProjects, query],
+  );
 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
@@ -203,7 +349,7 @@ export function ChatProjectBadge({
     setError(null);
     try {
       await action();
-      setOpen(false);
+      closeMenu();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -214,6 +360,17 @@ export function ChatProjectBadge({
   const moveTo = (projectId: string | null) =>
     run(async () => {
       await updateChatProject(chatId, projectId);
+      await onChatProjectChanged();
+    });
+
+  const pickLocalFolder = () =>
+    run(async () => {
+      const target = await pickOrCreateProjectFromDirectory(
+        projects,
+        onProjectsChanged,
+      );
+      if (!target) return;
+      await updateChatProject(chatId, target.id);
       await onChatProjectChanged();
     });
 
@@ -229,15 +386,18 @@ export function ChatProjectBadge({
     });
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <BadgeButton
         label={project ? project.name : t('Choose a project')}
         active={Boolean(project)}
+        compact={!project}
+        compactOnNarrow={Boolean(project)}
         open={open}
         busy={busy}
         onClick={() => {
           setError(null);
-          setOpen((v) => !v);
+          if (open) closeMenu();
+          else setOpen(true);
         }}
         title={
           project
@@ -249,7 +409,11 @@ export function ChatProjectBadge({
       />
 
       {open && (
-        <MenuShell onClose={() => setOpen(false)}>
+        <MenuShell>
+          {otherProjects.length > 0 && (
+            <ProjectSearchBox value={query} onChange={setQuery} />
+          )}
+
           {project ? (
             <>
               <MenuSectionLabel>{t('Current project')}</MenuSectionLabel>
@@ -261,7 +425,7 @@ export function ChatProjectBadge({
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {project.name}
                 </span>
-                <LuCheck className="h-3 w-3 shrink-0 text-agent-muted-foreground" />
+                <LuCheck className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
               </div>
               <div
                 className="truncate px-2 pb-1 text-[10px] font-mono text-agent-muted-foreground/70"
@@ -280,24 +444,34 @@ export function ChatProjectBadge({
                 <div className="mx-1 my-1 border-t border-agent-border/60" />
               )}
               {project && <MenuSectionLabel>{t('Move to')}</MenuSectionLabel>}
-              <div className="max-h-40 overflow-y-auto">
-                {otherProjects.map((p) => (
-                  <ProjectMenuRow
-                    key={p.id}
-                    project={p}
-                    onClick={() => void moveTo(p.id)}
-                  />
-                ))}
-              </div>
+              {filteredOtherProjects.length > 0 ? (
+                <div className="max-h-40 overflow-y-auto">
+                  {filteredOtherProjects.map((p) => (
+                    <ProjectMenuRow
+                      key={p.id}
+                      project={p}
+                      onClick={() => void moveTo(p.id)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="px-2 py-2 text-center text-[11px] text-agent-muted-foreground/70">
+                  {t('No matching projects')}
+                </div>
+              )}
             </>
           )}
+
           {!project && projects.length === 0 && (
-            <>
-              <div className="px-2 py-1.5 text-[11px] text-agent-muted-foreground/70">
-                {t('No projects yet')}
-              </div>
-              <CreateProjectMenuItem onClick={openCreate} />
-            </>
+            <div className="px-2 py-1.5 text-[11px] text-agent-muted-foreground/70">
+              {t('No projects yet')}
+            </div>
+          )}
+
+          <div className="mx-1 my-1 border-t border-agent-border/60" />
+          <CreateProjectMenuItem onClick={openCreate} />
+          {hasHostBridge() && (
+            <ChooseLocalFolderMenuItem onClick={() => void pickLocalFolder()} />
           )}
 
           {project && (
@@ -360,29 +534,59 @@ export function ProjectPickerButton({
   onProjectsChanged,
 }: {
   projects: LocalProject[];
-  /** 当前选中的 projectId；null = 无项目。 */
   value: string | null;
   onChange: (projectId: string | null) => void;
-  /** 新建项目后刷新列表。 */
   onProjectsChanged: () => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setQuery('');
+  }, []);
+  useMenuDismiss(rootRef, open, closeMenu);
   const selected = value ? (projects.find((p) => p.id === value) ?? null) : null;
+  const filteredProjects = useMemo(
+    () => filterProjectsByQuery(projects, query),
+    [projects, query],
+  );
 
   const openCreate = () => {
-    setOpen(false);
+    closeMenu();
     setCreateOpen(true);
   };
 
+  const handlePickLocalFolder = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const target = await pickOrCreateProjectFromDirectory(
+        projects,
+        onProjectsChanged,
+      );
+      if (target) {
+        onChange(target.id);
+        closeMenu();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <BadgeButton
         label={selected ? selected.name : t('Choose a project')}
         active={Boolean(selected)}
         open={open}
-        busy={false}
-        onClick={() => setOpen((v) => !v)}
+        busy={busy}
+        onClick={() => {
+          if (open) closeMenu();
+          else setOpen(true);
+        }}
         title={
           selected
             ? `${selected.folderPath}\n${t('New chats will be linked to this project')}`
@@ -393,43 +597,58 @@ export function ProjectPickerButton({
       />
 
       {open && (
-        <MenuShell onClose={() => setOpen(false)}>
+        <MenuShell>
+          {projects.length > 0 && (
+            <ProjectSearchBox value={query} onChange={setQuery} />
+          )}
           <MenuSectionLabel onAdd={openCreate}>{t('Project for new chat')}</MenuSectionLabel>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onChange(null);
-              setOpen(false);
-            }}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-agent-foreground transition-colors hover:bg-agent-foreground/5"
-          >
-            <LuFolderX className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{t('No project')}</span>
-            {!selected && (
-              <LuCheck className="h-3 w-3 shrink-0 text-agent-muted-foreground" />
-            )}
-          </button>
-          <div className="max-h-40 overflow-y-auto">
-            {projects.map((p) => (
-              <ProjectMenuRow
-                key={p.id}
-                project={p}
-                selected={p.id === value}
-                onClick={() => {
-                  onChange(p.id);
-                  setOpen(false);
-                }}
-              />
-            ))}
-          </div>
-          {projects.length === 0 && (
-            <>
-              <div className="px-2 py-1.5 text-[11px] text-agent-muted-foreground/70">
-                {t('No projects yet')}
+          {!query.trim() && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onChange(null);
+                closeMenu();
+              }}
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-agent-foreground transition-colors hover:bg-agent-foreground/5"
+            >
+              <LuFolderX className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{t('No project')}</span>
+              {!selected && (
+                <LuCheck className="h-3 w-3 shrink-0 text-agent-muted-foreground" />
+              )}
+            </button>
+          )}
+          {projects.length > 0 ? (
+            filteredProjects.length > 0 ? (
+              <div className="max-h-40 overflow-y-auto">
+                {filteredProjects.map((p) => (
+                  <ProjectMenuRow
+                    key={p.id}
+                    project={p}
+                    selected={p.id === value}
+                    onClick={() => {
+                      onChange(p.id);
+                      closeMenu();
+                    }}
+                  />
+                ))}
               </div>
-              <CreateProjectMenuItem onClick={openCreate} />
-            </>
+            ) : (
+              <div className="px-2 py-2 text-center text-[11px] text-agent-muted-foreground/70">
+                {t('No matching projects')}
+              </div>
+            )
+          ) : (
+            <div className="px-2 py-1.5 text-[11px] text-agent-muted-foreground/70">
+              {t('No projects yet')}
+            </div>
+          )}
+
+          <div className="mx-1 my-1 border-t border-agent-border/60" />
+          <CreateProjectMenuItem onClick={openCreate} />
+          {hasHostBridge() && (
+            <ChooseLocalFolderMenuItem onClick={() => void handlePickLocalFolder()} />
           )}
         </MenuShell>
       )}

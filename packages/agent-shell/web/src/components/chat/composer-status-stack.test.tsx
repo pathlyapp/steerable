@@ -1,6 +1,10 @@
+import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ComposerStatusStack } from './composer-status-stack';
+import {
+  ComposerStatusStack,
+  useExclusiveExpand,
+} from './composer-status-stack';
 import { SessionOrchestrationFlow } from './SessionOrchestrationFlow';
 import type { OrchestrationFlowData } from './orchestration-flow-model';
 import { SessionTodoList } from './SessionTodoList';
@@ -46,51 +50,64 @@ const ACTIVE_FLOW: OrchestrationFlowData = {
   summaryCopy: '0/1 执行中',
 };
 
-const DONE_TODOS: SessionTodo[] = [
-  { id: 'a', content: '调研仓库', status: 'completed' },
-  { id: 'b', content: '写补丁', status: 'completed' },
-];
-
 const ACTIVE_TODOS: SessionTodo[] = [
   { id: 'a', content: '调研仓库', status: 'completed' },
   { id: 'b', content: '写补丁', status: 'in_progress' },
 ];
 
-function renderStack(flow: OrchestrationFlowData, todos: SessionTodo[]) {
-  return render(
-    <ComposerStatusStack>
-      <SessionOrchestrationFlow flow={flow} />
-      <SessionTodoList todos={todos} />
-    </ComposerStatusStack>,
+function SecondaryExclusivePill() {
+  const [desired, setDesired] = useState(false);
+  const { expanded, requestOpen } = useExclusiveExpand('todos', desired);
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => {
+          const next = !expanded;
+          setDesired(next);
+          if (next) requestOpen();
+        }}
+      >
+        Secondary status
+      </button>
+      {expanded && <div data-testid="secondary-panel">Secondary details</div>}
+    </div>
   );
 }
 
 describe('ComposerStatusStack', () => {
-  it('stacks the two pills vertically', () => {
-    renderStack(DONE_FLOW, DONE_TODOS);
+  it('stacks status pills vertically and keeps useExclusiveExpand panels mutually exclusive', () => {
+    render(
+      <ComposerStatusStack>
+        <SessionOrchestrationFlow flow={DONE_FLOW} />
+        <SecondaryExclusivePill />
+      </ComposerStatusStack>,
+    );
     expect(screen.getByTestId('composer-status-stack').className).toContain('flex-col');
-  });
 
-  it('keeps expanded panels exclusive', () => {
-    renderStack(DONE_FLOW, DONE_TODOS);
     const flowButton = screen.getByRole('button', { name: /Orchestration ready/ });
-    const todoButton = screen.getByRole('button', { name: /Task list/ });
+    const secondaryButton = screen.getByRole('button', { name: 'Secondary status' });
 
     fireEvent.click(flowButton);
     expect(flowButton.getAttribute('aria-expanded')).toBe('true');
-    expect(todoButton.getAttribute('aria-expanded')).toBe('false');
+    expect(secondaryButton.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByText('Multi-agent flow')).toBeTruthy();
-    expect(screen.queryByTestId('todo-item-a')).toBeNull();
 
-    fireEvent.click(todoButton);
-    expect(todoButton.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(secondaryButton);
+    expect(secondaryButton.getAttribute('aria-expanded')).toBe('true');
     expect(flowButton.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.getByTestId('todo-item-a')).toBeTruthy();
+    expect(screen.getByTestId('secondary-panel')).toBeTruthy();
     expect(screen.queryByText('Multi-agent flow')).toBeNull();
   });
 
-  it('auto-opens only the orchestration panel when both are active', () => {
-    renderStack(ACTIVE_FLOW, ACTIVE_TODOS);
+  it('auto-opens orchestration while SessionTodoList stays collapsed by default', () => {
+    render(
+      <ComposerStatusStack>
+        <SessionOrchestrationFlow flow={ACTIVE_FLOW} />
+        <SessionTodoList todos={ACTIVE_TODOS} />
+      </ComposerStatusStack>,
+    );
     expect(
       screen.getByRole('button', { name: /心算 17\+28/ }).getAttribute('aria-expanded'),
     ).toBe('true');

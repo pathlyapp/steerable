@@ -11,6 +11,7 @@ const OUTSIDE_CWD_TOOLS = new Set(['local_exec_shell']);
 const BUILTIN_CATEGORY_LABEL: Record<string, string> = {
   network_egress: 'Internet access',
   sandbox_escalation: 'Sandbox',
+  memory: 'Memory',
 };
 
 export interface ApprovalCategoryLabelInput {

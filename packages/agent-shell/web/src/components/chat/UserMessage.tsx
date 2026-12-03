@@ -24,6 +24,8 @@ interface UserMessageProps {
   isGrouped?: boolean;
   /** Whether this message is an appended follow-up inside the group (not the first one). */
   isAppended?: boolean;
+  /** Whether a sticky turn attachment (e.g. TurnTodoStrip) is seamlessly joined below this card. */
+  attachedBottom?: boolean;
   /** Edit and resubmit callback (offered on the latest user message). */
   onEdit?: (nextContent: string) => void | Promise<void>;
 }
@@ -34,6 +36,7 @@ export function UserMessage({
   chats = [],
   isGrouped = false,
   isAppended = false,
+  attachedBottom = false,
   onEdit,
 }: UserMessageProps) {
   const content = message.content || '';
@@ -304,7 +307,11 @@ export function UserMessage({
       transition={{ duration: 0.3 }}
     >
       <div className="flex justify-start">
-        <div className="mx-auto w-full max-w-[var(--chat-input-box-width)] rounded-agent-lg border border-agent-border/80 bg-agent-muted/70 px-3 py-2 text-xs text-agent-foreground">
+        <div
+          className={`mx-auto w-full max-w-[var(--chat-input-box-width)] ${
+            attachedBottom ? 'rounded-t-agent-lg rounded-b-none' : 'rounded-agent-lg'
+          } border border-agent-border/80 bg-agent-muted/70 px-3 py-2 text-xs text-agent-foreground`}
+        >
           {renderMessageBody()}
         </div>
       </div>

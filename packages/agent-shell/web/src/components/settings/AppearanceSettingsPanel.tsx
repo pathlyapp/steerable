@@ -1,188 +1,186 @@
 import { useEffect, useState } from 'react';
 import {
+  persistColorScheme,
+  useColorScheme,
+  type ColorScheme,
+} from '@/lib/color-scheme';
+import {
   THINKING_DISPLAY_OPTIONS,
   persistThinkingDisplay,
   useThinkingDisplay,
+  type ThinkingDisplayMode,
 } from '@/lib/show-thinking-content';
+import { persistUiScale, stepUiScale, useUiScale } from '@/lib/ui-scale';
 import { getHostBridge } from '@/lib/host-bridge';
 import { localeEndonym, supportedLocales, useI18n } from '@/i18n';
+import { SettingRow, SettingSection, SettingSegmented } from './primitives';
 
-function stepZoom(scale: number, direction: -1 | 1): number {
-  const snapped = Math.round(scale * 10) / 10;
-  const next = Math.round((snapped + direction * 0.1) * 10) / 10;
-  return Math.min(2, Math.max(0.8, next));
+function ThemeRow() {
+  const { t } = useI18n();
+  const scheme = useColorScheme();
+  return (
+    <SettingRow
+      testId="color-scheme"
+      title={t('Theme')}
+      description={t('Light, dark, or match the system appearance.')}
+      control={
+        <SettingSegmented<ColorScheme>
+          value={scheme}
+          ariaLabel={t('Theme')}
+          testId="color-scheme-toggle"
+          onChange={persistColorScheme}
+          options={[
+            { value: 'light', label: t('Light'), testId: 'color-scheme-light' },
+            { value: 'dark', label: t('Dark'), testId: 'color-scheme-dark' },
+            {
+              value: 'system',
+              label: t('Follow system'),
+              testId: 'color-scheme-system',
+            },
+          ]}
+        />
+      }
+    />
+  );
 }
 
-function InterfaceZoomRow() {
+function InterfaceScaleRow() {
   const { t } = useI18n();
-  const [scale, setScale] = useState<number | null>(null);
-  const [available, setAvailable] = useState(false);
+  const localScale = useUiScale();
+  const hostZoom = getHostBridge()?.getZoom;
+  const [hostScale, setHostScale] = useState<number | null>(null);
 
   useEffect(() => {
     const zoom = getHostBridge();
     if (!zoom?.getZoom) return;
-    setAvailable(true);
     let active = true;
     void zoom.getZoom().then((next) => {
-      if (active) setScale(next);
+      if (active) setHostScale(next);
     });
-    const off = zoom.onZoomChanged?.((payload) => setScale(payload.scale));
+    const off = zoom.onZoomChanged?.((payload) => setHostScale(payload.scale));
     return () => {
       active = false;
       off?.();
     };
   }, []);
 
-  if (!available || scale == null) return null;
+  const hostOwned = hostZoom != null;
+
+  const scale = hostOwned ? hostScale : localScale;
+  if (scale == null) return null;
   const percent = Math.round(scale * 100);
+  const apply = (next: number) => {
+    if (hostOwned) {
+      setHostScale(next);
+      void getHostBridge()?.setZoom?.(next);
+      return;
+    }
+    persistUiScale(next);
+  };
   return (
-    <div
-      className="flex items-center justify-between gap-3 rounded-agent-md border border-agent-border bg-agent-card p-2.5"
-      data-testid="interface-zoom"
-    >
-      <div>
-        <p className="text-xs font-medium text-agent-foreground">{t('Interface zoom')}</p>
-        <p className="mt-1 text-xs text-agent-muted-foreground" data-testid="interface-zoom-level">
-          {percent}%
-        </p>
-      </div>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          className="h-7 w-7 rounded-full border border-agent-border text-sm text-agent-foreground disabled:opacity-30"
-          aria-label={t('Zoom out')}
-          data-testid="interface-zoom-out"
-          disabled={percent <= 80}
-          onClick={() => {
-            const next = stepZoom(scale, -1);
-            setScale(next);
-            void getHostBridge()?.setZoom?.(next);
-          }}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className="h-7 w-7 rounded-full border border-agent-border text-sm text-agent-foreground disabled:opacity-30"
-          aria-label={t('Zoom in')}
-          data-testid="interface-zoom-in"
-          disabled={percent >= 200}
-          onClick={() => {
-            const next = stepZoom(scale, 1);
-            setScale(next);
-            void getHostBridge()?.setZoom?.(next);
-          }}
-        >
-          +
-        </button>
-        <button
-          type="button"
-          className="h-7 rounded-full border border-agent-border px-2 text-xs text-agent-foreground"
-          data-testid="interface-zoom-reset"
-          onClick={() => {
-            setScale(1);
-            void getHostBridge()?.setZoom?.(1);
-          }}
-        >
-          {t('Reset')}
-        </button>
-      </div>
-    </div>
+    <SettingRow
+      testId="interface-zoom"
+      title={t('Interface size')}
+      description={t('Scales text, spacing, and controls together.')}
+      control={
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-agent-border bg-agent-canvas text-sm text-agent-foreground transition-colors hover:bg-agent-muted/60 disabled:opacity-30"
+            aria-label={t('Zoom out')}
+            data-testid="interface-zoom-out"
+            disabled={percent <= 80}
+            onClick={() => apply(stepUiScale(scale, -1))}
+          >
+            −
+          </button>
+          <span
+            className="min-w-[3.25rem] text-center font-mono text-xs tabular-nums text-agent-foreground"
+            data-testid="interface-zoom-level"
+          >
+            {percent}%
+          </span>
+          <button
+            type="button"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-agent-border bg-agent-canvas text-sm text-agent-foreground transition-colors hover:bg-agent-muted/60 disabled:opacity-30"
+            aria-label={t('Zoom in')}
+            data-testid="interface-zoom-in"
+            disabled={percent >= 200}
+            onClick={() => apply(stepUiScale(scale, 1))}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className="h-7 rounded-md border border-agent-border bg-agent-canvas px-2.5 text-xs text-agent-muted-foreground transition-colors hover:bg-agent-muted/60 hover:text-agent-foreground"
+            data-testid="interface-zoom-reset"
+            onClick={() => apply(1)}
+          >
+            {t('Reset')}
+          </button>
+        </div>
+      }
+    />
   );
 }
 
 /**
- * 界面偏好：思考过程正文按「隐藏 / 显示5行 / 完整显示」三档。
- * 产品声明了多于一种语言时，在这里切换。立即写入 localStorage。
+ * 界面偏好（Codex 式细分割线行）：
+ *   - 语言切换（多语言产品时显示，右侧紧凑分段器）；
+ *   - 外观（浅色 / 深色 / 跟随系统）；
+ *   - 界面大小：文字、间距和控件一起缩放；
+ *   - 思考过程正文展示档位（隐藏 / 显示5行 / 完整显示），立即写入 localStorage。
  */
 export function AppearanceSettingsPanel() {
   const { t, locale, setLocale } = useI18n();
   const mode = useThinkingDisplay();
-  const current = THINKING_DISPLAY_OPTIONS.find((item) => item.mode === mode);
   const locales = supportedLocales();
 
   return (
-    <div className="space-y-2">
+    <SettingSection title={t('Interface')}>
       {locales.length > 1 ? (
-        <div
-          className="space-y-2 rounded-agent-md border border-agent-border bg-agent-card p-2.5"
-          data-testid="locale-settings"
-        >
-          <p className="text-xs font-medium text-agent-foreground">{t('Language')}</p>
-          <div
-            className="flex w-full rounded-full border border-agent-border bg-agent-canvas p-0.5"
-            role="radiogroup"
-            aria-label={t('Language')}
-            data-testid="locale-toggle"
-          >
-            {locales.map((item) => {
-              const selected = locale === item;
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  data-testid={`locale-option-${item}`}
-                  onClick={() => setLocale(item)}
-                  className={[
-                    'h-7 flex-1 rounded-full px-2 text-xs transition-colors',
-                    selected
-                      ? 'bg-agent-foreground/10 text-agent-foreground'
-                      : 'text-agent-muted-foreground hover:text-agent-foreground',
-                  ].join(' ')}
-                >
-                  {localeEndonym(item)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <SettingRow
+          testId="locale-settings"
+          title={t('Language')}
+          description={t('Display language for the application interface.')}
+          control={
+            <SettingSegmented
+              value={locale}
+              ariaLabel={t('Language')}
+              testId="locale-toggle"
+              onChange={setLocale}
+              options={locales.map((item) => ({
+                value: item,
+                label: localeEndonym(item),
+                testId: `locale-option-${item}`,
+              }))}
+            />
+          }
+        />
       ) : null}
-      <div
-        className="space-y-2 rounded-agent-md border border-agent-border bg-agent-card p-2.5"
-        data-testid="appearance-settings-panel"
-      >
-        <div>
-          <p className="text-xs font-medium text-agent-foreground">{t('Show thinking')}</p>
-          <p className="mt-1 text-xs leading-relaxed text-agent-muted-foreground">
-            {current ? t(current.hint) : null}{' '}
-            {t(
-              'These options only control the thinking text. Tool cards and work rows stay as they are. A work row shows "Working", or the count and elapsed time after it finishes.',
-            )}
-          </p>
-        </div>
-        <div
-          className="flex w-full rounded-full border border-agent-border bg-agent-canvas p-0.5"
-          role="radiogroup"
-          aria-label={t('Show thinking')}
-          data-testid="thinking-display-toggle"
-        >
-          {THINKING_DISPLAY_OPTIONS.map((item) => {
-            const selected = mode === item.mode;
-            return (
-              <button
-                key={item.mode}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={t(item.label)}
-                data-testid={`thinking-display-${item.mode}`}
-                onClick={() => persistThinkingDisplay(item.mode)}
-                className={[
-                  'h-7 flex-1 rounded-full px-2 text-xs transition-colors',
-                  selected
-                    ? 'bg-agent-foreground/10 text-agent-foreground'
-                    : 'text-agent-muted-foreground hover:text-agent-foreground',
-                ].join(' ')}
-              >
-                {t(item.label)}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <InterfaceZoomRow />
-    </div>
+      <ThemeRow />
+      <InterfaceScaleRow />
+      <SettingRow
+        testId="appearance-settings-panel"
+        title={t('Show thinking')}
+        description={t(
+          'Control how much thinking text is shown during the current turn. Collapses automatically once the turn ends.',
+        )}
+        control={
+          <SettingSegmented<ThinkingDisplayMode>
+            value={mode}
+            ariaLabel={t('Show thinking')}
+            testId="thinking-display-toggle"
+            onChange={persistThinkingDisplay}
+            options={THINKING_DISPLAY_OPTIONS.map((item) => ({
+              value: item.mode,
+              label: t(item.label),
+              ariaLabel: t(item.label),
+              testId: `thinking-display-${item.mode}`,
+            }))}
+          />
+        }
+      />
+    </SettingSection>
   );
 }

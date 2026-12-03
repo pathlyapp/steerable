@@ -288,55 +288,68 @@ export function PortableSettingsPanel() {
   };
 
   return (
-    <div
-      className="space-y-2 rounded-agent-md border border-agent-border bg-agent-card p-2.5"
-      data-testid="portable-settings-panel"
-    >
-      <p className="text-xs leading-relaxed text-agent-muted-foreground">
-        {t(
-          'Export your config or chat history, take it to another computer, and import it there. Chats are exported with their projects, without the files in project directories. Chats are imported as new chats and do not overwrite existing history. API keys are not included by default.',
-        )}
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          onClick={startExport}
-          className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border px-2.5 text-xs text-agent-foreground hover:bg-agent-foreground/5"
-          data-testid="portable-export-config"
-        >
-          <LuDownload className="h-3.5 w-3.5" />
-          {t('Export config')}
-        </button>
-        <button
-          type="button"
-          onClick={() => void startExportChats()}
-          disabled={busy}
-          className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border px-2.5 text-xs text-agent-foreground hover:bg-agent-foreground/5 disabled:opacity-60"
-          data-testid="portable-export-chats"
-        >
-          <LuDownload className="h-3.5 w-3.5" />
-          {t('Export chats')}
-        </button>
-        <button
-          type="button"
-          onClick={() => void startImport('config')}
-          disabled={busy}
-          className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border px-2.5 text-xs text-agent-foreground hover:bg-agent-foreground/5 disabled:opacity-60"
-          data-testid="portable-import-config"
-        >
-          <LuUpload className="h-3.5 w-3.5" />
-          {t('Import config')}
-        </button>
-        <button
-          type="button"
-          onClick={() => void startImport('chat')}
-          disabled={busy}
-          className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border px-2.5 text-xs text-agent-foreground hover:bg-agent-foreground/5 disabled:opacity-60"
-          data-testid="portable-import-chats"
-        >
-          <LuUpload className="h-3.5 w-3.5" />
-          {t('Import chats')}
-        </button>
+    <div className="space-y-4" data-testid="portable-settings-panel">
+      <div className="divide-y divide-agent-border/60 border-t border-b border-agent-border/60">
+        <div className="flex flex-wrap items-center justify-between gap-4 py-3.5">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-xs font-medium text-agent-foreground">{t('Configuration')}</div>
+            <p className="text-xs leading-relaxed text-agent-muted-foreground">
+              {t('Export or import interface, model, agent, and MCP settings. API keys are omitted by default.')}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={startExport}
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-3 text-xs font-medium text-agent-foreground transition-colors hover:bg-agent-muted/60"
+              data-testid="portable-export-config"
+            >
+              <LuDownload className="h-3.5 w-3.5" />
+              {t('Export config')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void startImport('config')}
+              disabled={busy}
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-3 text-xs font-medium text-agent-foreground transition-colors hover:bg-agent-muted/60 disabled:opacity-60"
+              data-testid="portable-import-config"
+            >
+              <LuUpload className="h-3.5 w-3.5" />
+              {t('Import config')}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 py-3.5">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-xs font-medium text-agent-foreground">{t('Chat history')}</div>
+            <p className="text-xs leading-relaxed text-agent-muted-foreground">
+              {t('Export selected conversations with project metadata, or import them as new chats without overwriting existing history.')}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void startExportChats()}
+              disabled={busy}
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-3 text-xs font-medium text-agent-foreground transition-colors hover:bg-agent-muted/60 disabled:opacity-60"
+              data-testid="portable-export-chats"
+            >
+              <LuDownload className="h-3.5 w-3.5" />
+              {t('Export chats')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void startImport('chat')}
+              disabled={busy}
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-3 text-xs font-medium text-agent-foreground transition-colors hover:bg-agent-muted/60 disabled:opacity-60"
+              data-testid="portable-import-chats"
+            >
+              <LuUpload className="h-3.5 w-3.5" />
+              {t('Import chats')}
+            </button>
+          </div>
+        </div>
       </div>
 
       {mode === 'export' && (

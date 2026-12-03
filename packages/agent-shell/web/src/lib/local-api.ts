@@ -20,6 +20,7 @@ export interface LocalChat {
   projectId: string | null;
   userId: string;
   title: string;
+  titleSource?: 'user' | 'auto' | null;
   agentId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -421,6 +422,17 @@ export async function openLocalPath(targetPath: string) {
     method: 'POST',
     path: '/api/v2/local/open-path',
     body: { path: targetPath },
+  });
+}
+
+/**
+ * 在系统文件管理器（Finder / Explorer）中打开所在目录并直接高亮选中目标文件。
+ */
+export async function revealLocalPath(targetPath: string) {
+  return bridge().localBackend.request<{ success: boolean; error?: string }>({
+    method: 'POST',
+    path: '/api/v2/local/open-path',
+    body: { path: targetPath, reveal: true },
   });
 }
 
@@ -1020,6 +1032,40 @@ export async function diagnoseLlmConnection(input: {
   return bridge().localBackend.request<DiagnoseResult>({
     method: 'POST',
     path: '/api/v2/llm/diagnose',
+    body: input,
+  });
+}
+
+/* ---------------- Long-term memory ---------------- */
+
+export interface SavedMemoryNotice {
+  refinementId: string;
+  scope: 'user' | 'workspace' | 'tenant';
+  scopeId: string;
+  summary?: string;
+  withdrawn?: boolean;
+}
+
+export interface ProposeMemoryRefinementResponse {
+  accepted: boolean;
+  reason?: 'user_revoked' | 'human_edited_conflict';
+  meta?: {
+    id: string;
+    scope: 'user' | 'workspace' | 'tenant';
+    content: string;
+  };
+}
+
+export async function proposeMemoryRefinement(input: {
+  scope: 'user' | 'workspace' | 'tenant';
+  scopeId?: string;
+  chatId?: string;
+  turnId?: string;
+  content: string;
+}) {
+  return bridge().localBackend.request<ProposeMemoryRefinementResponse>({
+    method: 'POST',
+    path: '/api/v2/memory/propose',
     body: input,
   });
 }

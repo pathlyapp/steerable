@@ -34,6 +34,7 @@ from .errors import (
 from .parts import ImagePart, TextPart
 from .presets import ProviderPreset, preset_for
 from .system_proxy import client_env_kwargs, egress_path
+from .tool_call_args import parse_tool_call_arguments, replay_tool_call_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -410,7 +411,7 @@ def _encode_message_items(message: LLMMessage) -> list[dict[str, Any]]:
                     "type": "function_call",
                     "call_id": call.id,
                     "name": call.name,
-                    "arguments": json.dumps(call.arguments),
+                    "arguments": json.dumps(replay_tool_call_arguments(call.arguments)),
                 }
             )
         return items
@@ -430,9 +431,17 @@ class _ResponsesToolCallAssembler:
 
     def __init__(self) -> None:
         self._buf: dict[int, dict[str, str]] = {}
+        self._finish_reason: str | None = None
 
     def observe(self, event: dict[str, Any]) -> None:
         event_type = event.get("type") or ""
+        if event_type in ("response.completed", "response.incomplete"):
+            response = event.get("response") or {}
+            if response.get("status") == "incomplete" or event_type == "response.incomplete":
+                details = response.get("incomplete_details") or {}
+                if details.get("reason") == "max_output_tokens":
+                    self._finish_reason = "length"
+            return
         if event_type == "response.output_item.added":
             item = event.get("item") or {}
             if item.get("type") != "function_call":
@@ -459,18 +468,17 @@ class _ResponsesToolCallAssembler:
 
     def flush(self) -> list[ToolCall]:
         calls: list[ToolCall] = []
+        finish_reason = self._finish_reason
         for idx in sorted(self._buf):
             slot = self._buf[idx]
             if not slot["name"]:
                 continue
-            try:
-                arguments = json.loads(slot["arguments"] or "{}")
-            except json.JSONDecodeError:
-                arguments = {}
-            if not isinstance(arguments, dict):
-                arguments = {}
+            arguments = parse_tool_call_arguments(
+                slot["arguments"], finish_reason=finish_reason
+            )
             calls.append(ToolCall(id=slot["id"], name=slot["name"], arguments=arguments))
         self._buf.clear()
+        self._finish_reason = None
         return calls
 
 
@@ -521,6 +529,11 @@ def _decode_response(payload: dict[str, Any]) -> tuple[LLMMessage, LLMUsage]:
     text_parts: list[str] = []
     tool_calls: list[ToolCall] = []
     reasoning_items: list[Any] = []
+    finish_reason: str | None = None
+    if payload.get("status") == "incomplete":
+        details = payload.get("incomplete_details") or {}
+        if details.get("reason") == "max_output_tokens":
+            finish_reason = "length"
     for item in payload.get("output") or []:
         if not isinstance(item, dict):
             continue
@@ -530,12 +543,9 @@ def _decode_response(payload: dict[str, Any]) -> tuple[LLMMessage, LLMUsage]:
                 if isinstance(part, dict) and part.get("type") == "output_text":
                     text_parts.append(str(part.get("text") or ""))
         elif item_type == "function_call":
-            try:
-                arguments = json.loads(item.get("arguments") or "{}")
-            except (TypeError, json.JSONDecodeError):
-                arguments = {}
-            if not isinstance(arguments, dict):
-                arguments = {}
+            arguments = parse_tool_call_arguments(
+                item.get("arguments"), finish_reason=finish_reason
+            )
             tool_calls.append(
                 ToolCall(
                     id=str(item.get("call_id") or item.get("id") or ""),

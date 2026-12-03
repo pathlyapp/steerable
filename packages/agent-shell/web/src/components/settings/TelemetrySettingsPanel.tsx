@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LuLoaderCircle, LuActivity } from 'react-icons/lu';
+import { LuLoaderCircle } from 'react-icons/lu';
 import { t } from '@/i18n';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
 
@@ -85,12 +85,7 @@ export function TelemetrySettingsPanel() {
 
   return (
     <div className="space-y-3">
-      <div className="bg-agent-muted/30 border border-agent-border/60 rounded-agent-md p-2.5 space-y-2">
-        <h4 className="text-xs font-semibold text-agent-foreground flex items-center gap-1.5">
-          <LuActivity className="h-3.5 w-3.5 text-agent-muted-foreground" />
-          OTLP Collector
-        </h4>
-
+      <div className="space-y-3">
         {loading ? (
           <div className="flex items-center gap-2 py-2 text-xs text-agent-muted-foreground">
             <LuLoaderCircle className="h-3.5 w-3.5 animate-spin" />

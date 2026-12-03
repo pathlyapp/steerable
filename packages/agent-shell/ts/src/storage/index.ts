@@ -10,6 +10,7 @@ import { isShellBuiltinAgentEnabled } from '../product-config.js';
 import {
   DEFAULT_LLM_SETTINGS,
   llmSettingsCarryExpiredBakedKey,
+  llmSettingsCarryRetiredDeepSeekModel,
   llmSettingsMatchOllamaDefaults,
   mergeLlmSettings,
   type LlmSettings,
@@ -1045,10 +1046,21 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
       // 老安装但用户从未改过 LLM 设置（依然停留在出厂 Ollama 预设）：静默迁移
       // 到 DeepSeek 默认，避免 Windows 用户卡在"本机没装 ollama → 上来就不能聊"。
       await this.setLlmSettings(DEFAULT_LLM_SETTINGS);
-    } else if (llmSettingsCarryExpiredBakedKey(hasSettings)) {
-      // 老安装保存过已作废的出厂内置 key（≤0.0.35）：静默清掉（保留其它自定义
-      // 字段），设置页会引导用户填自己的 key。不清则用户永远拿着死 key 撞 401。
-      await this.setLlmSettings({ ...hasSettings, apiKey: undefined });
+    } else {
+      let next = hasSettings;
+      if (llmSettingsCarryExpiredBakedKey(next)) {
+        // 老安装保存过已作废的出厂内置 key（≤0.0.35）：静默清掉（保留其它自定义
+        // 字段），设置页会引导用户填自己的 key。不清则用户永远拿着死 key 撞 401。
+        next = { ...next, apiKey: undefined };
+      }
+      if (llmSettingsCarryRetiredDeepSeekModel(next)) {
+        // DeepSeek 官方端点已下线旧默认模型 deepseek-chat：保留用户填过的 key 与
+        // 其它自定义字段，把模型迁到当前默认模型。
+        next = { ...next, model: DEFAULT_LLM_SETTINGS.model };
+      }
+      if (next !== hasSettings) {
+        await this.setLlmSettings(next);
+      }
     }
     // 其它情况（用户改过 provider/model/baseUrl/apiKey 任一项）：尊重自定义，不动。
   }

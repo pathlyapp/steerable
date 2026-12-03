@@ -4,6 +4,103 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.11](https://github.com/pathlyapp/steerable/compare/v0.14.10...v0.14.11) - 2026-12-03
+
+### Added
+
+- **shell:** Theme and interface size. Settings can follow light, dark, or the system appearance. The browser scales text, spacing, and controls together. The desktop client keeps using webview zoom. A portable bundle can carry the color scheme and the scale.
+
+### Changed
+
+- **runtime:** Full access rejects forced deletes outside temp directories instead of asking. `rm -f` and the Windows and PowerShell equivalents are denied so the agent retries without the force flag, or runs them inside `/tmp`. Privilege-escalation commands are denied the same way. Outward submissions still ask. The local-exec skill says not to add `-f` by habit.
+
+## [0.14.10](https://github.com/pathlyapp/steerable/compare/v0.14.9...v0.14.10) - 2026-12-02
+
+### Added
+
+- **shell, runtime, sidecar:** Quieter sandbox approvals. Files, commands, and snippets inside the workspace run without a prompt. Full access runs local reads, writes, and scripts without a prompt, and still asks before destructive commands and outward submissions. Already-installed snippet packages are not treated as new installs. Allowing a folder applies to the current turn, and an always-allow decision stays valid across chats when only the chat workspace changes. A safe command prefix can be remembered from the approval card. A running turn accepts `chat.grant_roots` and `sandbox.wrap`.
+
+## [0.14.9](https://github.com/pathlyapp/steerable/compare/v0.14.8...v0.14.9) - 2026-12-02
+
+### Added
+
+- **shell-web:** First-run model API key guide. When the host has no stored key, no provider environment variable, and a provider that requires one, the empty chat and an open conversation show a setup card and a missing-key mark on the model picker. Sending holds the draft, opens model settings, and sends the message after a key is saved or the provider is switched to a local keyless gateway. A custom gateway and a failed credential read do not block sending.
+
+## [0.14.8](https://github.com/pathlyapp/steerable/compare/v0.14.7...v0.14.8) - 2026-12-02
+
+### Added
+
+- **shell-web:** Narrow chat layout. The composer toolbar collapses by container width so the model name stays readable while permission and Plan labels become icons, popovers stay inside the composer, and the chat column remains at least 320px when the sidebar or right panel is dragged.
+- **shell, shell-web:** Reveal a file in its folder. `POST /api/v2/local/open-path` with `reveal: true` selects the file in Finder (`open -R`), Explorer (`/select`), or a FreeDesktop file manager (`ShowItems`). Deliverable menus and the Outputs list use that path.
+- **shell-web:** Selection stays in the active surface. The transcript, composer, and right panel are separate selection scopes, chrome and diff gutters stay unselectable, and Select All applies only to the focused scope.
+
+### Changed
+
+- **shell-web:** Wide Markdown tables scroll horizontally. Unified diffs show old and new line numbers, a sign column, word-level highlights, and a code column that copies without the gutter.
+
+## [0.14.7](https://github.com/pathlyapp/steerable/compare/v0.14.6...v0.14.7) - 2026-12-01
+
+### Added
+
+- **shell, shell-web, runtime:** End-to-end long-term memory closure — Turn-1 `<untrusted_memory_note>` prefix anchoring and mid-session `[memory delta]` updates outside `systemPrompt` (preserving prompt KV cache), authoritative project-folder vs `'default'` workspace routing, `off | ask | auto` 3-state tool and approval gating (`mode: 'auto_local'` auto-allow in `WorkspaceAutoApprover` and `reverse-approval`), built-in `15-memory` skill (`tool:memory_propose`), zero-cost signal-gated post-turn `auto-extractor` with secret redaction, project switcher on `Settings → Memory`, inline assistant `MemorySaveNoticeBar` (`Edit` deep-link + tombstone `Withdraw` sync), and `/memory` + `/refine` composer slash commands.
+
+### Fixed
+
+- **shell, shell-web:** Wire `defaultStore` / `activeStore` into `ToolRouter` and `reverse-tools` so `memory_*` tools execute during CoreLoop turns instead of failing without an active store, parse truncated 300-char CoreLoop `resultPreview` envelopes for saved-memory metadata, and resolve legacy stored placeholder chat titles through `t('New conversation')` while preserving explicit user renames.
+
+## [0.14.6](https://github.com/pathlyapp/steerable/compare/v0.14.5...v0.14.6) - 2026-12-01
+
+### Added
+
+- **shell-web, pack-sdk:** Codex-style Settings center redesign — in-place `SettingsSidebar` with 4-group taxonomy (`General`, `Extensions`, `Data & Security`, `About`), keyword filter (`/`), `⌘,` / `Ctrl+,` / `Escape` roundtrip navigation with unsent chat draft preservation (`chat-draft-store`), lazy single-subpage mounting, borderless `SettingSection` / `SettingRow` / `SettingSwitch` / `SettingSegmented` primitives, and optional `group` / `description` / `keywords` metadata on `PackSettingsPanelContribution`.
+
+### Fixed
+
+- **shell-web:** Register missing `--color-agent-background`, `--color-agent-card`, `--color-agent-primary`, `--color-agent-primary-foreground`, `--color-agent-success`, and `--color-agent-warning` Tailwind v4 `@theme` tokens in `src/styles/index.css` so segmented controls and primary action buttons render crisp contrast across all downstream apps.
+
+## [0.14.5](https://github.com/pathlyapp/steerable/compare/v0.14.4...v0.14.5) - 2026-12-01
+
+### Added
+
+- **shell-web, pack-sdk:** Custom deliverable file preview registry (`registerFilePreview` in `@steerable/pack-sdk/web`) with inline Markdown deliverable cards (`DeliverableFileCard` for generated `.pptx`, `.docx`, `.xlsx`, `.pdf`, `.html`, and `.svg` paths), automatic preview drawer reveal on verified deliverables, single-chip exploration process summaries (`Explored · ...`), and `[next_steps]` block deduplication on final assistant replies.
+- **shell-web:** Turn-scoped sticky todo progress bar (`TurnTodoStrip`) docked above the composer, centered welcome composer (`HeroComposer`) with inline project selector (search filter + direct local folder picker), execution policy pill (`ExecPolicyPicker`: `Ask first` vs `Auto-run`), conversational `Plan` mode toggle (`ModePlanToggle`), and left-sidebar quick chat search (`⌘K` / `Ctrl+K`), empty-project creation CTA, and collapsed rail quick actions (`New chat`, `Plugins`, `Settings`).
+
+### Changed
+
+- **engine:** Adopt Rust engine artifacts `1.0.14` — proactively offload base64 tool images from settled prior turns when serialized request size crosses 50% of `max_request_bytes` (`2 MiB`), preventing premature context compaction after multi-step browser or screenshot tool runs while preserving current-turn images and user uploads intact.
+- **shell-web:** Unify the left sidebar onto a single `20px` alignment axis (`224px` default width), compact `SidebarAccount` into a single `28px` status-and-balance row, and hide the redundant total-chat footer once all history pages are loaded.
+
+## [0.14.4](https://github.com/pathlyapp/steerable/compare/v0.14.3...v0.14.4) - 2026-11-30
+
+### Added
+
+- **protocol, shell, shell-web, cli:** Conversational Plan mode aligned with Codex: shared `<proposed_plan>` and ```` ```plan ```` parser in `@steerable/agent-protocol` (preserving nested code fences), 3-phase `Explore -> ask_user -> <proposed_plan>` planning skill, session-scoped mode state (new chats default to Agent), `Shift+Tab` and `/plan` shortcuts, localized mode pills, rich plan cards with 3-way execution handoff (execute in place, execute in a fresh chat, or keep refining), and TUI parity (`/plan <goal>`, amber plan border, `/exec`).
+
+### Changed
+
+- **engine, shell:** Adopt Rust engine artifacts `1.0.13` — Plan mode strips and rejects `todo_write`, `run_code`, `run_js`, and `wait_js` (including delegated subagents), omits write-capable `coder` subagent profiles, and skips `TodoTurnHooks` so unfinished prior todos cannot deadlock read-only planning turns.
+
+### Fixed
+
+- **shell-web:** Render unlinked project badges inside chats as a compact folder-plus icon button, and dismiss project/agent menus via `pointerdown` and `Escape` without swallowing neighbor button clicks.
+
+## [0.14.3](https://github.com/pathlyapp/steerable/compare/v0.14.2...v0.14.3) - 2026-11-30
+
+### Added
+
+- **protocol, shell, cli:** Shared shell-command classifier and tool-transcript helpers in `@steerable/agent-protocol` (`ls` / `cat` / `rg` become list, read, and search verbs; truncated JSON envelopes unwrap; diffs, skills, and head-and-tail output previews are computed once for the web shell and the CLI).
+- **shell, ui, cli:** Turn transcripts collapse a single-agent reply to the elapsed time, group successful exploration onto one summary line, and render an unframed process stream. Routine success durations and sandbox badges stay hidden; slow calls, failures, unsandboxed runs, and approval prompts stay visible. Images, diffs (`+N -M`), skills, web results, and todos render as the thing they changed, and long command output keeps both the head and the tail.
+- **shell:** `view_image` payloads are snapshotted under the chat attachments directory so thumbnails still load after the agent deletes the temporary file. The context meter reads persisted turn usage instead of treating cumulative prompt tokens as the window size.
+
+### Changed
+
+- **shell, runtime, cli:** The default DeepSeek model is `deepseek-flash`. Saved settings that still name the retired `deepseek-chat` model on `api.deepseek.com` migrate on startup and keep the user's key.
+
+### Fixed
+
+- **runtime:** Tool calls whose arguments are not an object are rejected as retryable before approval or dispatch.
+- **approval:** Stored approval decisions and policy rules ignore non-string decision values, a corrupt policy file fails closed to the interactive approver, and writing a session decision preserves the `_by_policy` bucket.
+
 ## [0.14.2](https://github.com/pathlyapp/steerable/compare/v0.14.1...v0.14.2) - 2026-11-28
 
 ### Added

@@ -8,10 +8,23 @@
 // 与后端 automation.py 的标题前缀是同一条持久化约定，不能按界面语言改写。
 export const AUTOMATION_TITLE_PREFIX = '[自动化] '; // i18n:allow
 const BARE_BRACKET_PREFIX = '[自动化]'; // i18n:allow
+export const DEFAULT_STORED_CHAT_TITLE = '新对话'; // i18n:allow
 
 export interface ParsedChatTitle {
   displayTitle: string;
   isAutomation: boolean;
+}
+
+export function resolveChatDisplayTitle(
+  displayTitle: string,
+  fallback: string,
+  titleSource?: string | null,
+): string {
+  if (!displayTitle) return fallback;
+  if (displayTitle === DEFAULT_STORED_CHAT_TITLE && titleSource !== 'user') {
+    return fallback;
+  }
+  return displayTitle;
 }
 
 export function parseChatTitle(

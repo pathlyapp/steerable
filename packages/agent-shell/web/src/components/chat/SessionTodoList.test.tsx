@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SessionTodoList } from './SessionTodoList';
-import { resolveLatestSessionTodos, type SessionTodo } from './todo-list-model';
+import { SessionTodoList, TurnTodoStrip } from './SessionTodoList';
+import {
+  resolveLatestSessionTodos,
+  shouldShowComposerTodos,
+  type SessionTodo,
+} from './todo-list-model';
 
 afterEach(cleanup);
 
@@ -11,41 +15,45 @@ const TODOS: SessionTodo[] = [
   { id: 'c', content: '跑测试', status: 'pending' },
 ];
 
-describe('SessionTodoList', () => {
-  it('执行中（有 in_progress）默认展开，展示步骤列表与 n/m，点击可收起', () => {
-    render(<SessionTodoList todos={TODOS} />);
+describe('TurnTodoStrip / SessionTodoList', () => {
+  it('执行中（含 in_progress）默认单行折叠不自动弹窗遮挡正文，点击展开，支持外击与 Escape 收起', () => {
+    render(<TurnTodoStrip todos={TODOS} attachedTop />);
     const header = screen.getByRole('button', { name: /写补丁/ });
-    // 执行中默认展开
-    expect(header.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByTestId('todo-item-c')).toBeTruthy();
-    expect(within(header).getByText('写补丁')).toBeTruthy();
-    expect(screen.getAllByTestId('todo-progress')[0].textContent).toBe('2/3');
-    expect(header.querySelector('svg')).toBeTruthy();
-
-    // 点击后收起
-    fireEvent.click(header);
+    expect(header.className).toContain('rounded-b-agent-lg');
+    expect(header.className).not.toContain('border-t ');
     expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(within(header).getByText('写补丁')).toBeTruthy();
+    expect(screen.getByTestId('todo-progress').textContent).toBe('2/3');
     expect(screen.queryByTestId('todo-item-c')).toBeNull();
-  });
 
-  it('展开列表中已完成项带删除线，正在执行项为 in_progress', () => {
-    render(<SessionTodoList todos={TODOS} />);
-    // 默认展开状态下直接断言
+    // 点击展开向下浮层
+    fireEvent.click(header);
+    expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByTestId('todo-item-a').getAttribute('data-status')).toBe('completed');
     expect(screen.getByTestId('todo-item-a').querySelector('.line-through')).toBeTruthy();
     expect(screen.getByTestId('todo-item-b').getAttribute('data-status')).toBe('in_progress');
-    expect(screen.getAllByTestId('todo-progress')[0].textContent).toBe('2/3');
+    expect(screen.getByTestId('todo-item-c').getAttribute('data-status')).toBe('pending');
+
+    // in_progress 期间按 Escape 立即关闭浮层
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('todo-item-c')).toBeNull();
+
+    // 再次展开后点击外部区域也能收起
+    fireEvent.click(header);
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.pointerDown(document.body);
+    expect(header.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('全部完成时默认折叠收起，展示已完成状态，点击可展开', () => {
+  it('全部完成时默认折叠收起，展示 All tasks completed 与 n/n，点击可展开', () => {
     const done = TODOS.map((todo) => ({ ...todo, status: 'completed' as const }));
     render(<SessionTodoList todos={done} />);
-    const header = screen.getByRole('button', { name: /Task list/ });
+    const header = screen.getByRole('button', { name: /All tasks completed/ });
     expect(header.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByTestId('todo-progress').textContent).toBe('3/3');
     expect(screen.queryByTestId('todo-item-c')).toBeNull();
 
-    // 点击展开
     fireEvent.click(header);
     expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByTestId('todo-item-c')).toBeTruthy();
@@ -71,7 +79,8 @@ describe('SessionTodoList', () => {
       ],
     })!;
     const { rerender } = render(<SessionTodoList todos={step1} />);
-    expect(screen.getAllByTestId('todo-progress')[0].textContent).toBe('1/4');
+    expect(screen.getByTestId('todo-progress').textContent).toBe('1/4');
+    fireEvent.click(screen.getByRole('button', { name: /步骤一/ }));
     expect(screen.getByTestId('todo-item-1').getAttribute('data-status')).toBe('in_progress');
 
     const step2 = resolveLatestSessionTodos({
@@ -93,8 +102,16 @@ describe('SessionTodoList', () => {
       ],
     })!;
     rerender(<SessionTodoList todos={step2} />);
-    expect(screen.getAllByTestId('todo-progress')[0].textContent).toBe('2/4');
+    expect(screen.getByTestId('todo-progress').textContent).toBe('2/4');
     expect(screen.getByTestId('todo-item-1').getAttribute('data-status')).toBe('completed');
     expect(screen.getByTestId('todo-item-2').getAttribute('data-status')).toBe('in_progress');
+  });
+
+  it('shouldShowComposerTodos keeps incomplete or streaming lists and hides finished lists after turn ends', () => {
+    const done = TODOS.map((todo) => ({ ...todo, status: 'completed' as const }));
+    expect(shouldShowComposerTodos(TODOS, false)).toBe(true);
+    expect(shouldShowComposerTodos(done, true)).toBe(true);
+    expect(shouldShowComposerTodos(done, false)).toBe(false);
+    expect(shouldShowComposerTodos(null, false)).toBe(false);
   });
 });

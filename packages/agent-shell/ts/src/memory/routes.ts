@@ -121,6 +121,7 @@ export async function handleMemoryHttpRoute(options: {
       const action = refActionMatch[2];
       const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : undefined;
       const chatId = typeof body.chatId === 'string' ? body.chatId : undefined;
+      const messageId = typeof body.messageId === 'string' ? body.messageId : undefined;
 
       let updated = null;
       if (action === 'renew') {
@@ -139,6 +140,28 @@ export async function handleMemoryHttpRoute(options: {
         });
         if (updated && chatId) {
           recordMidSessionMemoryDelta(chatId, `withdrawn paragraph ${refinementId}`);
+          if (messageId) {
+            const msg = await options.store.getMessage(chatId, messageId);
+            if (msg?.messageMetadata) {
+              try {
+                const parsed = JSON.parse(msg.messageMetadata) as {
+                  savedMemories?: Array<Record<string, unknown>>;
+                };
+                if (Array.isArray(parsed.savedMemories)) {
+                  const nextSaved = parsed.savedMemories.map((entry) =>
+                    entry && entry.refinementId === refinementId
+                      ? { ...entry, withdrawn: true }
+                      : entry,
+                  );
+                  await options.store.patchMessageMetadata(chatId, messageId, {
+                    savedMemories: nextSaved,
+                  });
+                }
+              } catch {
+                // Corrupted messageMetadata never blocks withdrawal.
+              }
+            }
+          }
         }
       }
       if (!updated) return { status: 404, data: { detail: 'refinement not found' } };

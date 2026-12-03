@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LuChevronDown, LuRefreshCw, LuSettings } from 'react-icons/lu';
+import { LuChevronDown, LuKeyRound, LuRefreshCw, LuSettings } from 'react-icons/lu';
 import { ModelCapabilityChips } from '@/components/settings/ModelCapabilityChips';
 import {
   getLlmModels,
   getLlmSettings,
+  LLM_SETTINGS_CHANGED_EVENT,
   type GatewayModelCatalog,
   type GatewayModelEntry,
 } from '@/lib/local-api';
 import { t } from '@/i18n';
+
+const SETTINGS_CHANGED_EVENT = LLM_SETTINGS_CHANGED_EVENT ?? 'steerable:llm-settings-changed';
 
 /**
  * ModelPicker — 聊天输入框的模型/档位选择器。
@@ -35,6 +38,8 @@ export interface ModelPickerProps {
   onSelectEffort: (effort: string | null) => void;
   /** 打开 LLM 设置弹窗。 */
   onOpenSettings?: () => void;
+  /** 当前模型尚无可用凭据时，在模型胶囊上标注琥珀色未配置状态点并在菜单内置顶配置入口。 */
+  missingCredential?: boolean;
   disabled?: boolean;
 }
 
@@ -44,6 +49,7 @@ export function ModelPicker({
   onSelectModel,
   onSelectEffort,
   onOpenSettings,
+  missingCredential = false,
   disabled = false,
 }: ModelPickerProps) {
   const [catalog, setCatalog] = useState<GatewayModelCatalog | null>(null);
@@ -72,6 +78,11 @@ export function ModelPicker({
 
   useEffect(() => {
     void refresh();
+    const onSettingsChanged = () => {
+      void refresh();
+    };
+    window.addEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    return () => window.removeEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
   }, [refresh]);
 
   // 点击组件外部时收起两个弹层。
@@ -122,22 +133,36 @@ export function ModelPicker({
             if (next && status !== 'live' && !loading) void refresh();
           }}
           disabled={disabled}
-          className="inline-flex h-6 min-w-0 max-w-[160px] items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-1.5 text-[12px] leading-[1.45] text-agent-foreground transition-colors hover:bg-agent-foreground/5 disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]"
+          className={[
+            'inline-flex h-6 min-w-0 max-w-[160px] items-center gap-1 rounded-full border border-transparent bg-transparent px-2 text-[12px] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]',
+            model != null ? 'font-medium text-agent-foreground' : 'text-agent-muted-foreground',
+          ].join(' ')}
           title={
-            status === 'offline'
-              ? catalog?.error
-                ? t('Model catalog unavailable: {error} (you can still enter a model manually)', {
-                    error: catalog.error,
-                  })
-                : t('Model catalog unavailable (you can still enter a model manually)')
-              : t('Current model: {model}', { model: effectiveModel || t('Not configured') })
+            missingCredential
+              ? t('API key not configured — click to set up ({model})', {
+                  model: effectiveModel || t('Not configured'),
+                })
+              : status === 'offline'
+                ? catalog?.error
+                  ? t('Model catalog unavailable: {error} (you can still enter a model manually)', {
+                      error: catalog.error,
+                    })
+                  : t('Model catalog unavailable (you can still enter a model manually)')
+                : t('Current model: {model}', { model: effectiveModel || t('Not configured') })
           }
           aria-haspopup="menu"
           aria-expanded={modelMenuOpen}
         >
+          {missingCredential && (
+            <span
+              data-testid="model-picker-missing-key"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+              aria-hidden="true"
+            />
+          )}
           <span className="min-w-0 truncate">{effectiveModel || t('Choose a model')}</span>
           {model != null && (
-            <span className="inline-flex shrink-0 items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[9px] font-medium text-agent-foreground">
+            <span className="inline-flex shrink-0 items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[9px] font-medium text-agent-foreground @max-[440px]:hidden">
               {t('This chat')}
             </span>
           )}
@@ -147,7 +172,7 @@ export function ModelPicker({
         {modelMenuOpen && (
           <div
             role="menu"
-            className="absolute bottom-full left-0 z-50 mb-1 max-h-72 w-80 overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+            className="absolute bottom-full right-0 z-50 mb-1 max-h-72 w-80 max-w-[calc(100cqw-1rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
           >
             <div className="flex items-center justify-between gap-2 px-2 py-1">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
@@ -182,6 +207,22 @@ export function ModelPicker({
                 )}
               </span>
             </div>
+            {missingCredential && onOpenSettings && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="model-picker-setup-key"
+                onClick={() => {
+                  onOpenSettings();
+                  setModelMenuOpen(false);
+                  setEffortMenuOpen(false);
+                }}
+                className="mb-1 flex w-full items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-left text-[12px] font-medium leading-[1.45] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+              >
+                <LuKeyRound className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{t('Set up API key…')}</span>
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -261,7 +302,7 @@ export function ModelPicker({
               setModelMenuOpen(false);
             }}
             disabled={disabled}
-            className="inline-flex h-6 items-center gap-1 rounded-full border border-agent-border bg-agent-canvas px-1.5 text-[12px] leading-[1.45] text-agent-foreground transition-colors hover:bg-agent-foreground/5 disabled:cursor-not-allowed disabled:opacity-70"
+            className="inline-flex h-6 items-center gap-1 rounded-full border border-transparent bg-transparent px-1.5 text-[12px] leading-[1.45] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70"
             title={t('Reasoning level (sent with every request; an error appears if the model does not support it)')}
             aria-haspopup="menu"
             aria-expanded={effortMenuOpen}
@@ -272,7 +313,7 @@ export function ModelPicker({
           {effortMenuOpen && (
             <div
               role="menu"
-              className="absolute bottom-full left-0 z-50 mb-1 w-36 overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+              className="absolute bottom-full right-0 z-50 mb-1 w-36 max-w-[calc(100cqw-1rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
             >
               <button
                 type="button"

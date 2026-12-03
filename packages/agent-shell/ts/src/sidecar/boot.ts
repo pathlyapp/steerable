@@ -37,6 +37,7 @@ import {
   type EgressProxyHandle,
 } from './egress-proxy.js';
 import { WEB_TOOL_RPC_TIMEOUT_MS, webToolsEnabled, type ToolRouter } from '../tool-router.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
 import { sidecarWebSearchEnv } from '../storage/web-search-settings.js';
 import { executeHostedWebSearch } from '../hosted-web-search.js';
 import type { createApprovalBridge } from './reverse-approval.js';
@@ -58,6 +59,8 @@ export interface HostSidecarDeps {
    * 额外可写根（项目源文件夹）。放宽写入、编辑和命令 cwd，含各自子目录。
    */
   resolveAdditionalWriteRoots?: (chatId: string) => string[] | Promise<string[]>;
+  /** 长期记忆工作区 scopeId：绑定项目取 folderPath，未绑定取 `'default'`。 */
+  resolveMemoryWorkspaceId?: (chatId: string) => string | undefined | Promise<string | undefined>;
   /** W4-1 审批反向通道处理器（宿主审批弹窗的应答入口）。 */
   approvalHandler: ReturnType<typeof createApprovalBridge>['handler'];
   /**
@@ -374,6 +377,7 @@ export async function startHostSidecar(deps: HostSidecarDeps): Promise<void> {
         resolveProjectRoot: deps.resolveProjectRoot,
         resolveAdditionalReadRoots: deps.resolveAdditionalReadRoots,
         resolveAdditionalWriteRoots: deps.resolveAdditionalWriteRoots,
+        resolveMemoryWorkspaceId: deps.resolveMemoryWorkspaceId,
       }),
     );
 
@@ -493,7 +497,10 @@ export async function startHostSidecar(deps: HostSidecarDeps): Promise<void> {
         // 当 storage path 落在 ~/.steerable 之外（BS 模式 DEEPPATH_USER_DATA_DIR、
         // 测试 tmpdir、显式 STEERABLE_SIDECAR_STORAGE_PATH）时，沙箱必须显式
         // 授予该目录写权限，否则 sidecar 打不开 sessions.db/sessions.lock。
-        sandboxWritableRoots: [path.dirname(storagePath)],
+        // Code snippets land in os.tmpdir()/agent-shell-code. Linux replaces
+        // /tmp with a private tmpfs, so that directory must be a process
+        // writable root or the per-command Landlock rules cannot open it.
+        sandboxWritableRoots: [path.dirname(storagePath), ensureCodeScratchDir()],
         sandboxAllowedHosts,
         sandboxWebEgress,
         // 3.1b：代理模式下 web_fetch 的 SSRF 预检仍在沙箱内做 DNS（抓取

@@ -12,6 +12,7 @@ import { AssistantMessage } from './AssistantMessage';
 
 vi.mock('@/lib/local-api', () => ({
   openLocalPath: vi.fn(async () => ({ success: true })),
+  revealLocalPath: vi.fn(async () => ({ success: true })),
   getLocalFileDownload: vi.fn(async () => ({
     fileName: '报告.docx',
     mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -176,6 +177,54 @@ const RESEARCHER: LocalChatAgent = {
 };
 
 describe('AssistantMessage 顶栏智能体', () => {
+  it('T-TURN-01 单智能体默认会话隐藏重复的 turn-agent-badges，避免每轮顶栏刷屏', () => {
+    render(
+      <AssistantMessage
+        message={{ ...MESSAGE, agentId: PARENT.id }}
+        isStreaming={false}
+        agents={[PARENT, RESEARCHER]}
+        currentAgent={PARENT}
+        previousUser={{ content: '本地有什么文件' }}
+      />,
+    );
+    expect(screen.queryByTestId('turn-agent-badges')).toBeNull();
+  });
+
+  it('T-RICH-06 已完成回合存在 TurnFilesCard 交付物时，自动静默过程流中重复的 present_files 行', () => {
+    render(
+      <AssistantMessage
+        message={{ ...MESSAGE, agentId: PARENT.id }}
+        isStreaming={false}
+        agents={[PARENT]}
+        currentAgent={PARENT}
+        durationMs={5_000}
+        timeline={[
+          {
+            type: 'tools',
+            actions: [
+              {
+                tool: 'local_exec_shell',
+                arguments: { command: 'python make_ppt.py' },
+                result: { success: true },
+              },
+              {
+                tool: 'present_files',
+                arguments: { files: ['/proj/季度汇报.pptx'] },
+                result: { success: true },
+              },
+            ],
+          },
+          { type: 'text', content: '已生成汇报。' },
+        ]}
+        turnFiles={[{ path: '/proj/季度汇报.pptx', kind: 'created', size: 4096 }]}
+      />,
+    );
+    expect(screen.getByText('季度汇报.pptx')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('turn-process-toggle'));
+    expect(screen.getByText('python make_ppt.py')).toBeTruthy();
+    expect(screen.queryByText('present_files')).toBeNull();
+  });
+
   it('委派多人时顶栏同时显示父代理和子代理', () => {
     render(
       <AssistantMessage
@@ -375,5 +424,94 @@ describe('AssistantMessage 失败与停止', () => {
     const details = screen.getByTestId('turn-failure-details');
     expect(details.textContent).not.toContain('Not classified');
     expect(details.textContent).toContain('trace-413-live');
+  });
+
+  it('T-WEB-05: hideInlineNextSteps 为真时正文整块剥离 [next_steps]，历史消息则保留文本', () => {
+    const bodyWithSuggestions =
+      '交付物已完成，共 12 页。\n\n[next_steps]\n- 增加演讲逐字稿\n- 导出 PDF 版本\n[/next_steps]';
+    const { rerender } = render(
+      <AssistantMessage
+        message={{ ...MESSAGE, content: bodyWithSuggestions } as ChatMessage}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+        hideInlineNextSteps
+      />,
+    );
+    expect(screen.getByText('交付物已完成，共 12 页。')).toBeTruthy();
+    expect(screen.queryByText('增加演讲逐字稿')).toBeNull();
+    expect(screen.queryByText('导出 PDF 版本')).toBeNull();
+
+    rerender(
+      <AssistantMessage
+        message={{ ...MESSAGE, content: bodyWithSuggestions } as ChatMessage}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+        hideInlineNextSteps={false}
+      />,
+    );
+    expect(screen.getByText('增加演讲逐字稿')).toBeTruthy();
+  });
+
+  it('T18-18..19: renders savedMemories notice bar from messageMetadata with summary, Edit deep-link, and Withdraw', async () => {
+    const requestMock = vi.fn().mockResolvedValue({ status: 200, data: {} });
+    (window as unknown as Record<string, unknown>).steerableHost = {
+      localBackend: { request: requestMock },
+    };
+    const onOpenMemorySettings = vi.fn();
+    try {
+      const msgWithMemory = {
+        ...MESSAGE,
+        id: 'msg-mem-1',
+        content: 'Got it, I will stick to pnpm in this repository.',
+        messageMetadata: JSON.stringify({
+          savedMemories: [
+            {
+              refinementId: 'r_saved_18',
+              scope: 'workspace',
+              scopeId: '/tmp/proj-alpha',
+              summary: 'Always use pnpm in this workspace',
+            },
+          ],
+        }),
+      } as ChatMessage;
+
+      render(
+        <AssistantMessage
+          message={msgWithMemory}
+          isStreaming={false}
+          agents={[]}
+          chatId="chat-18"
+          currentAgent={null}
+          onOpenMemorySettings={onOpenMemorySettings}
+        />,
+      );
+
+      expect(screen.getByTestId('assistant-saved-memories')).toBeTruthy();
+      expect(screen.getByTestId('memory-notice-summary').textContent).toBe(
+        'Always use pnpm in this workspace',
+      );
+
+      fireEvent.click(screen.getByTestId('memory-notice-edit'));
+      expect(onOpenMemorySettings).toHaveBeenCalledWith({
+        scope: 'workspace',
+        scopeId: '/tmp/proj-alpha',
+      });
+
+      fireEvent.click(screen.getByTestId('memory-notice-withdraw'));
+      await screen.findByTestId('memory-notice-withdrawn');
+      expect(requestMock).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/api/v2/memory/refinements/r_saved_18/withdraw',
+        body: {
+          chatId: 'chat-18',
+          messageId: 'msg-mem-1',
+          workspaceId: '/tmp/proj-alpha',
+        },
+      });
+    } finally {
+      delete (window as unknown as Record<string, unknown>).steerableHost;
+    }
   });
 });

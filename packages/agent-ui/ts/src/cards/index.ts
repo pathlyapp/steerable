@@ -56,8 +56,12 @@ export type { SummaryMessageCardProps } from './SummaryMessageCard.js';
 export { ActionSegmentCard } from './ActionSegmentCard.js';
 export type { ActionSegmentCardProps } from './ActionSegmentCard.js';
 
-export { ToolExecutionCard } from './ToolExecutionCard.js';
-export type { ToolExecutionCardProps } from './ToolExecutionCard.js';
+export { ToolExecutionCard, DEFAULT_TOOL_EXECUTION_LABELS } from './ToolExecutionCard.js';
+export type {
+  ToolExecutionCardProps,
+  ToolExecutionCardLabels,
+  ToolExecutionCardVariant,
+} from './ToolExecutionCard.js';
 
 export { OutcomeReconcileCard } from './OutcomeReconcileCard.js';
 export type {

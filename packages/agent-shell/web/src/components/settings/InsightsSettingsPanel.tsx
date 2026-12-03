@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LuChartBar } from 'react-icons/lu';
 import { BRAND_NAME } from '@/brand';
 import { t } from '@/i18n';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
@@ -203,13 +202,12 @@ export function InsightsSettingsPanel() {
   const stats = data.stats ?? empty.stats!;
 
   return (
-    <div className="space-y-3" data-testid="insights-settings-panel">
-      <div className="rounded-agent-md border border-agent-border/60 bg-agent-muted/30 p-2.5 space-y-2">
-        <h4 className="flex items-center gap-1.5 text-xs font-semibold text-agent-foreground">
-          <LuChartBar className="h-3.5 w-3.5 text-agent-muted-foreground" />
+    <div className="space-y-3 border-t border-agent-border/60 pt-3" data-testid="insights-settings-panel">
+      <div className="space-y-3">
+        <p className="sr-only">
           {t('Help improve the product (behavior / conversations / user info are confirmed separately)')}
-        </h4>
-        <p className="text-[11px] text-agent-muted-foreground">
+        </p>
+        <p className="text-xs leading-relaxed text-agent-muted-foreground">
           {t(
             'Even if the user does not agree to upload, records stay on this device. You can export JSON and send it to the product team, or click "Upload now" once.',
           )}

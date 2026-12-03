@@ -745,6 +745,40 @@ export class AgentRuntime {
   }
 
   /**
+   * Widen the writable roots of every active turn for `chatId`
+   * (`chat.grant_roots`). Later tool calls in those turns see the new roots.
+   */
+  grantChatRoots(params: {
+    chatId: string;
+    roots: string[];
+  }): Promise<{ ok: boolean; updatedStreams: number; roots: string[] }> {
+    return this.process.request('chat.grant_roots', params);
+  }
+
+  /**
+   * Wrap a host-run command in the active turn's OS sandbox (`sandbox.wrap`).
+   * `wrapped: false` means the host runs `command` unchanged. `hostSpawn`
+   * carries the Windows policy the host applies itself.
+   */
+  wrapSandboxCommand(params: {
+    command: string;
+    streamId?: string;
+    chatId?: string;
+  }): Promise<{
+    wrapped: boolean;
+    command: string;
+    hostSpawn?: boolean;
+    policy?: {
+      writableRoots: string[];
+      network: boolean;
+      allowedHosts: string[];
+    };
+    sandbox: { backend: string; enforcement: string };
+  }> {
+    return this.process.request('sandbox.wrap', params);
+  }
+
+  /**
    * The framework-owned harness vocabulary (`harness.describe`, W1.2.2):
    * every dimension's available implementations with their assumption
    * contracts, plus the active default selection. Host harness pickers

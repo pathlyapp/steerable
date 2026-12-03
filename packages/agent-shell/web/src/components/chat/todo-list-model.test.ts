@@ -5,6 +5,8 @@ import {
   latestTodosFromActions,
   parseTodosPayload,
   resolveLatestSessionTodos,
+  resolveTurnTodos,
+  shouldShowTurnTodoStrip,
   summarizeTodoWriteAction,
 } from './todo-list-model';
 
@@ -128,5 +130,66 @@ describe('latestTodosFromActions / resolveLatestSessionTodos', () => {
       },
     });
     expect(todos?.map((t) => t.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('resolveTurnTodos / shouldShowTurnTodoStrip', () => {
+  it('scopes todos strictly to the given turn and never leaks from earlier turns', () => {
+    const turn2Todos = resolveTurnTodos({
+      assistantMessageIds: ['a2'],
+      executedActionsByMessageId: {
+        a1: [{ tool: 'todo_write', arguments: { todos: TODOS } }],
+      },
+      isLatestTurn: false,
+    });
+    expect(turn2Todos).toBeNull();
+  });
+
+  it('prefers live currentTurnActions while streaming and falls back to persisted turn actions', () => {
+    const live = resolveTurnTodos({
+      assistantMessageIds: ['a1'],
+      executedActionsByMessageId: {
+        a1: [
+          {
+            tool: 'todo_write',
+            arguments: { todos: [{ id: 'old', content: '旧步骤', status: 'in_progress' }] },
+          },
+        ],
+      },
+      currentTurnActions: [{ tool: 'todo_write', arguments: { todos: TODOS } }],
+      isLatestTurn: true,
+    });
+    expect(live?.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+
+    const settled = resolveTurnTodos({
+      assistantMessageIds: ['a1', 'a2'],
+      executedActionsByMessageId: {
+        a1: [
+          {
+            tool: 'todo_write',
+            arguments: { todos: [{ id: 'old', content: '旧步骤', status: 'in_progress' }] },
+          },
+        ],
+        a2: [{ tool: 'todo_write', arguments: { todos: TODOS } }],
+      },
+      isLatestTurn: false,
+    });
+    expect(settled?.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('shows strip only on the latest turn while incomplete or streaming, and hides once all-completed turn settles', () => {
+    const done = TODOS.map((t) => ({ ...t, status: 'completed' as const }));
+    expect(shouldShowTurnTodoStrip(TODOS, { isLatestTurn: false, isTurnStreaming: false })).toBe(
+      false,
+    );
+    expect(shouldShowTurnTodoStrip(TODOS, { isLatestTurn: true, isTurnStreaming: false })).toBe(
+      true,
+    );
+    expect(shouldShowTurnTodoStrip(done, { isLatestTurn: true, isTurnStreaming: true })).toBe(
+      true,
+    );
+    expect(shouldShowTurnTodoStrip(done, { isLatestTurn: true, isTurnStreaming: false })).toBe(
+      false,
+    );
   });
 });

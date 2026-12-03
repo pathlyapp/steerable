@@ -18,6 +18,7 @@ import type {
   PackRendererContributions,
   PackRouteContribution,
   PackSettingsPanelContribution,
+  SettingsNavGroup,
 } from '@steerable/pack-sdk/web';
 
 // 类型单一真源在 @steerable/pack-sdk/web（阶段 2.2）；re-export 兼容既有调用方。
@@ -29,6 +30,7 @@ export type {
   PackRendererContributions,
   PackRouteContribution,
   PackSettingsPanelContribution,
+  SettingsNavGroup,
 };
 
 const routes: PackRouteContribution[] = [];

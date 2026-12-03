@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   getHostBridge,
+  type ApprovalDecisionExtras,
   type ApprovalDecisionKind,
   type ApprovalPromptRequest,
 } from '@/lib/host-bridge';
@@ -17,13 +18,13 @@ import { bindPromptToActiveChat, promptVisibleInChat } from './prompt-chat-scope
 
 interface ApprovalPromptContextValue {
   queue: ApprovalPromptRequest[];
-  decide: (requestId: string, kind: ApprovalDecisionKind) => void;
+  decide: (requestId: string, kind: ApprovalDecisionKind, extras?: ApprovalDecisionExtras) => void;
 }
 
 interface ApprovalPromptView {
   current: ApprovalPromptRequest | null;
   pendingCount: number;
-  decide: (kind: ApprovalDecisionKind) => void;
+  decide: (kind: ApprovalDecisionKind, extras?: ApprovalDecisionExtras) => void;
 }
 
 const ApprovalPromptContext = createContext<ApprovalPromptContextValue | null>(null);
@@ -75,11 +76,20 @@ export function ApprovalPromptProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const decide = useCallback((requestId: string, kind: ApprovalDecisionKind) => {
+  const decide = useCallback((
+    requestId: string,
+    kind: ApprovalDecisionKind,
+    extras?: ApprovalDecisionExtras,
+  ) => {
     const bridge = getHostBridge();
     decidedRequestIds.current.add(requestId);
     setQueue((previous) => previous.filter((request) => request.requestId !== requestId));
-    void bridge?.approval?.decide({ requestId, kind });
+    void bridge?.approval?.decide({
+      requestId,
+      kind,
+      ...(extras?.grantDirectory ? { grantDirectory: extras.grantDirectory } : {}),
+      ...(extras?.amendment ? { amendment: extras.amendment } : {}),
+    });
   }, []);
 
   const value = useMemo(
@@ -107,9 +117,9 @@ export function useApprovalPrompt(chatId?: string | null): ApprovalPromptView | 
     return {
       current,
       pendingCount: Math.max(0, mine.length - 1),
-      decide: (kind) => {
+      decide: (kind, extras) => {
         if (!current) return;
-        context.decide(current.requestId, kind);
+        context.decide(current.requestId, kind, extras);
       },
     };
   }, [chatId, context]);

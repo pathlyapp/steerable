@@ -19,7 +19,7 @@ import type { SSEEvent } from '@steerable/agent-protocol';
 
 const baseUrl = process.env.STEERABLE_BASE_URL ?? '';
 const apiKey = process.env.STEERABLE_API_KEY ?? '';
-const model = process.env.STEERABLE_MODEL ?? 'deepseek-chat';
+const model = process.env.STEERABLE_MODEL ?? 'deepseek-flash';
 
 const runtime = new AgentRuntime();
 try {

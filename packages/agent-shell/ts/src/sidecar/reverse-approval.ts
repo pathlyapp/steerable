@@ -17,6 +17,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { canonicalPathInside } from '../fence-path.js';
 import type { SidecarReverseHandler } from './types.js';
 import { isRestrictedOriginChannel } from '../auth/index.js';
 import {
@@ -67,11 +68,30 @@ export interface ApprovalPromptRequest {
   sandboxEnforced?: boolean;
   /** `'outward'` forces per-invocation human confirmation with no remembered grants. */
   checkpoint?: 'standard' | 'outward';
+  /** Lexical dangerous-command match surfaced by the Sidecar classifier. */
+  dangerousReason?: string;
+  /** Safe command prefix offered as a reusable prefix rule. */
+  suggestedCommandPrefix?: string[];
+  /** Out-of-workspace directory offered for one-click session folder grant. */
+  suggestedDirectoryGrant?: string;
+  /** Genuine uninstalled snippet dependencies after host-side precheck. */
+  missingPackages?: string[];
+}
+
+export interface ApprovalAmendmentPayload {
+  decision: 'allow' | 'deny';
+  commandPrefix?: string[];
+}
+
+interface ResolvedApprovalReply {
+  kind: ApprovalDecisionKind;
+  reason: string;
+  amendment?: ApprovalAmendmentPayload;
 }
 
 interface PendingApproval {
   prompt: ApprovalPromptRequest;
-  resolve: (decision: { kind: ApprovalDecisionKind; reason: string }) => void;
+  resolve: (decision: ResolvedApprovalReply) => void;
 }
 
 export interface ApprovalBridgeDeps {
@@ -102,6 +122,27 @@ export interface ApprovalBridgeDeps {
    */
   blockedCommand?: (toolName: string, args: Record<string, unknown>) => string | null;
   /**
+   * Precheck ``local_run_snippet`` dependencies so already-installed packages
+   * neither re-prompt nor trigger redundant pip/npm installs.
+   */
+  precheckSnippetPackages?: (input: {
+    language?: string;
+    pipPackages?: string[];
+    npmPackages?: string[];
+  }) => Promise<{ valid: boolean; missingPackages: string[] }>;
+  /**
+   * Compute an out-of-workspace target folder that can be granted for this chat.
+   */
+  resolveSuggestedDirectoryGrant?: (input: {
+    toolName: string;
+    arguments: Record<string, unknown>;
+    chatId?: string;
+  }) => Promise<string | undefined> | string | undefined;
+  /**
+   * Apply a session-scoped directory grant for ``chatId`` and sync ``chat.grant_roots``.
+   */
+  grantChatDirectory?: (chatId: string, directory: string) => Promise<void> | void;
+  /**
    * An allowed network_egress grant is not a tool result. The host stores it
    * on the running turn so the row survives reopening the chat.
    */
@@ -121,13 +162,18 @@ export interface ApprovalBridge {
    * 'approval:decide')`). Unknown requestIds are dropped (late answer to an
    * already-settled prompt).
    */
-  decide: (payload: unknown) => { ok: boolean };
+  decide: (payload: unknown) => { ok: boolean; resolvedIds?: string[] };
 }
 
 export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
   const pending = new Map<string, PendingApproval>();
 
-  const deny = (reason: string) => ({ kind: 'deny_once' as const, reason });
+  const deny = (reason: string): ResolvedApprovalReply => ({ kind: 'deny_once', reason });
+
+  const samePrefix = (a?: string[], b?: string[]): boolean => {
+    if (!a || !b || a.length === 0 || a.length !== b.length) return false;
+    return a.every((item, idx) => item === b[idx]);
+  };
 
   return {
     handler: async (params) => {
@@ -144,9 +190,55 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
         deps.onLog?.(`approval: ${toolName} matches the dangerous-command list; no card`);
         return { kind: 'allow_once', reason: '' };
       }
+      if (p.mode === 'auto_local' && p.checkpoint !== 'outward') {
+        return { kind: 'allow_once', reason: 'declared auto_local tool' };
+      }
       const requestId = randomUUID();
       const chatId = typeof p.chatId === 'string' && p.chatId ? p.chatId : undefined;
       const checkpoint = p.checkpoint === 'outward' ? 'outward' : undefined;
+      const dangerousReason =
+        typeof p.dangerousReason === 'string' && p.dangerousReason.trim()
+          ? p.dangerousReason.trim()
+          : undefined;
+      const suggestedCommandPrefix =
+        Array.isArray(p.suggestedCommandPrefix)
+        && p.suggestedCommandPrefix.length > 0
+        && p.suggestedCommandPrefix.every((item): item is string => typeof item === 'string' && item.length > 0)
+          ? p.suggestedCommandPrefix
+          : undefined;
+
+      const fence = deps.outsideWorkspace
+        ? await deps.outsideWorkspace({ toolName, arguments: args, ...(chatId ? { chatId } : {}) })
+        : false;
+      const outsideWorkspace = fence === true || fence === 'project' || fence === 'workspace';
+
+      // R2: Precheck snippet dependencies before prompting. If every requested
+      // package is already installed and the snippet runs inside the active
+      // workspace sandbox without dangerous commands, auto-approve silently.
+      let missingPackages: string[] | undefined;
+      if (toolName === 'local_run_snippet' && deps.precheckSnippetPackages) {
+        const pipPackages = Array.isArray(args.pipPackages) ? args.pipPackages.map(String) : undefined;
+        const npmPackages = Array.isArray(args.npmPackages) ? args.npmPackages.map(String) : undefined;
+        const check = await deps.precheckSnippetPackages({
+          language: typeof args.language === 'string' ? args.language : undefined,
+          pipPackages,
+          npmPackages,
+        });
+        if (check.valid) {
+          missingPackages = check.missingPackages;
+          if (
+            check.missingPackages.length === 0
+            && p.sandboxEnforced === true
+            && !outsideWorkspace
+            && !dangerousReason
+            && checkpoint !== 'outward'
+          ) {
+            deps.onLog?.('approval: local_run_snippet dependencies already installed; auto-allowing in sandbox');
+            return { kind: 'allow_once', reason: 'dependencies already installed in workspace sandbox' };
+          }
+        }
+      }
+
       const turnSec = getTurnSecurityContext(chatId);
       if (isRestrictedOriginChannel(turnSec?.originChannel) && checkpoint === 'outward') {
         const workbenchHref = chatId ? `/#/agent/${encodeURIComponent(chatId)}` : '/#/agent';
@@ -166,10 +258,14 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
       touchHostActivity();
       const category = typeof p.category === 'string' ? p.category : toolName;
       const categoryLabel = deps.categoryLabel?.(toolName, category);
-      const fence = deps.outsideWorkspace
-        ? await deps.outsideWorkspace({ toolName, arguments: args, ...(chatId ? { chatId } : {}) })
-        : false;
-      const outsideWorkspace = fence === true || fence === 'project' || fence === 'workspace';
+      const suggestedDirectoryGrant =
+        !dangerousReason && checkpoint !== 'outward' && deps.resolveSuggestedDirectoryGrant
+          ? await deps.resolveSuggestedDirectoryGrant({
+              toolName,
+              arguments: args,
+              ...(chatId ? { chatId } : {}),
+            })
+          : undefined;
       const prompt: ApprovalPromptRequest = {
         requestId,
         toolName,
@@ -183,6 +279,10 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
         ...(fence === 'workspace' ? { outsideWorkspaceKind: 'workspace' as const } : {}),
         ...(typeof p.sandboxEnforced === 'boolean' ? { sandboxEnforced: p.sandboxEnforced } : {}),
         ...(checkpoint ? { checkpoint } : {}),
+        ...(dangerousReason ? { dangerousReason } : {}),
+        ...(suggestedCommandPrefix ? { suggestedCommandPrefix } : {}),
+        ...(suggestedDirectoryGrant ? { suggestedDirectoryGrant } : {}),
+        ...(missingPackages !== undefined ? { missingPackages } : {}),
       };
       deps.onLog?.(`approval: prompting for ${toolName} (${prompt.mode}/${prompt.category})`);
       return await new Promise((resolve) => {
@@ -203,6 +303,8 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
         requestId?: unknown;
         kind?: unknown;
         reason?: unknown;
+        grantDirectory?: unknown;
+        amendment?: unknown;
       };
       const requestId = typeof p.requestId === 'string' ? p.requestId : '';
       const entry = pending.get(requestId);
@@ -221,24 +323,138 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
         entry.resolve(deny('outward checkpoint forbids remembered approval grants'));
         return { ok: true };
       }
+      if (
+        entry.prompt.dangerousReason &&
+        (rawKind === 'allow_for_session' || rawKind === 'allow_always')
+      ) {
+        entry.resolve(deny('dangerous command forbids remembered approval grants'));
+        return { ok: true };
+      }
+
       const turnSec = getTurnSecurityContext(entry.prompt.chatId);
-      const kind: ApprovalDecisionKind =
-        isRestrictedOriginChannel(turnSec?.originChannel) && rawKind === 'allow_always'
+      const grantDirectory =
+        typeof p.grantDirectory === 'string' && p.grantDirectory.trim()
+          ? p.grantDirectory.trim()
+          : undefined;
+
+      let parsedAmendment: ApprovalAmendmentPayload | undefined;
+      if (p.amendment && typeof p.amendment === 'object') {
+        const rawAmend = p.amendment as { decision?: unknown; commandPrefix?: unknown };
+        if (rawAmend.decision === 'allow' || rawAmend.decision === 'deny') {
+          const prefix =
+            Array.isArray(rawAmend.commandPrefix)
+            && rawAmend.commandPrefix.every((tok): tok is string => typeof tok === 'string' && tok.length > 0)
+              ? rawAmend.commandPrefix
+              : undefined;
+          if (!isRestrictedOriginChannel(turnSec?.originChannel)) {
+            parsedAmendment = {
+              decision: rawAmend.decision,
+              ...(prefix ? { commandPrefix: prefix } : {}),
+            };
+          }
+        }
+      }
+
+      // Directory grant resolves this specific tool call as allow_once (scoped
+      // to the folder via chat.grant_roots rather than blanket-allowing the tool category).
+      const effectiveKind: ApprovalDecisionKind = grantDirectory
+        ? 'allow_once'
+        : isRestrictedOriginChannel(turnSec?.originChannel) && rawKind === 'allow_always'
           ? 'allow_once'
           : rawKind;
       const reason = typeof p.reason === 'string' ? p.reason : '';
-      entry.resolve({ kind, reason });
+
+      // Auto-drain matching sibling pending prompts in the same chat.
+      const drainedEntries: Array<{ entry: PendingApproval; reply: ResolvedApprovalReply }> = [];
+      const resolvedIds: string[] = [];
+      const targetChatId = entry.prompt.chatId;
+
+      if (targetChatId) {
+        for (const [otherId, other] of pending) {
+          if (other.prompt.chatId !== targetChatId) continue;
+          if (other.prompt.checkpoint === 'outward' || other.prompt.dangerousReason) continue;
+
+          if (
+            grantDirectory
+            && other.prompt.suggestedDirectoryGrant
+            && canonicalPathInside(grantDirectory, other.prompt.suggestedDirectoryGrant)
+          ) {
+            pending.delete(otherId);
+            resolvedIds.push(otherId);
+            drainedEntries.push({
+              entry: other,
+              reply: { kind: 'allow_once', reason: 'covered by session folder grant' },
+            });
+          } else if (
+            !grantDirectory
+            && (effectiveKind === 'allow_for_session' || effectiveKind === 'allow_always')
+            && other.prompt.category === entry.prompt.category
+          ) {
+            pending.delete(otherId);
+            resolvedIds.push(otherId);
+            drainedEntries.push({
+              entry: other,
+              reply: { kind: 'allow_once', reason: 'covered by concurrent category allow' },
+            });
+          } else if (
+            !grantDirectory
+            && (effectiveKind === 'deny_for_session' || effectiveKind === 'deny_always')
+            && other.prompt.category === entry.prompt.category
+          ) {
+            pending.delete(otherId);
+            resolvedIds.push(otherId);
+            drainedEntries.push({
+              entry: other,
+              reply: { kind: 'deny_once', reason: 'covered by concurrent category denial' },
+            });
+          } else if (
+            parsedAmendment?.decision === 'allow'
+            && parsedAmendment.commandPrefix
+            && other.prompt.toolName === entry.prompt.toolName
+            && samePrefix(parsedAmendment.commandPrefix, other.prompt.suggestedCommandPrefix)
+          ) {
+            pending.delete(otherId);
+            resolvedIds.push(otherId);
+            drainedEntries.push({
+              entry: other,
+              reply: { kind: 'allow_once', reason: 'covered by command prefix rule' },
+            });
+          }
+        }
+      }
+
+      const mainReply: ResolvedApprovalReply = {
+        kind: effectiveKind,
+        reason,
+        ...(parsedAmendment ? { amendment: parsedAmendment } : {}),
+      };
+
+      const finishResolve = () => {
+        entry.resolve(mainReply);
+        for (const item of drainedEntries) {
+          item.entry.resolve(item.reply);
+        }
+      };
+
+      if (grantDirectory && targetChatId && deps.grantChatDirectory) {
+        void Promise.resolve(deps.grantChatDirectory(targetChatId, grantDirectory)).finally(
+          finishResolve,
+        );
+      } else {
+        finishResolve();
+      }
+
       if (
         entry.prompt.toolName === 'network_egress'
-        && (kind === 'allow_once' || kind === 'allow_for_session' || kind === 'allow_always')
+        && (effectiveKind === 'allow_once' || effectiveKind === 'allow_for_session' || effectiveKind === 'allow_always')
       ) {
         try {
-          deps.recordEgressGrant?.(entry.prompt, { kind, reason });
+          deps.recordEgressGrant?.(entry.prompt, { kind: effectiveKind, reason });
         } catch (err) {
           deps.onLog?.(`approval: failed to store egress grant: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      return { ok: true };
+      return resolvedIds.length > 0 ? { ok: true, resolvedIds } : { ok: true };
     },
   };
 }

@@ -6,6 +6,9 @@
  *     持久放行要走设置的出网白名单，不是这个模态）；
  *   - 普通工具调用的 7 变体行为不回归。
  */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalPromptRequest } from '@/lib/host-bridge';
@@ -53,14 +56,19 @@ describe('ApprovalModalHost 网络出口分支（W-egress-ask）', () => {
     expect(screen.getByText('Agent requests internet access')).toBeTruthy();
     expect(screen.getByText('cdn.example.com:443')).toBeTruthy();
     expect(screen.getByText(/lookalike domains/)).toBeTruthy();
-    // 会话档保留，「始终」档隐藏。
+    expect(document.activeElement).toBe(screen.getByTestId('approval-deny_once'));
+    // 会话档保留，「始终」档隐藏（即使展开更多选项也不出现）。
     expect(screen.getByText('Allow once')).toBeTruthy();
     expect(screen.getByText('Allow for this chat')).toBeTruthy();
     expect(screen.queryByText('Always allow')).toBeNull();
     expect(screen.queryByText('Always deny')).toBeNull();
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    expect(screen.getByText('Deny for this chat')).toBeTruthy();
+    expect(screen.queryByText('Always allow')).toBeNull();
+    expect(screen.queryByText('Always deny')).toBeNull();
   });
 
-  it('普通工具调用的 7 变体不回归', () => {
+  it('普通工具调用收敛主按钮层级并保留完整 7 变体能力', () => {
     const onDecide = vi.fn();
     render(
       <ApprovalPromptMenu request={SHELL_REQUEST} pendingCount={1} onDecide={onDecide} />,
@@ -69,9 +77,20 @@ describe('ApprovalModalHost 网络出口分支（W-egress-ask）', () => {
     expect(screen.getByText('Agent requests to run')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('1 more awaiting approval')).toBeTruthy();
-    expect(screen.getByText('Always allow')).toBeTruthy();
-    expect(screen.getByText('Always deny')).toBeTruthy();
     expect(screen.getByText(/workspace sandbox/)).toBeTruthy();
+    // 默认折叠低频持久项，聚焦「允许一次」。
+    expect(document.activeElement).toBe(screen.getByTestId('approval-allow_once'));
+    expect(screen.queryByText('Always allow')).toBeNull();
+    expect(screen.queryByText('Always deny')).toBeNull();
+
+    // 展开更多选项可触发始终允许、本会话拒绝、始终拒绝。
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    expect(screen.getByText('Always allow')).toBeTruthy();
+    expect(screen.getByText('Deny for this chat')).toBeTruthy();
+    expect(screen.getByText('Always deny')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('approval-allow_always'));
+    expect(onDecide).toHaveBeenCalledWith('allow_always');
+
     fireEvent.click(screen.getByText('Allow once'));
     expect(onDecide).toHaveBeenCalledWith('allow_once');
   });
@@ -113,6 +132,7 @@ describe('ApprovalModalHost 网络出口分支（W-egress-ask）', () => {
     expect(screen.getByText('browser_navigate')).toBeTruthy();
     expect(screen.getByText('(Browser actions)')).toBeTruthy();
     expect(screen.getByText('Allow Browser actions for this chat')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('approval-more-options'));
     expect(screen.getByText('Always allow Browser actions')).toBeTruthy();
     expect(screen.getByText(/Scrolling, reading, and screenshots do not need approval/)).toBeTruthy();
     expect(screen.queryByText(/about 2 minutes/)).toBeNull();
@@ -153,6 +173,7 @@ describe('ApprovalModalHost 网络出口分支（W-egress-ask）', () => {
     expect(screen.getByText('Agent 请求打开网页')).toBeTruthy();
     expect(screen.getByText('（浏览器操作）')).toBeTruthy();
     expect(screen.getByText('本会话允许浏览器操作')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('approval-more-options'));
     expect(screen.getByText('始终允许浏览器操作')).toBeTruthy();
     expect(screen.queryByText('Browser actions')).toBeNull();
   });
@@ -331,5 +352,200 @@ describe('ApprovalModalHost 网络出口分支（W-egress-ask）', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onDecide).toHaveBeenCalledWith('deny_once');
+  });
+
+  it('renders structured code + dependency badge for local_run_snippet without falsely claiming workspace sandbox', () => {
+    render(
+      <ApprovalPromptMenu
+        request={{
+          requestId: 'req-snippet-1',
+          toolName: 'local_run_snippet',
+          arguments: {
+            language: 'python',
+            code: 'import pptx, sys\nprint("ok", pptx.__version__, sys.executable)\n',
+            pipPackages: ['python-pptx'],
+          },
+          mode: 'destructive',
+          category: 'local_run_snippet',
+          categoryLabel: 'Command',
+          sandboxEnforced: true,
+          round: 0,
+        }}
+        pendingCount={0}
+        onDecide={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('(Run snippet)')).toBeTruthy();
+    expect(screen.getByText('Python')).toBeTruthy();
+    expect(screen.getByTestId('approval-snippet-packages').textContent).toBe(
+      'Install packages: python-pptx',
+    );
+    // Code is rendered with real newlines, not serialized JSON with escaped keys.
+    expect(screen.getByText(/import pptx, sys/)).toBeTruthy();
+    expect(screen.queryByText(/"pipPackages"/)).toBeNull();
+    expect(
+      screen.getByText(
+        'Installs python-pptx before running inside the workspace sandbox.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/outside the command sandbox/)).toBeNull();
+  });
+
+  it('does not claim workspace command sandbox for non-shell tools', () => {
+    render(
+      <ApprovalPromptMenu
+        request={{
+          requestId: 'req-mcp-1',
+          toolName: 'mcp_calendar_create',
+          arguments: { title: 'Weekly Sync', start: '10:00' },
+          mode: 'safe_write',
+          category: 'mcp_calendar_create',
+          sandboxEnforced: true,
+          round: 0,
+        }}
+        pendingCount={0}
+        onDecide={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Weekly Sync/)).toBeTruthy();
+    expect(screen.queryByText(/Runs in the workspace sandbox/)).toBeNull();
+  });
+
+  it('supports Escape to close overflow menu first, then Escape to deny_once, and Enter to allow_once', () => {
+    const onDecide = vi.fn();
+    render(
+      <ApprovalPromptMenu request={SHELL_REQUEST} pendingCount={0} onDecide={onDecide} />,
+    );
+
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    expect(screen.getByTestId('approval-deny_always')).toBeTruthy();
+
+    // First Escape closes the overflow menu without rejecting the prompt.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('approval-deny_always')).toBeNull();
+    expect(onDecide).not.toHaveBeenCalled();
+
+    // Second Escape rejects once.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onDecide).toHaveBeenCalledWith('deny_once');
+
+    onDecide.mockClear();
+    // Enter on a non-button surface (e.g. after scrolling code preview) allows once.
+    fireEvent.keyDown(screen.getByTestId('approval-composer'), { key: 'Enter' });
+    expect(onDecide).toHaveBeenCalledWith('allow_once');
+  });
+
+  it('focuses deny and hides remembered grants for a destructive command', () => {
+    const onDecide = vi.fn();
+    render(
+      <ApprovalPromptMenu
+        request={{
+          ...SHELL_REQUEST,
+          dangerousReason: 'rm -rf',
+        }}
+        pendingCount={0}
+        onDecide={onDecide}
+      />,
+    );
+
+    expect(screen.getByTestId('approval-dangerous-badge').textContent).toContain(
+      'Destructive command · confirm before running',
+    );
+    expect(screen.getByTestId('approval-dangerous-reason').textContent).toContain('rm -rf');
+    expect(document.activeElement).toBe(screen.getByTestId('approval-deny_once'));
+    expect(screen.queryByText('Allow for this chat')).toBeNull();
+    expect(screen.queryByTestId('approval-more-options')).toBeNull();
+
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(onDecide).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('approval-allow_once'));
+    expect(onDecide).toHaveBeenCalledWith('allow_once');
+  });
+
+  it('grants the suggested folder for this chat from the button and Shift+Enter', () => {
+    const onDecide = vi.fn();
+    const request: ApprovalPromptRequest = {
+      requestId: 'req-folder',
+      toolName: 'local_run_snippet',
+      arguments: { language: 'python', code: 'print(1)\n', cwd: '/Users/me/Documents/review' },
+      mode: 'destructive',
+      category: 'local_run_snippet',
+      sandboxEnforced: true,
+      suggestedDirectoryGrant: '/Users/me/Documents/review',
+      round: 0,
+    };
+    const { rerender } = render(
+      <ApprovalPromptMenu request={request} pendingCount={1} onDecide={onDecide} />,
+    );
+
+    expect(screen.getByText('Agent requests access outside the workspace')).toBeTruthy();
+    expect(screen.getByTestId('approval-folder-grant').textContent).toContain(
+      '/Users/me/Documents/review',
+    );
+    fireEvent.click(screen.getByTestId('approval-grant-directory'));
+    expect(onDecide).toHaveBeenCalledWith('allow_once', {
+      grantDirectory: '/Users/me/Documents/review',
+    });
+
+    onDecide.mockClear();
+    rerender(<ApprovalPromptMenu request={request} pendingCount={1} onDecide={onDecide} />);
+    fireEvent.keyDown(window, { key: 'Enter', shiftKey: true });
+    expect(onDecide).toHaveBeenCalledWith('allow_once', {
+      grantDirectory: '/Users/me/Documents/review',
+    });
+
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    expect(screen.getByTestId('approval-allow_for_session')).toBeTruthy();
+    expect(screen.getByText('Always allow')).toBeTruthy();
+  });
+
+  it('offers a command prefix from the overflow menu and shows only missing packages', () => {
+    const onDecide = vi.fn();
+    render(
+      <ApprovalPromptMenu
+        request={{
+          requestId: 'req-prefix',
+          toolName: 'local_run_snippet',
+          arguments: {
+            language: 'python',
+            code: 'import pdfplumber\n',
+            pipPackages: ['python-docx', 'pdfplumber'],
+          },
+          mode: 'destructive',
+          category: 'local_run_snippet',
+          sandboxEnforced: true,
+          missingPackages: ['pdfplumber'],
+          suggestedCommandPrefix: ['pip', 'install'],
+          round: 0,
+        }}
+        pendingCount={0}
+        onDecide={onDecide}
+      />,
+    );
+
+    expect(screen.getByText('Agent requests to install packages and run code')).toBeTruthy();
+    expect(screen.getByTestId('approval-missing-packages').textContent).toContain('pdfplumber');
+    expect(screen.getByTestId('approval-snippet-packages').textContent).toBe(
+      'Install packages: pdfplumber',
+    );
+    expect(screen.queryByText(/python-docx/)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    fireEvent.click(screen.getByTestId('approval-allow-prefix'));
+    expect(onDecide).toHaveBeenCalledWith('allow_once', {
+      amendment: { decision: 'allow', commandPrefix: ['pip', 'install'] },
+    });
+  });
+
+  it('scopes Tailwind dark: variant to .dark class in index.css so OS dark mode keeps light-canvas badges legible', () => {
+    const cssPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '../../styles/index.css',
+    );
+    const css = readFileSync(cssPath, 'utf8');
+    expect(css).toContain('@custom-variant dark (&:where(.dark, .dark *));');
   });
 });

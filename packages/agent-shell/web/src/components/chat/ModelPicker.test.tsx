@@ -13,6 +13,7 @@ const getLlmModels = vi.fn();
 const getLlmSettings = vi.fn();
 
 vi.mock('@/lib/local-api', () => ({
+  LLM_SETTINGS_CHANGED_EVENT: 'steerable:llm-settings-changed',
   getLlmModels: () => getLlmModels(),
   getLlmSettings: () => getLlmSettings(),
 }));
@@ -168,4 +169,28 @@ describe('ModelPicker', () => {
     fireEvent.click(trigger);
     expect(screen.queryByTestId('chat-llm-settings')).toBeNull();
   });
+
+  it('shows missing-key indicator dot and pinned setup action when missingCredential is true', async () => {
+    const onOpenSettings = vi.fn();
+    renderPicker({ missingCredential: true, onOpenSettings });
+    const trigger = await screen.findByTestId('model-picker');
+    await waitForElementTitle(trigger, 'API key not configured — click to set up (deepseek-chat)');
+    expect(screen.getByTestId('model-picker-missing-key')).toBeTruthy();
+    expect(trigger.querySelectorAll('svg')).toHaveLength(1);
+
+    fireEvent.click(trigger);
+    const setupItem = screen.getByTestId('model-picker-setup-key');
+    expect(setupItem).toBeTruthy();
+    fireEvent.click(setupItem);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
 });
+
+async function waitForElementTitle(el: HTMLElement, expected: string) {
+  const start = Date.now();
+  while (el.getAttribute('title') !== expected && Date.now() - start < 1000) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  expect(el.getAttribute('title')).toBe(expected);
+}

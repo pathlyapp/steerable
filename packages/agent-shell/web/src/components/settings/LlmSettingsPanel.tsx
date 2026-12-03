@@ -32,6 +32,7 @@ import { ModelCapabilityChips } from '@/components/settings/ModelCapabilityChips
 import { modelCapabilityChips } from '@/components/settings/model-capabilities';
 import { ModelIdCombobox } from '@/components/settings/ModelIdCombobox';
 import { SettingsSaveButton } from '@/components/settings/SettingsSaveButton';
+import { SettingDisclosure } from '@/components/settings/primitives';
 import { t } from '@/i18n';
 import { hasHostBridge } from '@/lib/host-bridge';
 import {
@@ -69,6 +70,8 @@ interface LlmSettingsPanelProps {
   onSaved?: (settings: LlmSettings) => void;
   onSaveUiChange?: (ui: LlmSaveUi) => void;
   showFooterSave?: boolean;
+  /** 在设置页子页面内默认将预制/兼容旗标/预算/超时折叠进高级区，保持首屏清爽。 */
+  collapseAdvanced?: boolean;
 }
 
 // ─── 厂商参数预制（框架 llm.presets）────────────────────────────────────────
@@ -78,18 +81,18 @@ interface LlmSettingsPanelProps {
 /**
  * LlmSettingsPanel — 本地模型设置表单（服务商 / URL / Key / 模型 / 预制 / 超时）。
  *
- * 两处复用：设置页「设置」分区，以及输入区齿轮打开的 LocalLlmSettingsModal。
+ * 两处复用：设置页「模型服务」子页，以及输入区齿轮打开的 LocalLlmSettingsModal。
  * 挂载时自取当前配置；保存走 local-api `setLlmSettings`。
  */
 export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPanelProps>(
   function LlmSettingsPanel(
-    { onSaved, onSaveUiChange, showFooterSave = true },
+    { onSaved, onSaveUiChange, showFooterSave = true, collapseAdvanced = false },
     ref,
   ) {
   const [settings, setSettings] = useState<LlmSettings>({
     provider: 'openai-compat',
     vendorId: 'deepseek',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
     baseUrl: 'https://api.deepseek.com',
     apiKey: '',
     // temperature 缺省 = 自动（命中厂商预制用预制值，否则不下发）。
@@ -505,6 +508,18 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                         onChange={(e) =>
                           setSettings((prev) => ({ ...prev, apiKey: e.target.value }))
                         }
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'Enter' &&
+                            !e.nativeEvent.isComposing &&
+                            settings.apiKey?.trim() &&
+                            !saving &&
+                            !loading
+                          ) {
+                            e.preventDefault();
+                            void handleSave();
+                          }
+                        }}
                         placeholder={
                           selectedVendor?.id === 'custom'
                             ? t('sk-... (optional, can be blank for a private deployment)')
@@ -613,6 +628,9 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                   </p>
                 </div>
 
+                {(() => {
+                  const advancedBody = (
+                    <div className="space-y-4">
                 {usesOpenAiCompatExtras(settings.provider) && (
                   <div className="rounded-agent-md border border-agent-border/60 p-3 space-y-3">
                     <div>
@@ -889,6 +907,20 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, LlmSettingsPa
                   </div>
 
                 </div>
+                    </div>
+                  );
+                  if (!collapseAdvanced) return advancedBody;
+                  return (
+                    <SettingDisclosure
+                      title={t('Advanced parameters & compatibility')}
+                      summary={`${t('Token budget limit')}: ${(settings.maxTotalTokens ?? 60000).toLocaleString()}`}
+                      defaultOpen={false}
+                      testId="llm-advanced-disclosure"
+                    >
+                      {advancedBody}
+                    </SettingDisclosure>
+                  );
+                })()}
             </>
           )}
 

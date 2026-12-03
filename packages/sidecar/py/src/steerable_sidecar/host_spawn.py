@@ -71,6 +71,16 @@ class HostSpawnExecutor:
         """Turn host confined-spawn on or off for later calls in this turn."""
         self._active = active
 
+    def add_writable_roots(self, roots: list[str]) -> None:
+        """Extend the host-spawn policy writable roots for later calls in this turn."""
+        current = [str(r) for r in (self._policy.get("writableRoots") or []) if str(r).strip()]
+        seen = {r.lower() for r in current}
+        for raw in roots:
+            if isinstance(raw, str) and raw.strip() and raw.strip().lower() not in seen:
+                seen.add(raw.strip().lower())
+                current.append(raw.strip())
+        self._policy = {**self._policy, "writableRoots": current}
+
     def concurrency_safe(self, call: ToolCall) -> bool:
         return self._inner.concurrency_safe(call)
 
@@ -85,8 +95,17 @@ class HostSpawnExecutor:
             # a command string is the inner executor's problem, not ours.
             return await self._inner.execute(call, ctx)
 
+        effective_command = command
+        if call.name == "pwsh":
+            import base64
+
+            encoded = base64.b64encode(command.encode("utf-16le")).decode("ascii")
+            effective_command = (
+                f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}"
+            )
+
         params: dict[str, Any] = {
-            "command": command,
+            "command": effective_command,
             "policy": self._policy,
         }
         cwd = (call.arguments or {}).get("cwd")

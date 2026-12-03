@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import { getLocale, tFor } from '../i18n.js';
 import { classifyErrorMessage } from '@steerable/agent-protocol';
-import { getAppRootDir, getUserDataDir, shellOpenPath } from '../runtime.js';
+import { getAppRootDir, getUserDataDir, shellOpenPath, shellRevealPath } from '../runtime.js';
 import {
   acquireChatWriteLock,
   ChatBusyError,
@@ -79,6 +79,8 @@ import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle }
 import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey } from '../storage/llm-settings.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
+import { ensureCodeScratchDir } from '../code-scratch.js';
+import { listChatGrantedDirectories } from './session-directory-grants.js';
 import { allowEgressForBaseUrl, getActiveEgressBroker, getEgressPosture } from '../sidecar/egress-proxy.js';
 import { buildExecSandbox, parseExecPolicy } from '../sidecar/exec-sandbox.js';
 import { storedAskResult, type ResolvedAsk } from '../sidecar/reverse-ask-user.js';
@@ -128,7 +130,11 @@ import {
 } from '../product-config.js';
 import { dropCurrentUserMessage } from './history-helper.js';
 import { parseImageAttachments, processImageAttachments } from '../image-attachment.js';
-import { chatAttachmentsDirPath, isValidChatAttachmentsKey } from '../attachments.js';
+import {
+  chatAttachmentsDirPath,
+  findViewedImageSnapshot,
+  isValidChatAttachmentsKey,
+} from '../attachments.js';
 import { canonicalFencePath, canonicalPathInside } from '../fence-path.js';
 import { listProjectRuleFiles, loadProjectRuleFiles } from '../project-rules.js';
 import {
@@ -193,10 +199,18 @@ import {
 } from './ui-surface.js';
 import { assembleFactChainGraph } from './fact-chain.js';
 import {
+  buildMemoryTurnInjection,
   bumpSessionCompactionEpoch,
   getSessionCompactionEpoch,
 } from '../memory/injector.js';
+import { autoExtractTurnMemory } from '../memory/auto-extractor.js';
 import { handleMemoryHttpRoute } from '../memory/routes.js';
+import { MemoryStore } from '../memory/store.js';
+import {
+  extractSavedMemoriesFromActions,
+  MEMORY_PROPOSE_TOOL_NAME,
+  MEMORY_TOOL_NAME_SET,
+} from '../memory/tools.js';
 
 export interface LocalBackendRequest {
   method: string;
@@ -274,6 +288,74 @@ function turnFilePathsFromMetadata(raw: unknown): string[] {
     if (typeof filePath === 'string' && filePath) paths.push(filePath);
   }
   return paths;
+}
+
+const IMAGE_OR_ARTIFACT_ACTION_TOOLS = new Set([
+  'view_image',
+  'capture_display',
+  'present_files',
+  'local_write_file',
+  'write_file',
+  'local_edit_file',
+  'edit_file',
+]);
+
+function extractActionReferencedPaths(actions: unknown): string[] {
+  if (!Array.isArray(actions)) return [];
+  const paths: string[] = [];
+  for (const raw of actions) {
+    if (!raw || typeof raw !== 'object') continue;
+    const row = raw as {
+      tool?: unknown;
+      arguments?: unknown;
+      result?: unknown;
+      success?: unknown;
+    };
+    if (typeof row.tool !== 'string' || !IMAGE_OR_ARTIFACT_ACTION_TOOLS.has(row.tool)) continue;
+    if (row.success === false) continue;
+
+    if (row.arguments && typeof row.arguments === 'object') {
+      const args = row.arguments as Record<string, unknown>;
+      if (typeof args.path === 'string' && args.path.trim()) paths.push(args.path.trim());
+      if (typeof args.file === 'string' && args.file.trim()) paths.push(args.file.trim());
+    }
+
+    let resultObj: Record<string, unknown> | null = null;
+    if (typeof row.result === 'string' && row.result.trimStart().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(row.result) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          resultObj = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Ignore truncated JSON envelopes.
+      }
+    } else if (row.result && typeof row.result === 'object' && !Array.isArray(row.result)) {
+      resultObj = row.result as Record<string, unknown>;
+    }
+    if (resultObj?.success === false) continue;
+    const dataObj =
+      resultObj?.data && typeof resultObj.data === 'object' && !Array.isArray(resultObj.data)
+        ? (resultObj.data as Record<string, unknown>)
+        : resultObj;
+    if (dataObj) {
+      for (const key of ['sourcePath', 'path', 'filePath']) {
+        const candidate = dataObj[key];
+        if (typeof candidate === 'string' && candidate.trim()) paths.push(candidate.trim());
+      }
+    }
+  }
+  return paths;
+}
+
+function actionPathsFromMetadata(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as { executedActions?: unknown };
+    return extractActionReferencedPaths(parsed?.executedActions);
+  } catch {
+    return [];
+  }
 }
 
 const DOWNLOAD_MIME_BY_EXT: Record<string, string> = {
@@ -1978,16 +2060,22 @@ export class LocalBackendRouter {
         if (msg.role !== 'assistant' || !msg.messageMetadata) continue;
         try {
           const meta = JSON.parse(msg.messageMetadata) as {
+            usage?: {
+              promptTokens?: number;
+              cachedPromptTokens?: number;
+              cacheCreationTokens?: number;
+            };
             turnUsage?: {
               promptTokens?: number;
               cachedPromptTokens?: number;
               cacheCreationTokens?: number;
             };
           };
-          if (meta?.turnUsage) {
-            lastPromptTokens = Number(meta.turnUsage.promptTokens ?? 0);
-            lastCachedTokens = Number(meta.turnUsage.cachedPromptTokens ?? 0);
-            lastCacheCreationTokens = Number(meta.turnUsage.cacheCreationTokens ?? 0);
+          const persistedUsage = meta?.usage ?? meta?.turnUsage;
+          if (persistedUsage) {
+            lastPromptTokens = Number(persistedUsage.promptTokens ?? 0);
+            lastCachedTokens = Number(persistedUsage.cachedPromptTokens ?? 0);
+            lastCacheCreationTokens = Number(persistedUsage.cacheCreationTokens ?? 0);
             break;
           }
         } catch {
@@ -2010,9 +2098,11 @@ export class LocalBackendRouter {
         data: {
           chatId,
           recordId: activeRecordId,
+          // `lastPromptTokens` is cumulative across all tool-loop rounds in a turn,
+          // never the single-window transcript size; fall back to `fallbackTokens` only.
           estimatedTokens: rpcStatus?.recordExists
             ? rpcStatus.estimatedTokens
-            : Math.max(lastPromptTokens, fallbackTokens),
+            : fallbackTokens,
           maxContextTokens: rpcStatus?.maxContextTokens ?? 131_072,
           estimatedBytes: rpcStatus?.recordExists ? rpcStatus.estimatedBytes : fallbackBytes,
           maxRequestBytes: rpcStatus?.maxRequestBytes ?? maxRequestBytes,
@@ -3227,7 +3317,8 @@ export class LocalBackendRouter {
       if (!target || !path.isAbsolute(target)) {
         return { status: 400, data: { detail: 'absolute path is required' } };
       }
-      const openError = await shellOpenPath(target);
+      const reveal = payload.reveal === true;
+      const openError = reveal ? await shellRevealPath(target) : await shellOpenPath(target);
       if (openError) {
         return { status: 200, data: { success: false, error: openError } };
       }
@@ -3791,10 +3882,25 @@ export class LocalBackendRouter {
     // Wave 2 工具分层：模型可见列表只出 direct 层（内置工具 + tool_search
     // 发现缝）；MCP 动态工具全在 deferred 层，经 tool_search 命中即调。
     // 附带收益：MCP 目录增删不再改动系统提示词里的工具名录，前缀更稳。
+    const memoryMode = await new MemoryStore(turnSec.store).getPermissionMode();
+    const isForkChat = Boolean(chat.forkedFrom);
     const turnTools = this.toolRouter
       .listModelSchemas(turnAgents.capability.toolPolicy)
-      .filter(schema => chatMode !== 'plan' || schema.mode === 'read')
-      .map(schema => toTurnTool(schema));
+      .filter((schema) => {
+        if (memoryMode === 'off' && MEMORY_TOOL_NAME_SET.has(schema.name)) return false;
+        if (isForkChat && schema.name === MEMORY_PROPOSE_TOOL_NAME) return false;
+        return chatMode !== 'plan' || schema.mode === 'read';
+      })
+      .map((schema) => {
+        const wire = toTurnTool(schema);
+        if (schema.name === MEMORY_PROPOSE_TOOL_NAME && memoryMode === 'auto') {
+          return {
+            ...wire,
+            mode: 'auto_local',
+          };
+        }
+        return wire;
+      });
 
     // 用户通过 "/" 显式指定的 MCP 工具：从注册表补齐元信息，available 取决于
     // 该工具本轮是否真的在 turnTools 里（未启用/未连接/被 plan 模式过滤都算
@@ -3885,6 +3991,7 @@ export class LocalBackendRouter {
       subagent: mergeTurnSubagentParam(
         Object.fromEntries(mentionRoster.map((row) => [row.profileName, row.profile])),
         Object.fromEntries(ambientRoster.map((row) => [row.profileName, row.profile])),
+        chatMode,
       ),
       parentAgentId: turnAgents.parent?.id ?? null,
     });
@@ -4041,17 +4148,57 @@ export class LocalBackendRouter {
       return { status: 400, data: { detail: '需要文件的绝对路径' } };
     }
 
-    let realPath: string;
-    let fileStat: Awaited<ReturnType<typeof stat>>;
+    let realPath: string | null = null;
+    let fileStat: Awaited<ReturnType<typeof stat>> | null = null;
     try {
-      realPath = await realpath(target);
-      fileStat = await stat(realPath);
+      const resolvedReal = await realpath(target);
+      const st = await stat(resolvedReal);
+      if (st.isFile()) {
+        realPath = resolvedReal;
+        fileStat = st;
+      }
     } catch {
-      return { status: 404, data: { detail: '找不到这个文件' } };
+      realPath = null;
+      fileStat = null;
     }
-    if (!fileStat.isFile()) {
-      return { status: 404, data: { detail: '找不到这个文件' } };
+
+    if (!realPath || !fileStat) {
+      const snapshot = await findViewedImageSnapshot(chatId, target);
+      if (!snapshot) {
+        return { status: 404, data: { detail: '找不到这个文件' } };
+      }
+      try {
+        const snapshotReal = await realpath(snapshot);
+        const snapshotStat = await stat(snapshotReal);
+        if (
+          !snapshotStat.isFile() ||
+          !isPathInsideRoot(chatAttachmentsDirPath(chatId), snapshotReal)
+        ) {
+          return { status: 404, data: { detail: '找不到这个文件' } };
+        }
+        if (snapshotStat.size > MAX_LOCAL_DOWNLOAD_BYTES) {
+          return {
+            status: 413,
+            data: {
+              detail: `文件太大，无法直接下载（上限 ${Math.round(MAX_LOCAL_DOWNLOAD_BYTES / 1024 / 1024)}MB）`,
+            },
+          };
+        }
+        const buffer = await readFile(snapshotReal);
+        return {
+          status: 200,
+          data: {
+            fileName: path.basename(target),
+            mime: downloadMimeForPath(snapshotReal),
+            size: buffer.length,
+            base64: buffer.toString('base64'),
+          },
+        };
+      } catch {
+        return { status: 404, data: { detail: '找不到这个文件' } };
+      }
     }
+
     if (fileStat.size > MAX_LOCAL_DOWNLOAD_BYTES) {
       return {
         status: 413,
@@ -4080,22 +4227,46 @@ export class LocalBackendRouter {
       }
       allowed = roots.some((root) => isPathInsideRoot(root, realPath));
     } else {
-      const messages = await this.store.listMessages(chatId, 1000);
-      for (const message of messages) {
-        for (const listed of turnFilePathsFromMetadata(message.messageMetadata)) {
-          if (wanted.has(canonicalFencePath(path.resolve(listed)))) {
-            allowed = true;
-            break;
-          }
-        }
-        if (allowed) break;
+      try {
+        const project = await this.resolveChatProject(chatId);
+        const workspaceRoot = project
+          ? project.folderPath
+          : await this.resolveChatWorkspaceRoot(chatId);
+        const chatRoots = [
+          workspaceRoot,
+          ...(project?.sourceFolders ?? []),
+          chatAttachmentsDirPath(chatId),
+          ...collectPackExecWritableRoots(chatId),
+        ];
+        allowed = chatRoots.some((root) => isPathInsideRoot(root, realPath));
+      } catch {
+        allowed = false;
       }
       if (!allowed) {
-        try {
-          const workspaceRoot = await this.resolveChatWorkspaceRoot(chatId);
-          allowed = isPathInsideRoot(workspaceRoot, realPath);
-        } catch {
-          allowed = false;
+        const live = getLiveStream(chatId);
+        if (live?.executedActions) {
+          for (const listed of extractActionReferencedPaths(live.executedActions)) {
+            if (path.isAbsolute(listed) && wanted.has(canonicalFencePath(path.resolve(listed)))) {
+              allowed = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!allowed) {
+        const messages = await this.store.listMessages(chatId, 1000);
+        for (const message of messages) {
+          const candidates = [
+            ...turnFilePathsFromMetadata(message.messageMetadata),
+            ...actionPathsFromMetadata(message.messageMetadata),
+          ];
+          for (const listed of candidates) {
+            if (path.isAbsolute(listed) && wanted.has(canonicalFencePath(path.resolve(listed)))) {
+              allowed = true;
+              break;
+            }
+          }
+          if (allowed) break;
         }
       }
     }
@@ -4304,10 +4475,16 @@ export class LocalBackendRouter {
       // 它们按目录序拼在 70-plan-mode 之后，会顶掉"禁止执行"的约束，导致
       // 模型先试图执行、被拦后才改口写计划。同一份排除清单也下发给 sidecar
       // 的 catalog——plan 模式下执行类技能连目录条目都不出现。
-      const modeExcludes =
+      const hasMemoryProposeTool = toolNames.includes(MEMORY_PROPOSE_TOOL_NAME);
+      const baseModeExcludes =
         chatMode === 'plan'
-          ? ['anti-deferred-execution', 'data-grounding', 'local-exec', 'proactive-coding']
+          ? ['anti-deferred-execution', 'data-grounding', 'local-exec', 'proactive-coding', 'memory']
           : ['plan-mode'];
+      const modeExcludes = hasMemoryProposeTool
+        ? baseModeExcludes
+        : baseModeExcludes.includes('memory')
+          ? baseModeExcludes
+          : [...baseModeExcludes, 'memory'];
       // 智能体关闭「允许其他技能」时，未勾选的技能要在注入、sidecar 目录、
       // "/技能名" 显式触发三处同时消失，所以这里一次解析出完整排除清单，
       // 三处共用——任何一处漏掉都会让白名单变成假象。
@@ -4422,6 +4599,16 @@ export class LocalBackendRouter {
       chatId,
     );
 
+    // 长期记忆首轮快照锚定与回合间增量（严禁拼入 systemPrompt，保持静态前缀缓存稳定）。
+    const activeTurnSec = getTurnSecurityContext(chatId);
+    const memoryWorkspaceId = chatProject?.folderPath ?? 'default';
+    const memoryInjection = await buildMemoryTurnInjection({
+      memoryStore: new MemoryStore(activeTurnSec?.store ?? this.store),
+      chatId,
+      principal: activeTurnSec?.principal,
+      workspaceId: memoryWorkspaceId,
+    });
+
     // "/技能名" 显式触发(A6):一次性注入——指令头 + 技能正文并入本轮最后一
     // 条用户消息,不再塞系统提示词尾部。系统提示词逐轮稳定(prompt cache
     // 净收益),历史消息也不残留技能正文;显式覆盖系统提示词的回合维持技能
@@ -4437,6 +4624,9 @@ export class LocalBackendRouter {
           ...collectPackForcedSkillVars(chatId),
         })}\n\n---\n\n${latestUserMessage}`;
       }
+    }
+    if (memoryInjection.tailDeltaNotice) {
+      finalUserContent = `${memoryInjection.tailDeltaNotice}\n\n${finalUserContent}`;
     }
 
     // W6-3 多模态：渲染进程把图片附件以 metadata.images（{path,name}）传上来，
@@ -4466,6 +4656,9 @@ export class LocalBackendRouter {
       // enforced sidecar-side), not as a leading system message.
       systemPrompt,
       messages: [
+        ...(memoryInjection.anchoredPrefixNote
+          ? [{ role: 'user' as const, content: memoryInjection.anchoredPrefixNote }]
+          : []),
         ...referencedChatMessages,
         ...history,
         {
@@ -4647,64 +4840,17 @@ export class LocalBackendRouter {
     return false;
   }
 
-  private buildModePreamble(chatMode: 'agent' | 'plan', latestUserMessage: string): string {
+  private buildModePreamble(chatMode: 'agent' | 'plan', _latestUserMessage: string): string {
     if (chatMode !== 'plan') return '';
 
-    const lines = [
+    return [
       '# 当前模式：PLAN（最高优先级）',
       '',
-      '- 你本轮处于 Plan 模式。先规划，后执行；不要以“我来查看/我来执行”开场。',
-      '- 即使本轮暴露了只读工具，工具调用也只能用于“制定计划所需的上下文调研”，不能用于完成用户目标任务本身。',
-      '- 区分“调研上下文”和“执行任务”：读取项目文件了解代码结构是调研；读取 `/proc/cpuinfo`、查询系统硬件、获取真实运行结果就是在执行“检查电脑配置”任务。',
-      '- 输出目标是一个 `plan` 代码块，让用户确认后再执行。不要在计划阶段实际检查电脑配置、读取伪系统路径或运行命令。',
-    ];
-
-    if (this.isLocalSystemInfoRequest(latestUserMessage)) {
-      lines.push(
-        '- 当前用户请求是本机系统/硬件配置类。读取 CPU/内存/磁盘/系统真实信息属于执行任务，不属于计划调研；Plan 模式下应只生成适合当前宿主系统的执行计划。',
-        '- 如果宿主系统是 Windows，计划步骤必须使用 PowerShell/CIM，例如 `Get-CimInstance Win32_Processor`、`Get-CimInstance Win32_PhysicalMemory`、`Get-CimInstance Win32_DiskDrive`、`Get-CimInstance Win32_OperatingSystem`。',
-      );
-    }
-
-    return lines.join('\n');
-  }
-
-  private isLocalSystemInfoRequest(text: string): boolean {
-    const normalized = text.toLowerCase();
-    const localHints = [
-      '电脑配置',
-      '本机配置',
-      '我的电脑',
-      '系统信息',
-      '硬件配置',
-      '硬件信息',
-      'cpu',
-      '内存',
-      '磁盘',
-      '硬盘',
-      '显卡',
-      'gpu',
-      'computer config',
-      'system info',
-      'hardware',
-    ];
-    const actionHints = [
-      '检查',
-      '查看',
-      '获取',
-      '读取',
-      '配置',
-      '信息',
-      'check',
-      'show',
-      'get',
-      'inspect',
-    ];
-
-    return (
-      localHints.some((hint) => normalized.includes(hint)) &&
-      actionHints.some((hint) => normalized.includes(hint))
-    );
+      '- 你当前处于**对话式规划模式（Plan Mode）**。无论用户语气多急迫（如“帮我改一下 / 直接跑一下”），都将其视为**先制定执行方案**的请求，严禁执行任何修改环境的动作或伪装“已完成”。',
+      '- **阶段 1 — 环境事实先行探查**：仓库结构、文件内容、配置字段等客观事实，先通过只读工具（`local_read_file`、`grep`、`glob`、`view_image`、`explore` 子代理、`web_search`）核实，不要拿能自己查到的问题去反问用户。注意边界：只读探查仅服务于方案制定；若用户请求本身是一次只读查询/系统巡检（如“查看本机硬件配置”），直接获取最终结果等同于执行任务，此时只输出符合当前宿主系统的巡检方案步骤。',
+      '- **阶段 2 — 关键取舍用 `ask_user` 对齐**：对于无法通过探查推导的产品偏好、范围边界或架构取舍，优先调用 `ask_user` 工具提供 2–4 个有实质差异的选项（首项标 `(推荐)`）；在关键分歧未确认前，先完成提问交流，不要仓促输出半成品计划块。',
+      '- **阶段 3 — 唯一、决策完备的 `<proposed_plan>` 定稿块**：当目标与实施路径已明确，将完整定稿方案包裹在独立成行的 `<proposed_plan>` 与 `</proposed_plan>` 标签中（每轮至多输出 1 个定稿块；后续按反馈修订时输出完整替换版，末尾不要追问“是否开始执行”）。',
+    ].join('\n');
   }
 
   private buildRuntimeEnvironmentContext(chatMode: 'agent' | 'plan', workingDirectory: string): string {
@@ -5050,6 +5196,16 @@ export class LocalBackendRouter {
     const workspaceRoot = chatProject
       ? chatProject.folderPath
       : await this.resolveChatWorkspaceRoot(chatId);
+    const resolvedExecPolicy = clampExecPolicy(
+      parseExecPolicy(payload.execPolicy),
+      getResolvedHostTools(),
+    );
+    const policyRoots = chatProject
+      ? ensureWritableRoots([
+          chatProject.folderPath,
+          ...(chatProject.sourceFolders ?? []),
+        ])
+      : ['<chat_workspace>'];
     const execSandbox = buildExecSandbox(
       // Landlock opens each writable root when it installs its rules and
       // bwrap bind-mounts them, so a declared root that has no directory yet
@@ -5060,10 +5216,12 @@ export class LocalBackendRouter {
         // 场景包声明的每会话可写根（如文档包在项目根之外落盘产物的
         // 工作区）。
         ...collectPackExecWritableRoots(chatId),
+        ...listChatGrantedDirectories(chatId),
         workspaceRoot,
         ...(chatProject?.sourceFolders ?? []),
+        ensureCodeScratchDir(),
       ]),
-      { policy: clampExecPolicy(parseExecPolicy(payload.execPolicy), getResolvedHostTools()) },
+      { policy: resolvedExecPolicy },
     );
 
     // W4-1: approval algebra, host mode — every tool call is gated by the
@@ -5140,6 +5298,7 @@ export class LocalBackendRouter {
     const turnStartedAtMs = Date.now();
     const turnFileRoots = ensureWritableRoots([
       ...collectPackExecWritableRoots(chatId),
+      ...listChatGrantedDirectories(chatId),
       workspaceRoot,
       ...(chatProject?.sourceFolders ?? []),
     ]);
@@ -5239,7 +5398,9 @@ export class LocalBackendRouter {
         approval: approval
           ? {
               ...approval,
+              execPolicy: resolvedExecPolicy,
               writableRoots: turnFileRoots,
+              policyRoots,
               pathBase: workspaceRoot,
               pendingReconciliations: await (async () => {
                 const allRecs = await ensurePhase9Store(this.store).listPendingReconciliations(
@@ -5645,6 +5806,7 @@ export class LocalBackendRouter {
     const safeAssistantText = activeSec?.redactor.hasSecrets
       ? activeSec.redactor.redactString(assistantText)
       : assistantText;
+    const savedMemories = extractSavedMemoriesFromActions(executedActions);
     const rawAssistantMeta = {
       completionStatus,
       completionReason,
@@ -5658,6 +5820,7 @@ export class LocalBackendRouter {
       ...(durationMs != null ? { durationMs } : {}),
       ...(autoContinuations > 0 ? { autoContinuations } : {}),
       ...(turnFiles.length > 0 ? { turnFiles } : {}),
+      ...(savedMemories.length > 0 ? { savedMemories } : {}),
       // R6: the turn's bill, kept on the row so a replayed message shows
       // the same figures the live turn did — the child rows only carry
       // their own slice, and the per-turn total is not derivable from
@@ -5824,6 +5987,19 @@ export class LocalBackendRouter {
         assistantText,
         completionStatus,
       });
+      if (chatMode !== 'plan' && savedMemories.length === 0) {
+        this.runMemoryExtractionInBackground({
+          chatId,
+          messageId: assistant.id,
+          userText: firstUserMessageForTitle,
+          assistantText,
+          completionStatus,
+          executedActions,
+          store: activeSec?.store ?? this.store,
+          principal: activeSec?.principal,
+          redactor: activeSec?.redactor ?? null,
+        });
+      }
     }
     return {
       status: 200,
@@ -5874,6 +6050,52 @@ export class LocalBackendRouter {
       console.warn('[local-backend] suggested-replies persist failed', { chatId, messageId, err });
     }
     this.broadcast?.('suggested-replies', { chatId, messageId, suggestions });
+  }
+
+  private runMemoryExtractionInBackground(args: {
+    chatId: string;
+    messageId: string;
+    userText: string;
+    assistantText: string;
+    completionStatus: string;
+    executedActions: ReadonlyArray<Record<string, unknown>>;
+    store: ScopedStore;
+    principal?: Principal;
+    redactor?: { hasSecrets: boolean; redactString: (raw: string) => string } | null;
+  }): void {
+    void (async () => {
+      try {
+        const chatRow = await args.store.getChat(args.chatId);
+        if (!chatRow || chatRow.forkedFrom) return;
+        const chatProject = await this.resolveChatProject(args.chatId);
+        const workspaceId = chatProject?.folderPath ?? 'default';
+        const result = await autoExtractTurnMemory({
+          memoryStore: new MemoryStore(args.store),
+          chatId: args.chatId,
+          turnId: args.messageId,
+          workspaceId,
+          hasBoundProject: Boolean(chatProject),
+          principal: args.principal,
+          isFork: Boolean(chatRow.forkedFrom),
+          userText: args.userText,
+          assistantText: args.assistantText,
+          completionStatus: args.completionStatus,
+          executedActions: args.executedActions,
+          redactor: args.redactor,
+        });
+        if (result.saved.length === 0) return;
+        await args.store.patchMessageMetadata(args.chatId, args.messageId, {
+          savedMemories: result.saved,
+        });
+        this.broadcast?.('memory:saved', {
+          chatId: args.chatId,
+          messageId: args.messageId,
+          savedMemories: result.saved,
+        });
+      } catch (err) {
+        console.warn('[local-backend] memory auto-extractor failed', { chatId: args.chatId, err });
+      }
+    })();
   }
 
   /**

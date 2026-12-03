@@ -12,18 +12,28 @@
  */
 @import "tailwindcss";
 
+/* `dark:` follows the `.dark` class. The media query does not flip tokens by
+ * itself; appearance preferences add the class for dark and for “follow system”. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @source "../**/*.{ts,tsx}";
 @source "../../node_modules/@steerable/agent-ui/dist/**/*.js";
 
 @theme {
   --color-agent-canvas: hsl(0 0% 100%);
+  --color-agent-background: hsl(0 0% 100%);
+  --color-agent-card: hsl(0 0% 100%);
   --color-agent-foreground: hsl(240 10% 3.9%);
+  --color-agent-primary: hsl(240 10% 3.9%);
+  --color-agent-primary-foreground: hsl(0 0% 100%);
   --color-agent-muted: hsl(240 4.8% 95.9%);
   --color-agent-muted-foreground: hsl(240 5% 32%);
   --color-agent-border: hsl(240 5.9% 90%);
   --color-agent-accent: hsl(217 91% 42%);
   --color-agent-accent-foreground: hsl(0 0% 100%);
   --color-agent-destructive: hsl(0 75% 42%);
+  --color-agent-success: hsl(142 71% 30%);
+  --color-agent-warning: hsl(28 90% 40%);
   --color-agent-tool-read: hsl(142 71% 22%);
   --color-agent-tool-write: hsl(28 90% 28%);
   --color-agent-tool-destructive: hsl(0 75% 42%);
@@ -46,8 +56,52 @@
   100% { background-position: 1000px 0; }
 }
 
+/*
+ * Unlayered so these win over the `@theme` tokens above. Values follow the
+ * dark palette in `@steerable/agent-ui` `tailwind-preset.ts`. Border is a
+ * step lighter than that preset so dividers stay visible on the dark canvas.
+ * Unprefixed `--agent-*` covers cards that read those variables directly.
+ */
+.dark {
+  --color-agent-canvas: hsl(240 10% 3.9%);
+  --color-agent-background: hsl(240 10% 3.9%);
+  --color-agent-card: hsl(240 10% 3.9%);
+  --color-agent-foreground: hsl(0 0% 98%);
+  --color-agent-primary: hsl(0 0% 98%);
+  --color-agent-primary-foreground: hsl(240 10% 3.9%);
+  --color-agent-muted: hsl(240 3.7% 15.9%);
+  --color-agent-muted-foreground: hsl(240 5% 75%);
+  --color-agent-border: hsl(240 4% 22%);
+  --color-agent-accent: hsl(217 91% 65%);
+  --color-agent-accent-foreground: hsl(240 10% 3.9%);
+  --color-agent-destructive: hsl(0 75% 60%);
+  --color-agent-success: hsl(142 71% 55%);
+  --color-agent-warning: hsl(38 92% 60%);
+  --color-agent-tool-read: hsl(142 71% 60%);
+  --color-agent-tool-write: hsl(38 92% 60%);
+  --color-agent-tool-destructive: hsl(0 75% 60%);
+
+  --agent-canvas: hsl(240 10% 3.9%);
+  --agent-background: hsl(240 10% 3.9%);
+  --agent-foreground: hsl(0 0% 98%);
+  --agent-muted: hsl(240 3.7% 15.9%);
+  --agent-muted-foreground: hsl(240 5% 75%);
+  --agent-border: hsl(240 4% 22%);
+  --agent-accent: hsl(217 91% 65%);
+  --agent-accent-foreground: hsl(240 10% 3.9%);
+  --agent-primary: hsl(0 0% 98%);
+  --agent-primary-foreground: hsl(240 10% 3.9%);
+  --agent-destructive: hsl(0 75% 60%);
+}
+
 :root {
   color-scheme: light;
+  /* 100% leaves the variable unset. Any other step scales type and spacing together. */
+  zoom: var(--agent-ui-scale, 1);
+}
+
+:root.dark {
+  color-scheme: dark;
 }
 
 html, body, #root {
@@ -72,14 +126,13 @@ body {
 .markdown-content > :last-child  { margin-bottom: 0; }
 
 /*
- * ToolExecutionCard header: CJK status labels (已完成 / 失败 / …) wrap at
- * every character when the flex row is squeezed. Keep the trailing status
- * cluster at content width; let the truncated summary take the leftover.
+ * ToolExecutionCard header: CJK status labels wrap at every character when
+ * the flex row is squeezed. Keep the trailing status cluster at content width;
+ * let the truncated summary take the leftover.
  *
  * WKWebView (Tauri) lays out flex items of a <button> in the border box, so
- * padding-right on that button does not inset 「已完成」. Clear that padding
- * and inset the status with margin. The card also puts the same inset on an
- * inner span; these direct-child rules only match the older button markup.
+ * horizontal padding lives on the inner span inside ToolExecutionCard; clear
+ * UA inline padding on header buttons directly.
  */
 .steerable-tool-execution span.truncate {
   min-width: 0;
@@ -91,28 +144,10 @@ body {
   white-space: nowrap;
 }
 
-.steerable-tool-execution > div > button.flex-1 {
+.steerable-tool-execution > div > button {
   padding-left: 0;
   padding-right: 0;
   padding-inline: 0;
-}
-
-.steerable-tool-execution > div > button.flex-1 > span.ml-auto {
-  margin-inline-end: 0.625rem;
-}
-
-.steerable-tool-execution > div > button.flex-1.pl-2\.5 > :first-child {
-  margin-inline-start: 0.625rem;
-}
-
-.steerable-tool-execution > div > button.shrink-0 {
-  padding-left: 0;
-  padding-right: 0;
-  padding-inline: 0;
-}
-
-.steerable-tool-execution > div > button.shrink-0 > svg {
-  margin-inline: 0.625rem;
 }
 
 /*
@@ -181,6 +216,36 @@ body {
 .chat-input-surface:has(.chat-input-editor[data-composing]) .chat-input-placeholder,
 .chat-input-surface:has(.chat-input-editor[data-composing]) .chat-input-mirror {
   visibility: hidden;
+}
+
+/*
+ * Codex-style UI chrome vs content selection hygiene:
+ * Interactive chrome controls are non-selectable by default so pointer drags
+ * and Cmd/Ctrl+A never sweep toolbar labels, tab titles, or button text into
+ * the clipboard. While dragging a selection inside one workspace scope, lock
+ * sibling scopes so the highlight cannot cross pane boundaries.
+ */
+@layer base {
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="tablist"],
+  [role="toolbar"],
+  [role="switch"],
+  [role="separator"],
+  summary,
+  .chat-input-placeholder,
+  .chat-input-mirror {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+[data-dragging-selection-scope="chat-transcript"] [data-selection-scope]:not([data-selection-scope="chat-transcript"]),
+[data-dragging-selection-scope="chat-composer"] [data-selection-scope]:not([data-selection-scope="chat-composer"]),
+[data-dragging-selection-scope="right-panel"] [data-selection-scope]:not([data-selection-scope="right-panel"]) {
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 
 /*

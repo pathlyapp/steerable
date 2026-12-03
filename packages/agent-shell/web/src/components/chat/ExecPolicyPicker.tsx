@@ -1,121 +1,131 @@
 import { useEffect, useRef, useState } from 'react';
-import { LuChevronDown, LuFolderLock, LuLockOpen } from 'react-icons/lu';
+import { LuChevronDown, LuShieldAlert, LuShieldCheck } from 'react-icons/lu';
 import type { ExecPolicy } from '@/lib/exec-policy';
 import { t } from '@/i18n';
 
 /**
- * ExecPolicyPicker — 输入框上的命令沙箱切换（类 Codex 底部权限档）。
+ * ExecPolicyPicker — WorkBuddy-style sandbox permission pill + Switch card.
  *
- * 切档立刻记住。排队的下一轮按当时的档开流；插进当前回合的消息会改
- * 这一回合后面的命令沙箱。已经在跑的那条命令保持它开始时的档。
- * 工作区 = Seatbelt/bwrap 只允许写项目家目录、源文件夹（含各自子目录）或本对话工作区；完整权限
- * = 不下发命令沙箱，本机路径（如 Downloads）不再被 Operation not permitted 拦住。
+ * Default (`workspace`) runs files, commands, and snippets inside the workspace
+ * without a prompt, and asks before leaving it. `Allow full access` (`full`)
+ * runs local files, commands, and snippets without a prompt, rejects forced-delete
+ * commands outside /tmp so the agent uses a safer approach, and still asks
+ * for outward submissions.
  */
-
-const OPTIONS: Array<{
-  id: ExecPolicy;
-  label: string;
-  description: string;
-}> = [
-  {
-    id: 'workspace',
-    label: 'Workspace',
-    description: 'Can only write to the current workspace. Paths outside it are blocked.',
-  },
-  {
-    id: 'full',
-    label: 'Full access',
-    description:
-      'Turns off the command sandbox so any path on this computer can be written. Tool approvals still apply.',
-  },
-];
 
 export function ExecPolicyPicker({
   policy,
   disabled,
   onChange,
+  compactOnNarrow = false,
 }: {
   policy: ExecPolicy;
   disabled: boolean;
   onChange: (policy: ExecPolicy) => void;
+  compactOnNarrow?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const current = OPTIONS.find((option) => option.id === policy) ?? OPTIONS[0];
   const isFull = policy === 'full';
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent | MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [open]);
+
+  const descriptionText = isFull
+    ? t(
+        'Full access is enabled. Local files, commands, and snippets run without a prompt. Forced-delete commands outside /tmp are rejected so the agent uses a safer approach; outward submissions still ask.',
+      )
+    : t(
+        'Running with default permissions. Files, commands, and snippets inside the workspace run automatically. Access outside it, new packages, and destructive commands still ask.',
+      );
 
   return (
     <div ref={rootRef} className="relative">
       <button
         type="button"
         disabled={disabled}
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={t('Command sandbox')}
         data-testid="exec-policy-picker"
-        title={t(current.description)}
+        title={descriptionText}
         onClick={() => setOpen((next) => !next)}
         className={[
-          'inline-flex h-6 max-w-[140px] items-center gap-1 rounded-full border px-1.5 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+          'inline-flex h-6 max-w-[150px] shrink-0 items-center gap-1 rounded-full border px-2 text-[12px] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+          compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : '',
           isFull
-            ? 'border-amber-400/50 bg-amber-400/10 text-amber-700 dark:text-amber-400'
-            : 'border-agent-border bg-agent-canvas text-agent-foreground hover:bg-agent-foreground/5',
-        ].join(' ')}
+            ? 'border-amber-400/55 bg-amber-400/12 font-medium text-amber-700 dark:text-amber-300'
+            : 'border-transparent bg-transparent text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+        ].filter(Boolean).join(' ')}
       >
         {isFull ? (
-          <LuLockOpen className="h-3 w-3 shrink-0" />
+          <LuShieldAlert className="h-3.5 w-3.5 shrink-0" />
         ) : (
-          <LuFolderLock className="h-3 w-3 shrink-0" />
+          <LuShieldCheck className="h-3.5 w-3.5 shrink-0" />
         )}
-        <span className="truncate">{t(current.label)}</span>
-        <LuChevronDown className="h-3 w-3 shrink-0 text-agent-muted-foreground" />
+        <span className={compactOnNarrow ? 'truncate @max-[420px]:sr-only' : 'truncate'}>
+          {isFull ? t('Full access') : t('Default permissions')}
+        </span>
+        <LuChevronDown
+          className={`h-3 w-3 shrink-0 text-current opacity-75 transition-transform ${
+            open ? 'rotate-180' : ''
+          } ${compactOnNarrow ? '@max-[420px]:hidden' : ''}`}
+        />
       </button>
+
       {open && (
         <div
-          role="listbox"
+          role="dialog"
           aria-label={t('Command sandbox')}
-          className="absolute bottom-full left-0 z-30 mb-1 w-64 overflow-hidden rounded-agent-md border border-agent-border bg-agent-canvas py-1 shadow-sm"
+          className="absolute bottom-full left-0 z-40 mb-1.5 w-64 max-w-[calc(100cqw-1rem)] rounded-agent-lg border border-agent-border bg-agent-canvas p-3 shadow-lg"
         >
-          {OPTIONS.map((option) => {
-            const selected = option.id === policy;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                data-testid={`exec-policy-${option.id}`}
-                onClick={() => {
-                  onChange(option.id);
-                  setOpen(false);
-                }}
-                className={[
-                  'flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left transition-colors',
-                  selected
-                    ? 'bg-agent-foreground/10'
-                    : 'hover:bg-agent-foreground/5',
-                ].join(' ')}
-              >
-                <span className="text-[12px] font-medium leading-[1.45] text-agent-foreground">
-                  {t(option.label)}
-                </span>
-                <span className="text-[11px] leading-snug text-agent-muted-foreground">
-                  {t(option.description)}
-                </span>
-              </button>
-            );
-          })}
+          <p className="m-0 text-[11px] leading-relaxed text-agent-muted-foreground">
+            {descriptionText}
+          </p>
+          <div className="my-2.5 border-t border-agent-border/60" />
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isFull}
+            data-testid="exec-policy-full"
+            onClick={() => {
+              onChange(isFull ? 'workspace' : 'full');
+              setOpen(false);
+            }}
+            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-agent-sm py-0.5 text-left text-[12px] font-medium text-agent-foreground transition-opacity hover:opacity-90"
+          >
+            <span>{t('Allow full access')}</span>
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                isFull ? 'bg-amber-500' : 'bg-agent-muted-foreground/30'
+              }`}
+            >
+              <span
+                className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                  isFull ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </span>
+          </button>
         </div>
       )}
     </div>

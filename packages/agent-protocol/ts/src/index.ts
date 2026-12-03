@@ -11,6 +11,11 @@ export * from "./runtime-target.js";
 
 // Failure vocabulary shared by the host shell and the command line
 export * from "./turn-failure-kind.js";
+
+// Read-only shell intent classifier, tool transcript unwrapping, and proposed-plan parser shared by Web and TUI
+export * from "./shell-command-classifier.js";
+export * from "./tool-transcript-model.js";
+export * from "./proposed-plan-parser.js";
 // Tier 3 runtime models
 export * from "./generated/AgentSession.js";
 export * from "./generated/HarnessTrace.js";

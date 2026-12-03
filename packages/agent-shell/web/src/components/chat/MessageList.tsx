@@ -28,6 +28,8 @@ import { inferDurationMs, readPersistedDurationMs } from './elapsed';
 import type { LlmSpeedSnapshot } from './process-status';
 import type { RetryState } from './RetryStatus';
 import type { TurnFailureCardProps } from './TurnFailureCard';
+import { TurnTodoStrip } from './SessionTodoList';
+import { resolveTurnTodos, shouldShowTurnTodoStrip } from './todo-list-model';
 
 /**
  * MessageList — scrolling viewport that renders user/assistant message
@@ -209,6 +211,10 @@ interface MessageListProps {
    */
   suggestedReplies?: string[];
   onSelectSuggestion?: (text: string) => void;
+  onOpenMemorySettings?: (target: {
+    scope: 'user' | 'workspace' | 'tenant';
+    scopeId: string;
+  }) => void;
 }
 
 const COMPACTED_SUMMARY_PREFIX = '[context compacted: earlier conversation summarized]';
@@ -282,6 +288,7 @@ export function MessageList({
   onShare,
   suggestedReplies,
   onSelectSuggestion,
+  onOpenMemorySettings,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -327,39 +334,80 @@ export function MessageList({
   }, [checkAtBottom]);
 
   // 右侧预览跟着这一屏在看的回合。停在底部时用最近一份能打开的产物。
+  // 区分「历史会话水合」与「本会话活跃流式回合新产出的主交付物」：仅后者带 autoReveal: true 自动开栏。
+  const previewHistoryByChatRef = useRef<
+    Map<string, { hadLiveStream: boolean; seenPaths: Set<string> }>
+  >(new Map());
+  if (chatId) {
+    let entry = previewHistoryByChatRef.current.get(chatId);
+    if (!entry) {
+      entry = { hadLiveStream: false, seenPaths: new Set() };
+      previewHistoryByChatRef.current.set(chatId, entry);
+    }
+    if (isStreaming) {
+      entry.hadLiveStream = true;
+    }
+  }
+
   useEffect(() => {
     if (!chatId) return;
-    const publish = () => {
+    let entry = previewHistoryByChatRef.current.get(chatId);
+    if (!entry) {
+      entry = { hadLiveStream: isStreaming, seenPaths: new Set() };
+      previewHistoryByChatRef.current.set(chatId, entry);
+    }
+    if (isStreaming) {
+      entry.hadLiveStream = true;
+    }
+
+    const ordered = visibleMessages
+      .filter((message) => message.role === 'assistant')
+      .map((message) => ({
+        id: message.id,
+        files: message.id === lastAssistantId
+          ? (turnFilesByMessageId?.[message.id] ?? currentTurnFiles)
+          : turnFilesByMessageId?.[message.id],
+      }));
+
+    // 首次未经历流式的静态水合：把既有产物全部记入基准集合，避免打开旧会话时突然弹开右侧栏。
+    if (!entry.hadLiveStream) {
+      for (const item of ordered) {
+        for (const file of item.files ?? []) {
+          if (file.path) entry.seenPaths.add(file.path);
+        }
+      }
+    }
+
+    const publish = (allowAutoReveal: boolean) => {
       const el = containerRef.current;
       if (!el) return;
       const atBottom =
         el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_THRESHOLD_PX;
-      const ordered = visibleMessages
-        .filter((message) => message.role === 'assistant')
-        .map((message) => ({
-          id: message.id,
-          files: message.id === lastAssistantId
-            ? (turnFilesByMessageId?.[message.id] ?? currentTurnFiles)
-            : turnFilesByMessageId?.[message.id],
-        }));
       const selected = followedPreviewPath(ordered, {
         atBottom,
         focusedId: atBottom ? null : assistantIdInView(el),
       });
       if (!selected) return;
+      const isNewLiveDeliverable =
+        allowAutoReveal &&
+        Boolean(entry?.hadLiveStream) &&
+        !entry!.seenPaths.has(selected.path);
+      entry?.seenPaths.add(selected.path);
       publishConversationPreview({
         chatId,
         messageId: selected.messageId,
         path: selected.path,
+        ...(isNewLiveDeliverable ? { autoReveal: true } : {}),
       });
     };
-    publish();
+    publish(true);
+    const onScroll = () => publish(false);
     const el = containerRef.current;
-    el?.addEventListener('scroll', publish, { passive: true });
+    el?.addEventListener('scroll', onScroll, { passive: true });
     return () => {
-      el?.removeEventListener('scroll', publish);
+      el?.removeEventListener('scroll', onScroll);
     };
-  }, [chatId, currentTurnFiles, lastAssistantId, messages, turnFilesByMessageId]);
+  }, [chatId, currentTurnFiles, isStreaming, lastAssistantId, messages, turnFilesByMessageId]);
 
   // Snap to bottom on first paint, regardless of whether the user "was" at
   // the bottom — there's no "before" on mount.
@@ -462,7 +510,7 @@ export function MessageList({
   }, [visibleMessages]);
 
   return (
-    <div className="relative flex-1 overflow-hidden">
+    <div className="relative flex-1 overflow-hidden" data-selection-scope="chat-transcript">
       <div
         ref={containerRef}
         className="h-full overflow-y-auto overflow-anchor-none px-3 pt-3 pb-6"
@@ -471,15 +519,44 @@ export function MessageList({
           emptyState ?? null
         ) : (
           <div className="mx-auto w-full max-w-3xl space-y-4">
-            {conversationTurns.map((turn) => (
+            {conversationTurns.map((turn, turnIndex) => {
+              const isLatestTurn = turnIndex === conversationTurns.length - 1;
+              const hasVisibleUserGroup = Boolean(
+                turn.userGroup &&
+                  !turn.userGroup.messages.every((message) => internalTrigger(message) !== null),
+              );
+              const isSingleCompactionDivider = Boolean(
+                turn.userGroup &&
+                  turn.userGroup.messages.length === 1 &&
+                  turn.userGroup.messages[0].content.startsWith(COMPACTED_SUMMARY_PREFIX),
+              );
+              const turnTodos =
+                hasVisibleUserGroup && !isSingleCompactionDivider
+                  ? resolveTurnTodos({
+                      assistantMessageIds: turn.assistants.map((item) => item.message.id),
+                      isLatestTurn,
+                      executedActionsByMessageId,
+                      timelineByMessageId,
+                      currentTurnActions,
+                      currentTurnTimeline,
+                    })
+                  : null;
+              const showTurnTodoStrip =
+                hasVisibleUserGroup &&
+                !isSingleCompactionDivider &&
+                shouldShowTurnTodoStrip(turnTodos, {
+                  isLatestTurn,
+                  isTurnStreaming: isLatestTurn && isStreaming,
+                });
+
+              return (
               <div
                 key={turn.key}
                 className="conversation-turn relative space-y-4"
                 data-conversation-turn={turn.key}
               >
-                {turn.userGroup &&
-                !turn.userGroup.messages.every((message) => internalTrigger(message) !== null) ? (
-                  <div className="sticky top-0 z-10 -mx-3 px-3 py-1 bg-agent-canvas/95 backdrop-blur-xs">
+                {hasVisibleUserGroup && turn.userGroup ? (
+                  <div className="sticky top-0 z-20 -mx-3 px-3 py-1 bg-agent-canvas/95 backdrop-blur-xs">
                     {turn.userGroup.messages.length === 1 ? (
                       internalTrigger(turn.userGroup.messages[0]) ? (
                         null
@@ -494,6 +571,7 @@ export function MessageList({
                           message={turn.userGroup.messages[0]}
                           agents={agents}
                           chats={chats}
+                          attachedBottom={showTurnTodoStrip}
                           onEdit={
                             turn.userGroup.messages[0].id === lastUserId && onEditUserMessage
                               ? (nextText) => onEditUserMessage(turn.userGroup!.messages[0].id, nextText)
@@ -508,7 +586,13 @@ export function MessageList({
                         data-message-role="user-group"
                       >
                         <div className="flex justify-start">
-                          <div className="mx-auto w-full max-w-[var(--chat-input-box-width)] overflow-hidden rounded-agent-lg border border-agent-border/80 bg-agent-muted/70 shadow-sm">
+                          <div
+                            className={`mx-auto w-full max-w-[var(--chat-input-box-width)] overflow-hidden ${
+                              showTurnTodoStrip
+                                ? 'rounded-t-agent-lg rounded-b-none'
+                                : 'rounded-agent-lg'
+                            } border border-agent-border/80 bg-agent-muted/70 shadow-sm`}
+                          >
                             {turn.userGroup.messages.map((msg, idx) => (
                               internalTrigger(msg) ? (
                                 null
@@ -536,6 +620,11 @@ export function MessageList({
                         </div>
                       </div>
                     )}
+                    {showTurnTodoStrip && turnTodos ? (
+                      <div className="mx-auto w-full max-w-[var(--chat-input-box-width)]">
+                        <TurnTodoStrip todos={turnTodos} attachedTop />
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -651,6 +740,12 @@ export function MessageList({
                         onInspectTask={onInspectTask}
                         onContinueChild={onContinueChild}
                         onStopChild={onStopChild}
+                        hideInlineNextSteps={
+                          isStreamingTail ||
+                          (message.id === lastAssistantId &&
+                            Boolean(suggestedReplies && suggestedReplies.length > 0 && onSelectSuggestion))
+                        }
+                        onOpenMemorySettings={onOpenMemorySettings}
                       />
                       {!isStreaming &&
                       message.id === lastAssistantId &&
@@ -666,7 +761,8 @@ export function MessageList({
                   );
                 })}
               </div>
-            ))}
+              );
+            })}
             {/* W7-1: 中断提示卡在消息列尾部、与最后一条用户消息同列——
                 视觉上隶属于被截断的那一轮，而非全局横幅。流式期间不显示
                 （进行中的流不是中断）。 */}

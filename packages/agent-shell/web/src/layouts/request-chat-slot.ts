@@ -13,6 +13,7 @@ export interface ChatSlotRequest {
 }
 
 const listeners = new Set<(request: ChatSlotRequest) => void>();
+const revealListeners = new Set<(request: ChatSlotRequest) => void>();
 const followListeners = new Set<(request: ChatSlotRequest) => void>();
 
 /** 只用于读取 v1 持久化的 `slotId:resource:<encoded path>`。 */
@@ -42,6 +43,25 @@ export function subscribeChatSlotRequests(
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+/**
+ * Auto-reveal a newly produced deliverable in the right panel:
+ * opens the panel when untouched, switches document tabs when already open,
+ * and respects an explicit user collapse in the current chat by staging the tab.
+ */
+export function revealChatSlot(kind: string, options: Omit<ChatSlotRequest, 'kind'> = {}): void {
+  const request = { kind, ...options };
+  for (const listener of revealListeners) listener(request);
+}
+
+export function subscribeChatSlotReveals(
+  listener: (request: ChatSlotRequest) => void,
+): () => void {
+  revealListeners.add(listener);
+  return () => {
+    revealListeners.delete(listener);
   };
 }
 

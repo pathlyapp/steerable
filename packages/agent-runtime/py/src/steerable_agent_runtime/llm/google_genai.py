@@ -32,6 +32,7 @@ from .errors import (
 from .parts import ImagePart, TextPart
 from .presets import ProviderPreset, preset_for
 from .system_proxy import client_env_kwargs, egress_path
+from .tool_call_args import replay_tool_call_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -347,7 +348,12 @@ def _encode_contents(messages: Sequence[LLMMessage]) -> tuple[str, list[dict[str
             parts = _encode_parts(message)
             for call in message.tool_calls or []:
                 parts.append(
-                    {"functionCall": {"name": call.name, "args": call.arguments}}
+                    {
+                        "functionCall": {
+                            "name": call.name,
+                            "args": replay_tool_call_arguments(call.arguments),
+                        }
+                    }
                 )
             if parts:
                 contents.append({"role": "model", "parts": parts})

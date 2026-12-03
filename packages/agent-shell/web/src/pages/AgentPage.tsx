@@ -26,6 +26,7 @@ import {
   readStoredExecPolicy,
   type ExecPolicy,
 } from "@/lib/exec-policy";
+import { clearChatDraft, getChatDraft, setChatDraft } from "@/lib/chat-draft-store";
 import { clampWebChatMode, hostToolChrome, settingsChrome } from "@/lib/host-tools";
 import type { ExecutedAction } from "@/components/chat/ExecutedActionsCard";
 import { inspectTaskTitle, type InspectTaskInput } from "@/components/chat/executed-actions-model";
@@ -51,8 +52,12 @@ import {
 import { useChatTasks } from "@/components/chat/useChatTasks";
 import { useGoalAndLoops } from "@/components/chat/useGoalAndLoops";
 import { GoalLoopStatusBar } from "@/components/chat/GoalLoopStatusBar";
-import { LuListChecks, LuArrowRight } from "react-icons/lu";
+import { LlmOnboardingCard } from "@/components/chat/LlmOnboardingCard";
 import { LocalLlmSettingsModal } from "@/components/LocalLlmSettingsModal";
+import {
+  isLlmCredentialMissing,
+  useLlmCredentialStatus,
+} from "@/hooks/useLlmCredentialStatus";
 import {
   ChatProjectBadge,
   ProjectPickerButton,
@@ -60,10 +65,23 @@ import {
 import { ProjectTrustBanner } from "@/components/chat/ProjectTrustBanner";
 import {
   compactChat,
+  getChatContextStatus,
   getChatLiveStream,
+  proposeMemoryRefinement,
   type ChatLiveStream,
   type LocalChatMessage,
+  type SavedMemoryNotice,
 } from "@/lib/local-api";
+import { MemorySaveNoticeBar } from "@/components/chat/MemorySaveNoticeBar";
+import {
+  dismissPlanMessage,
+  parseMemorySlashCommand,
+  parseModeSlashCommand,
+  PlanActionContext,
+  readChatModeForSession,
+  resolveActionablePlan,
+  writeChatModeForSession,
+} from "@/lib/chat-mode-store";
 import { useProjects } from "@/hooks/useProjects";
 import type { AgentOutletContext } from "@/layouts/AgentLayout";
 import {
@@ -105,14 +123,97 @@ function chronological(messages: ChatMessage[] | undefined): ChatMessage[] {
   return [...messages].reverse();
 }
 
-type ChatMessageWithMetadata = ChatMessage & LocalChatMessage;
+type LlmModalOpenMode = "closed" | "manual" | "onboarding" | "intercept";
 
-const CHAT_MODE_STORAGE_KEY = "agent-chat-mode";
-
-function readStoredMode(): ChatMode {
-  if (typeof localStorage === "undefined") return clampWebChatMode("agent");
-  return clampWebChatMode(localStorage.getItem(CHAT_MODE_STORAGE_KEY));
+function createCredentialSetupCancelledError(): Error & { code: string } {
+  const err = new Error("Credential setup cancelled") as Error & { code: string };
+  err.code = "CREDENTIAL_SETUP_CANCELLED";
+  return err;
 }
+
+function renderLlmModalNotice(mode: LlmModalOpenMode, stillMissing: boolean) {
+  if (stillMissing) {
+    return (
+      <div
+        role="alert"
+        data-testid="llm-intercept-notice"
+        className="rounded-agent-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+      >
+        {t(
+          "No API key is configured yet. Paste a key below and click Save, or switch Provider to Ollama (Local).",
+        )}
+      </div>
+    );
+  }
+  if (mode === "intercept") {
+    return (
+      <div
+        data-testid="llm-intercept-notice"
+        className="rounded-agent-md border border-agent-border bg-agent-muted/40 px-3 py-2 text-xs text-agent-foreground"
+      >
+        {t(
+          "Save a model API key below (or switch Provider to local Ollama) — your message will be sent automatically.",
+        )}
+      </div>
+    );
+  }
+  return undefined;
+}
+
+function buildMemorySettingsUrl(target?: {
+  scope?: "user" | "workspace" | "tenant";
+  scopeId?: string;
+}): string {
+  const params = new URLSearchParams({ tab: "memory" });
+  if (target?.scope) {
+    params.set("scope", target.scope);
+  }
+  if (
+    target?.scope === "workspace" &&
+    target.scopeId &&
+    target.scopeId !== "default"
+  ) {
+    params.set("workspaceId", target.scopeId);
+  }
+  return `/settings?${params.toString()}`;
+}
+
+function mergeSavedMemoriesJson(
+  rawJson: string | null | undefined,
+  incoming: SavedMemoryNotice[],
+): string {
+  let base: Record<string, unknown> = {};
+  if (typeof rawJson === "string" && rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        base = parsed as Record<string, unknown>;
+      }
+    } catch {
+      base = {};
+    }
+  }
+  const existing = Array.isArray(base.savedMemories)
+    ? (base.savedMemories as SavedMemoryNotice[])
+    : [];
+  const byId = new Map<string, SavedMemoryNotice>();
+  for (const item of existing) {
+    if (item && typeof item.refinementId === "string" && item.refinementId) {
+      byId.set(item.refinementId, item);
+    }
+  }
+  for (const item of incoming) {
+    if (item && typeof item.refinementId === "string" && item.refinementId) {
+      byId.set(item.refinementId, { ...byId.get(item.refinementId), ...item });
+    }
+  }
+  return JSON.stringify({
+    ...base,
+    savedMemories: Array.from(byId.values()),
+  });
+}
+
+type ChatMessageWithMetadata = ChatMessage & LocalChatMessage;
 
 interface ComposerTurnSettings {
   execPolicy: ExecPolicy;
@@ -124,6 +225,8 @@ interface ComposerTurnSettings {
 /**
  * 排队和插队失败后的新回合不经过输入框的正常提交，这里在真正开流时
  * 补上当前输入框的命令沙箱、模式、模型和编排开关。
+ * 若输入本轮显式携带了 `metadata.mode`（例如 `/plan <任务>` 或新对话落地页继承），
+ * 优先尊重输入本轮的显式模式，否则回退到当前输入框的 `settings.mode`。
  */
 function applyComposerTurnSettings<T extends { metadata?: Record<string, unknown> }>(
   input: T,
@@ -131,7 +234,12 @@ function applyComposerTurnSettings<T extends { metadata?: Record<string, unknown
 ): T {
   const metadata: Record<string, unknown> = { ...(input.metadata ?? {}) };
   metadata.execPolicy = settings.execPolicy;
-  if (settings.mode === "plan") metadata.mode = "plan";
+  const explicitMode = input.metadata?.mode;
+  const effectiveMode =
+    explicitMode === "plan" || explicitMode === "agent"
+      ? explicitMode
+      : settings.mode;
+  if (effectiveMode === "plan") metadata.mode = "plan";
   else delete metadata.mode;
   if (settings.modelOverride) metadata.model = settings.modelOverride;
   if (settings.effortOverride) metadata.reasoningEffort = settings.effortOverride;
@@ -443,6 +551,7 @@ function AgentChatLoader({
 
   return (
     <AgentChatView
+      key={chatId}
       chatId={chatId}
       initialMessages={initialMessages}
       initialExecutedActions={initialExecutedActions}
@@ -506,10 +615,14 @@ function AgentChatView({
   const chatProject = chat?.projectId
     ? (projects.find((p) => p.id === chat.projectId) ?? null)
     : null;
+  const initialSessionMode = useMemo(
+    () => readChatModeForSession(chatId, initialMessages),
+    [chatId, initialMessages],
+  );
   // 插队 / 排队在开流或注入时读这里，而不是排队那一刻的闭包。
   const composerSettingsRef = useRef<ComposerTurnSettings>({
     execPolicy: readStoredExecPolicy(),
-    mode: readStoredMode(),
+    mode: initialSessionMode,
     modelOverride: null,
     effortOverride: null,
   });
@@ -661,27 +774,40 @@ function AgentChatView({
   // the DB-id keyed copy for history after refresh.
   const pendingActionsRef = useRef<ExecutedAction[]>([]);
 
-  // ── Plan 模式（类 Cursor "先出计划"）────────────────────────────────────
-  // mode 持久化到 localStorage，跨对话/刷新保留用户偏好。planReady 控制"开始
-  // 执行计划"操作条：当一轮 plan 模式回复结束后置为 true。
-  const [mode, setMode] = useState<ChatMode>(readStoredMode);
+  // ── Plan 模式（对标 Codex：会话级状态隔离 + 结构化 <proposed_plan> 识别）──
+  // mode 按 chatId 隔离存储在 sessionStorage（不跨会话串台，刷新后按会话消息恢复）。
+  const [mode, setMode] = useState<ChatMode>(initialSessionMode);
   const [execPolicy, setExecPolicy] = useState<ExecPolicy>(readStoredExecPolicy);
-  const [planReady, setPlanReady] = useState(false);
-  const planTurnRef = useRef(false);
+  const [dismissedPlanVersion, setDismissedPlanVersion] = useState(0);
+  const [planContextPercent, setPlanContextPercent] = useState<number | null>(null);
   const wasStreamingRef = useRef(false);
   const [suggestedReplies, setSuggestedReplies] =
     useState<SuggestedRepliesState | null>(initialSuggestedReplies);
   const [tailAssistantDbId, setTailAssistantDbId] = useState<string | null>(
     initialSuggestedReplies?.messageId ?? null,
   );
+  const tailAssistantDbIdRef = useRef<string | null>(tailAssistantDbId);
+  tailAssistantDbIdRef.current = tailAssistantDbId;
+  const [manualMemoryNotice, setManualMemoryNotice] = useState<SavedMemoryNotice | null>(null);
+  const handleOpenMemorySettings = useCallback(
+    (target: { scope: "user" | "workspace" | "tenant"; scopeId: string }) => {
+      navigate(buildMemorySettingsUrl(target));
+    },
+    [navigate],
+  );
 
-  const handleModeChange = useCallback((next: ChatMode) => {
-    const clamped = clampWebChatMode(next);
-    setMode(clamped);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(CHAT_MODE_STORAGE_KEY, clamped);
-    }
-  }, []);
+  const handleModeChange = useCallback(
+    (next: ChatMode) => {
+      const clamped = clampWebChatMode(next);
+      composerSettingsRef.current = {
+        ...composerSettingsRef.current,
+        mode: clamped,
+      };
+      setMode(clamped);
+      writeChatModeForSession(chatId, clamped);
+    },
+    [chatId],
+  );
 
   const handleExecPolicyChange = useCallback((next: ExecPolicy) => {
     setExecPolicy(next);
@@ -909,9 +1035,62 @@ function AgentChatView({
         if (response.messages) setMessages(chronological(response.messages));
       });
     });
+    const offMemorySaved = bridge.onPackEvent("memory:saved", (value) => {
+      const payload = value as {
+        chatId?: string;
+        messageId?: string;
+        savedMemories?: SavedMemoryNotice[];
+      };
+      if (payload.chatId !== chatId || !payload.messageId) return;
+      if (!Array.isArray(payload.savedMemories) || payload.savedMemories.length === 0) return;
+      const incoming = payload.savedMemories;
+      const targetId = payload.messageId;
+      const isTail = targetId === tailAssistantDbIdRef.current;
+      if (isTail) {
+        const mergedTail = mergeSavedMemoriesJson(tailLiveMetadataRef.current, incoming);
+        tailLiveMetadataRef.current = mergedTail;
+        setTailLiveMetadata(mergedTail);
+      }
+      setLiveMetadataByMessageId((prev) => {
+        const next = {
+          ...prev,
+          [targetId]: mergeSavedMemoriesJson(prev[targetId], incoming),
+        };
+        if (isTail) {
+          const last = latestMessagesRef.current[latestMessagesRef.current.length - 1];
+          if (last?.role === "assistant") {
+            next[last.id] = mergeSavedMemoriesJson(
+              next[last.id] ?? tailLiveMetadataRef.current,
+              incoming,
+            );
+          }
+        }
+        return next;
+      });
+      const currentList = latestMessagesRef.current;
+      let changed = false;
+      const nextMessages = currentList.map((m, idx) => {
+        const matchesTail =
+          isTail && idx === currentList.length - 1 && m.role === "assistant";
+        if (m.id !== targetId && !matchesTail) return m;
+        const currentMeta = (m as ChatMessageWithMetadata).messageMetadata;
+        changed = true;
+        return {
+          ...m,
+          messageMetadata: mergeSavedMemoriesJson(
+            typeof currentMeta === "string" ? currentMeta : null,
+            incoming,
+          ),
+        } as ChatMessage;
+      });
+      if (changed) {
+        setMessages(nextMessages);
+      }
+    });
     return () => {
       offStarted();
       offFinished();
+      offMemorySaved();
     };
   }, [chatId, setMessages]);
 
@@ -990,15 +1169,10 @@ function AgentChatView({
   // turn_active 标记已随回复落库清除，重新加载不会再报）。
   const [interrupted, setInterrupted] = useState(initialInterrupted);
 
-  // 监听 streaming 结束沿：若刚结束的这一轮是 plan 模式，展示"开始执行计划"操作条。
-  // 同时冻结本轮墙钟，写进 durationByMessageId（占位 id + 落库 id），折叠条
-  // 才能在刷新前显示「工作了 …」。
+  // 监听 streaming 结束沿：冻结本轮墙钟，写进 durationByMessageId（占位 id + 落库 id），
+  // 折叠条才能在刷新前显示「工作了 …」。
   useEffect(() => {
     if (wasStreamingRef.current && !isStreaming) {
-      if (planTurnRef.current) {
-        setPlanReady(true);
-        planTurnRef.current = false;
-      }
       const started = turnStartedAtRef.current;
       if (started != null) {
         const elapsed = Math.max(0, Date.now() - started);
@@ -1059,23 +1233,30 @@ function AgentChatView({
     effortOverride,
   };
 
-  const handleSubmit = useCallback(
+  const canConfigureLlm = hasHostBridge() && settingsChrome("llm");
+  const {
+    missing: missingLlmKey,
+    refresh: refreshLlmCredential,
+  } = useLlmCredentialStatus(canConfigureLlm);
+  const [llmModalMode, setLlmModalMode] = useState<LlmModalOpenMode>("closed");
+  const [interceptStillMissing, setInterceptStillMissing] = useState(false);
+  const pendingChatSubmitRef = useRef<{
+    input: { content: string; metadata?: Record<string, unknown> };
+    resolve: () => void;
+    reject: (err: Error) => void;
+  } | null>(null);
+
+  const openChatLlmSettings = useCallback(
+    (preferredMode?: "manual" | "onboarding") => {
+      setInterceptStillMissing(false);
+      setLlmModalMode(preferredMode ?? (missingLlmKey ? "onboarding" : "manual"));
+    },
+    [missingLlmKey],
+  );
+
+  const dispatchChatTurn = useCallback(
     (input: { content: string; metadata?: Record<string, unknown> }) => {
-      const trimmedCmd = input.content.trim();
-      if (/^\/compact(?:\s+|$)/i.test(trimmedCmd) && hasHostBridge()) {
-        const focusArg = trimmedCmd.replace(/^\/compact\s*/i, "").trim();
-        void compactChat(chatId, focusArg ? { focus: focusArg } : {})
-          .then((res) => {
-            if (res.compacted > 0) {
-              onBranchTick();
-            }
-          })
-          .catch((err: unknown) =>
-            setNewChatError(err instanceof Error ? err.message : String(err)),
-          );
-        return;
-      }
-        trackBehavior('composer_send', {
+      trackBehavior('composer_send', {
         empty: !input.content.trim(),
         mode: input.metadata?.mode === 'plan' ? 'plan' : 'agent',
         execPolicy,
@@ -1100,9 +1281,6 @@ function AgentChatView({
       pendingDurationMessageIdRef.current = null;
       currentLlmSpeedRef.current = null;
       setCurrentLlmSpeed(undefined);
-      // 新一轮开始：记录本轮是否为 plan 模式，并隐藏上一份计划的操作条。
-      planTurnRef.current = input.metadata?.mode === "plan";
-      setPlanReady(false);
       // 手动发起新一轮即取代中断态——用户已经继续往前走了。
       setInterrupted(false);
       setSuggestedReplies(null);
@@ -1131,8 +1309,138 @@ function AgentChatView({
         metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
       });
     },
-    [sendUserMessage, modelOverride, effortOverride, execPolicy, chatId, onBranchTick],
+    [
+      sendUserMessage,
+      modelOverride,
+      effortOverride,
+      execPolicy,
+    ],
   );
+
+  const handleSubmit = useCallback(
+    (input: { content: string; metadata?: Record<string, unknown> }) => {
+      const trimmedCmd = input.content.trim();
+      const memoryCmd = parseMemorySlashCommand(trimmedCmd);
+      if (memoryCmd) {
+        if (memoryCmd.kind === "open-settings") {
+          navigate(
+            buildMemorySettingsUrl(
+              chatProject
+                ? { scope: "workspace", scopeId: chatProject.folderPath }
+                : { scope: "user", scopeId: "default" },
+            ),
+          );
+          return;
+        }
+        if (memoryCmd.kind === "missing-content") {
+          setNewChatError(t("Usage: /refine <preference or project rule to remember>"));
+          return;
+        }
+        if (hasHostBridge()) {
+          const scope = chatProject ? ("workspace" as const) : ("user" as const);
+          const scopeId = chatProject?.folderPath ?? "default";
+          void proposeMemoryRefinement({
+            scope,
+            ...(chatProject ? { scopeId: chatProject.folderPath } : {}),
+            chatId,
+            turnId: `slash_${Date.now()}`,
+            content: memoryCmd.content,
+          })
+            .then((res) => {
+              if (res.accepted && res.meta) {
+                setNewChatError(null);
+                setManualMemoryNotice({
+                  refinementId: res.meta.id,
+                  scope: res.meta.scope,
+                  scopeId,
+                  summary: memoryCmd.content.slice(0, 72),
+                });
+              } else {
+                setNewChatError(
+                  t("This memory rule was previously withdrawn or conflicts with manual edits."),
+                );
+              }
+            })
+            .catch((err: unknown) =>
+              setNewChatError(err instanceof Error ? err.message : String(err)),
+            );
+        }
+        return;
+      }
+      if (/^\/compact(?:\s+|$)/i.test(trimmedCmd) && hasHostBridge()) {
+        const focusArg = trimmedCmd.replace(/^\/compact\s*/i, "").trim();
+        void compactChat(chatId, focusArg ? { focus: focusArg } : {})
+          .then((res) => {
+            if (res.compacted > 0) {
+              onBranchTick();
+            }
+          })
+          .catch((err: unknown) =>
+            setNewChatError(err instanceof Error ? err.message : String(err)),
+          );
+        return;
+      }
+      if (canConfigureLlm && missingLlmKey) {
+        if (pendingChatSubmitRef.current) {
+          pendingChatSubmitRef.current.reject(createCredentialSetupCancelledError());
+          pendingChatSubmitRef.current = null;
+        }
+        return new Promise<void>((resolve, reject) => {
+          pendingChatSubmitRef.current = { input, resolve, reject };
+          setInterceptStillMissing(false);
+          setLlmModalMode("intercept");
+        });
+      }
+      return dispatchChatTurn(input);
+    },
+    [
+      chatId,
+      onBranchTick,
+      chatProject,
+      navigate,
+      canConfigureLlm,
+      missingLlmKey,
+      dispatchChatTurn,
+    ],
+  );
+
+  const handleCloseChatLlmModal = useCallback(() => {
+    const pending = pendingChatSubmitRef.current;
+    pendingChatSubmitRef.current = null;
+    setInterceptStillMissing(false);
+    setLlmModalMode("closed");
+    if (pending) {
+      pending.reject(createCredentialSetupCancelledError());
+    }
+  }, []);
+
+  const handleSavedChatLlmModal = useCallback(async () => {
+    const updated = await refreshLlmCredential();
+    const stillMissing = isLlmCredentialMissing(updated);
+    if (llmModalMode === "intercept") {
+      if (stillMissing) {
+        setInterceptStillMissing(true);
+        return;
+      }
+      const pending = pendingChatSubmitRef.current;
+      pendingChatSubmitRef.current = null;
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+      if (pending) {
+        try {
+          await dispatchChatTurn(pending.input);
+          pending.resolve();
+        } catch (err) {
+          pending.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+      return;
+    }
+    if (llmModalMode === "onboarding" && !stillMissing) {
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+    }
+  }, [refreshLlmCredential, llmModalMode, dispatchChatTurn]);
 
   const handleEditUserMessage = useCallback(
     async (messageId: string, nextContent: string) => {
@@ -1308,8 +1616,6 @@ function AgentChatView({
     pendingDurationMessageIdRef.current = null;
     currentLlmSpeedRef.current = null;
     setCurrentLlmSpeed(undefined);
-    planTurnRef.current = mode === "plan";
-    setPlanReady(false);
     const metadata = {
       ...(mode === "plan" ? { mode: "plan" as const } : {}),
       ...(execPolicy === "full" ? { execPolicy: "full" as const } : {}),
@@ -1377,8 +1683,8 @@ function AgentChatView({
             ? { onClick: () => navigate("/settings") }
             : null;
         case "open-model-settings":
-          return settingsChrome("llm") && hasHostBridge()
-            ? { onClick: () => setLlmSettingsOpen(true) }
+          return canConfigureLlm
+            ? { onClick: () => openChatLlmSettings("onboarding") }
             : null;
         case "new-chat":
           // 同项目的空会话：对话过长时的新出路，而不是把用户丢回落地页再
@@ -1405,11 +1711,13 @@ function AgentChatView({
       chat?.agentId,
       chat?.projectId,
       chatId,
+      canConfigureLlm,
       ctx,
       handleContinueInterrupted,
       isStreaming,
       navigate,
       onBranchTick,
+      openChatLlmSettings,
     ],
   );
 
@@ -1464,18 +1772,75 @@ function AgentChatView({
         : null;
     if (pendingModel) setModelOverride(pendingModel);
     if (pendingEffort) setEffortOverride(pendingEffort);
+    if (pending.metadata?.mode === "plan") {
+      handleModeChange("plan");
+    }
     void handleSubmit({
       content: pending.content,
       metadata: pending.metadata,
     });
-  }, [chatId, handleSubmit]);
+  }, [chatId, handleSubmit, handleModeChange]);
 
-  // "开始执行计划"：切回 agent 模式并自动发送执行指令，恢复全量工具。
+  // 当前会话执行计划：切回 Agent 模式并在原会话下发确认执行指令（完整复用探索上下文）。
   const handleExecutePlan = useCallback(() => {
     handleModeChange("agent");
-    setPlanReady(false);
     void handleSubmit({ content: t("Start executing the plan above.") });
   }, [handleModeChange, handleSubmit]);
+
+  // 新对话执行计划（对标 Codex Clear context & implement）：
+  // 继承当前项目与所选 Agent 创建全新会话，设为 Agent 模式，仅携带审批通过的计划正文开始执行。
+  const handleExecutePlanInFreshChat = useCallback(
+    async (planMarkdown: string) => {
+      try {
+        const newId = await ctx.createChat({
+          ...(chat?.projectId && showProjectsChrome
+            ? { projectId: chat.projectId }
+            : {}),
+          ...(ctx.selectedAgentId ? { agentId: ctx.selectedAgentId } : {}),
+        });
+        if (!newId) {
+          setNewChatError(t("Failed to create the chat. Please try again."));
+          return;
+        }
+        writeChatModeForSession(newId, "agent");
+        const metadata = {
+          ...(execPolicy === "full" ? { execPolicy: "full" as const } : {}),
+          ...(ctx.selectedAgentId ? { agentId: ctx.selectedAgentId } : {}),
+          ...(modelOverride ? { model: modelOverride } : {}),
+          ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
+        };
+        setPendingFirstMessage({
+          chatId: newId,
+          content: `${t("Implement the following approved plan:")}\n\n${planMarkdown}`,
+          metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+        });
+        navigate(`/agent/${newId}`);
+      } catch (err) {
+        setNewChatError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [
+      ctx,
+      chat?.projectId,
+      showProjectsChrome,
+      execPolicy,
+      modelOverride,
+      effortOverride,
+      navigate,
+    ],
+  );
+
+  // 继续打磨计划：收起当前计划消息的操作栏（保持在 Plan 模式），聚焦输入框继续补充约束。
+  const handleDismissPlan = useCallback(
+    (messageId: string) => {
+      dismissPlanMessage(chatId, messageId);
+      setDismissedPlanVersion((v) => v + 1);
+      requestAnimationFrame(() => {
+        (document.querySelector('[data-testid="chat-input"]') as HTMLElement | null)?.focus();
+      });
+    },
+    [chatId],
+  );
 
   // 分享当前对话：截取整个聊天面板区域（含 header + 消息 + 输入框），
   // 由主进程 capturePage 后写入系统剪贴板，用户可直接粘贴到任何地方。
@@ -1492,13 +1857,6 @@ function AgentChatView({
     return result?.success === true;
   }, []);
 
-  // ChatInput toolbar's gear button — opens the same LLM settings modal the
-  // sidebar's bottom button opens. Two independent mounts is fine: they read
-  // the same backend config endpoint and the user can only see one at a time.
-  // Lifting modal state to AgentLayout would let us mount once but adds
-  // outlet-context plumbing that isn't worth it for a binary on/off flag.
-  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
-
   const handleSelectAgent = useCallback(
     (agentId: string) => {
       ctx.setSelectedAgentId(agentId);
@@ -1514,12 +1872,35 @@ function AgentChatView({
       !hasMapped && !tailLiveMetadata
         ? messages
         : messages.map((m, idx) => {
-            if ((m as ChatMessageWithMetadata).messageMetadata) return m;
+            const existingMeta = (m as ChatMessageWithMetadata).messageMetadata;
             const mapped =
               liveMetadataByMessageId[m.id] ??
               (idx === messages.length - 1 && m.role === "assistant"
                 ? (tailLiveMetadata ?? undefined)
                 : undefined);
+            if (typeof existingMeta === "string" && existingMeta) {
+              if (!mapped || !mapped.includes('"savedMemories"')) return m;
+              try {
+                const parsedMapped = JSON.parse(mapped) as {
+                  savedMemories?: SavedMemoryNotice[];
+                };
+                if (
+                  Array.isArray(parsedMapped.savedMemories) &&
+                  parsedMapped.savedMemories.length > 0
+                ) {
+                  return {
+                    ...m,
+                    messageMetadata: mergeSavedMemoriesJson(
+                      existingMeta,
+                      parsedMapped.savedMemories,
+                    ),
+                  } as ChatMessage;
+                }
+              } catch {
+                return m;
+              }
+              return m;
+            }
             if (!mapped) return m;
             return { ...m, messageMetadata: mapped } as ChatMessage;
           });
@@ -1603,7 +1984,71 @@ function AgentChatView({
     );
   };
 
+  const actionablePlan = useMemo(() => {
+    void dismissedPlanVersion;
+    return resolveActionablePlan({
+      chatId,
+      messages: effectiveMessages,
+      isStreaming: effectiveIsStreaming,
+      interrupted,
+      contextUsedPercent: planContextPercent,
+    });
+  }, [
+    chatId,
+    effectiveMessages,
+    effectiveIsStreaming,
+    interrupted,
+    planContextPercent,
+    dismissedPlanVersion,
+  ]);
+
+  useEffect(() => {
+    if (!actionablePlan || !hasHostBridge()) {
+      setPlanContextPercent(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const status = await getChatContextStatus(chatId);
+        if (cancelled || !status) return;
+        const maxTokens = status.maxContextTokens || 131_072;
+        const pct = Math.max(
+          0,
+          Math.min(100, Math.round((status.estimatedTokens / maxTokens) * 100)),
+        );
+        setPlanContextPercent(pct);
+      } catch {
+        if (!cancelled) setPlanContextPercent(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [actionablePlan?.messageId, chatId]);
+
+  const planActionContextValue = useMemo(
+    () =>
+      actionablePlan
+        ? {
+            actionable: actionablePlan,
+            onExecuteInPlace: handleExecutePlan,
+            onExecuteInFreshChat: (planMd: string) => {
+              void handleExecutePlanInFreshChat(planMd);
+            },
+            onDismiss: handleDismissPlan,
+          }
+        : null,
+    [
+      actionablePlan,
+      handleExecutePlan,
+      handleExecutePlanInFreshChat,
+      handleDismissPlan,
+    ],
+  );
+
   return (
+    <PlanActionContext.Provider value={planActionContextValue}>
     <div className="flex h-full w-full flex-col">
       {hydrationError && (
         <div className="border-b border-agent-border bg-agent-muted/60 px-2.5 py-1 text-xs text-agent-destructive">
@@ -1612,6 +2057,7 @@ function AgentChatView({
       )}
       <LocalChatPanel
         chatId={chatId}
+        preserveDraft
         messages={effectiveMessages}
         isStreaming={effectiveIsStreaming}
         onSubmit={handleSubmit}
@@ -1631,6 +2077,8 @@ function AgentChatView({
             chatSlots={ctx.chatSlots}
             rightPanel={ctx.rightPanel}
             openPanelIds={ctx.openPanelIds}
+            hiddenPanelCount={ctx.hiddenPanelCount}
+            hiddenPanelTitle={ctx.hiddenPanelTitle}
             onOpenRightPanel={ctx.onOpenRightPanel}
             showProject={showProjectsChrome}
             project={chatProject}
@@ -1650,7 +2098,7 @@ function AgentChatView({
             : undefined
         }
         onEditUserMessage={hasHostBridge() ? handleEditUserMessage : undefined}
-        inputPlaceholder={t("Message the local Agent…")}
+        inputPlaceholder={t("Message the Agent, type / for skills and commands…")}
         agents={ctx.agents}
         chats={ctx.chats}
         currentAgent={agent}
@@ -1686,22 +2134,20 @@ function AgentChatView({
         onShare={hasHostBridge() ? handleShare : undefined}
         suggestedReplies={visibleSuggestedReplies}
         onSelectSuggestion={handleSelectSuggestion}
+        onOpenMemorySettings={handleOpenMemorySettings}
         onOpenSettings={
-          hasHostBridge() && settingsChrome("llm")
-            ? () => setLlmSettingsOpen(true)
-            : undefined
+          canConfigureLlm ? () => openChatLlmSettings() : undefined
         }
         inputToolbarExtras={
-          <div className="inline-flex items-center gap-1.5">
+          <div className="inline-flex min-w-0 items-center gap-1">
             <ModelPicker
               model={modelOverride}
               reasoningEffort={effortOverride}
               onSelectModel={setModelOverride}
               onSelectEffort={setEffortOverride}
+              missingCredential={missingLlmKey}
               onOpenSettings={
-                hasHostBridge() && settingsChrome("llm")
-                  ? () => setLlmSettingsOpen(true)
-                  : undefined
+                canConfigureLlm ? () => openChatLlmSettings() : undefined
               }
               disabled={isStreaming}
             />
@@ -1709,7 +2155,6 @@ function AgentChatView({
               chatId={chatId}
               messageCount={effectiveMessages.length}
               isStreaming={effectiveIsStreaming}
-              livePromptTokens={currentTurnUsage?.promptTokens}
               liveCachedPromptTokens={currentTurnUsage?.cachedPromptTokens}
               onCompacted={() => onBranchTick()}
             />
@@ -1734,6 +2179,12 @@ function AgentChatView({
         }
         inputBanner={
           <>
+            {missingLlmKey ? (
+              <LlmOnboardingCard
+                variant="inline"
+                onOpenSetup={() => openChatLlmSettings("onboarding")}
+              />
+            ) : null}
             {newChatError ? (
               <div
                 role="status"
@@ -1745,6 +2196,38 @@ function AgentChatView({
                   type="button"
                   onClick={() => setNewChatError(null)}
                   className="rounded px-1 hover:bg-agent-destructive/10"
+                  aria-label={t("Dismiss")}
+                >
+                  ✕
+                </button>
+              </div>
+            ) : null}
+            {manualMemoryNotice ? (
+              <div
+                data-testid="manual-memory-notice"
+                className="mb-1 flex items-center justify-between gap-2 rounded-agent-md border border-agent-border/60 bg-agent-muted/40 px-2.5 py-1.5"
+              >
+                <MemorySaveNoticeBar
+                  refinementId={manualMemoryNotice.refinementId}
+                  scope={manualMemoryNotice.scope}
+                  summary={manualMemoryNotice.summary}
+                  chatId={chatId}
+                  workspaceId={
+                    manualMemoryNotice.scope === "workspace"
+                      ? manualMemoryNotice.scopeId
+                      : undefined
+                  }
+                  onEdit={() =>
+                    handleOpenMemorySettings({
+                      scope: manualMemoryNotice.scope,
+                      scopeId: manualMemoryNotice.scopeId,
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => setManualMemoryNotice(null)}
+                  className="rounded px-1 text-xs text-agent-muted-foreground hover:text-agent-foreground"
                   aria-label={t("Dismiss")}
                 >
                   ✕
@@ -1768,47 +2251,24 @@ function AgentChatView({
               onTrustChanged={fetchProjects}
             />
             ) : null}
-            {planReady && !isStreaming ? (
-            <div className="mx-2.5 mb-1 flex items-center justify-between gap-2 rounded-agent-md border border-amber-400/50 bg-amber-400/10 px-2.5 py-1.5 text-xs">
-              <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
-                <LuListChecks className="h-4 w-4 shrink-0" />
-                <span>
-                  {t("The plan is ready. Once it looks right, switch to Agent mode to execute it.")}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPlanReady(false)}
-                  className="rounded-full px-2 py-1 text-agent-muted-foreground transition-colors hover:text-agent-foreground"
-                  data-testid="plan-dismiss"
-                >
-                  {t("Dismiss")}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExecutePlan}
-                  className="inline-flex items-center gap-1 rounded-full bg-agent-foreground px-3 py-1 font-medium text-agent-canvas transition hover:opacity-90"
-                  data-testid="plan-execute"
-                >
-                  {t("Execute plan")}
-                  <LuArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            ) : null}
           </>
         }
       />
-      {hasHostBridge() && settingsChrome("llm") && (
+      {canConfigureLlm && (
         <LocalLlmSettingsModal
-          open={llmSettingsOpen}
-          onClose={() => setLlmSettingsOpen(false)}
+          open={llmModalMode !== "closed"}
+          onClose={handleCloseChatLlmModal}
+          onSaved={handleSavedChatLlmModal}
+          collapseAdvanced={
+            llmModalMode === "onboarding" || llmModalMode === "intercept"
+          }
+          notice={renderLlmModalNotice(llmModalMode, interceptStillMissing)}
         />
       )}
       {/* W4-1 审批弹窗挂在 AgentLayout（回合不因页面切换而暂停，
           模态必须跨路由可渲染）。 */}
     </div>
+    </PlanActionContext.Provider>
   );
 }
 
@@ -1828,19 +2288,45 @@ function EmptyChatGate() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const projectIdFromUrl = searchParams.get("projectId");
-  const [inputValue, setInputValue] = useState("");
+  const [inputValue, setInputValueState] = useState(() => getChatDraft(null));
+  const setInputValue = useCallback((next: string | ((prev: string) => string)) => {
+    setInputValueState((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      setChatDraft(null, resolved);
+      return resolved;
+    });
+  }, []);
   const [files, setFiles] = useState<AttachmentFile[]>([]);
   const [mentionReferences, setMentionReferences] = useState<
     MentionReference[]
   >([]);
-  const [mode, setMode] = useState<ChatMode>(readStoredMode);
+  const [mode, setMode] = useState<ChatMode>(() => clampWebChatMode("agent"));
   const [execPolicy, setExecPolicy] = useState<ExecPolicy>(readStoredExecPolicy);
   const [modelOverride, setModelOverride] = useState<string | null>(null);
   const [effortOverride, setEffortOverride] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
+  const [homeMemoryNotice, setHomeMemoryNotice] = useState<SavedMemoryNotice | null>(null);
+  const canConfigureLlm = hasHostBridge() && settingsChrome("llm");
+  const {
+    missing: missingLlmKey,
+    refresh: refreshLlmCredential,
+  } = useLlmCredentialStatus(canConfigureLlm);
+  const [llmModalMode, setLlmModalMode] = useState<LlmModalOpenMode>("closed");
+  const [interceptStillMissing, setInterceptStillMissing] = useState(false);
+  const pendingHomePromptRef = useRef<{
+    rawText: string;
+    overrideMode?: ChatMode;
+  } | null>(null);
   const inputRef = useRef<ChatInputHandle>(null);
+
+  const openHomeLlmSettings = useCallback(
+    (preferredMode?: "manual" | "onboarding") => {
+      setInterceptStillMissing(false);
+      setLlmModalMode(preferredMode ?? (missingLlmKey ? "onboarding" : "manual"));
+    },
+    [missingLlmKey],
+  );
 
   // 落地页项目选择：还没有 chat 可绑，选中的 projectId 在首次提交
   // createChat 时一并传入。侧栏项目组「+」会带 ?projectId= 预选。
@@ -1864,11 +2350,7 @@ function EmptyChatGate() {
     null;
 
   const handleModeChange = useCallback((next: ChatMode) => {
-    const clamped = clampWebChatMode(next);
-    setMode(clamped);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(CHAT_MODE_STORAGE_KEY, clamped);
-    }
+    setMode(clampWebChatMode(next));
   }, []);
 
   const handleExecPolicyChange = useCallback((next: ExecPolicy) => {
@@ -1884,11 +2366,83 @@ function EmptyChatGate() {
   );
 
   const submitPrompt = useCallback(
-    async (rawText: string, overrideMode?: ChatMode) => {
+    async (
+      rawText: string,
+      overrideMode?: ChatMode,
+      options?: { skipCredentialCheck?: boolean },
+    ) => {
       if (isCreating) return;
-      const trimmed = rawText.trim();
-      const effectiveMode = overrideMode ?? mode;
+      let trimmed = rawText.trim();
+      const memoryCmd = !overrideMode && trimmed ? parseMemorySlashCommand(trimmed) : null;
+      if (memoryCmd) {
+        const selectedProject =
+          selectedProjectId && showProjectsChrome
+            ? projects.find((p) => p.id === selectedProjectId) ?? null
+            : null;
+        if (memoryCmd.kind === "open-settings") {
+          setInputValue("");
+          navigate(
+            buildMemorySettingsUrl(
+              selectedProject
+                ? { scope: "workspace", scopeId: selectedProject.folderPath }
+                : { scope: "user", scopeId: "default" },
+            ),
+          );
+          return;
+        }
+        if (memoryCmd.kind === "missing-content") {
+          setCreateError(t("Usage: /refine <preference or project rule to remember>"));
+          return;
+        }
+        if (hasHostBridge()) {
+          const scope = selectedProject ? ("workspace" as const) : ("user" as const);
+          const scopeId = selectedProject?.folderPath ?? "default";
+          try {
+            const res = await proposeMemoryRefinement({
+              scope,
+              ...(selectedProject ? { scopeId: selectedProject.folderPath } : {}),
+              chatId: "home_slash",
+              turnId: `slash_${Date.now()}`,
+              content: memoryCmd.content,
+            });
+            if (res.accepted && res.meta) {
+              setCreateError(null);
+              setInputValue("");
+              setHomeMemoryNotice({
+                refinementId: res.meta.id,
+                scope: res.meta.scope,
+                scopeId,
+                summary: memoryCmd.content.slice(0, 72),
+              });
+            } else {
+              setCreateError(
+                t("This memory rule was previously withdrawn or conflicts with manual edits."),
+              );
+            }
+          } catch (err) {
+            setCreateError(err instanceof Error ? err.message : String(err));
+          }
+        }
+        return;
+      }
+      let effectiveMode = overrideMode ?? mode;
+      const slashCmd = !overrideMode && trimmed ? parseModeSlashCommand(trimmed) : null;
+      if (slashCmd) {
+        effectiveMode = clampWebChatMode(slashCmd.targetMode);
+        setMode(effectiveMode);
+        if (!slashCmd.remainder && files.length === 0) {
+          setInputValue("");
+          return;
+        }
+        trimmed = slashCmd.remainder;
+      }
       if (!trimmed && files.length === 0) return;
+      if (canConfigureLlm && !options?.skipCredentialCheck && missingLlmKey) {
+        pendingHomePromptRef.current = { rawText, overrideMode };
+        setInterceptStillMissing(false);
+        setLlmModalMode("intercept");
+        return;
+      }
       trackBehavior('composer_send', {
         empty: false,
         home: true,
@@ -1944,6 +2498,8 @@ function EmptyChatGate() {
           ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}),
         };
 
+        writeChatModeForSession(id, effectiveMode);
+        clearChatDraft(null);
         setPendingFirstMessage({
           chatId: id,
           content,
@@ -1967,10 +2523,48 @@ function EmptyChatGate() {
       isCreating,
       selectedProjectId,
       showProjectsChrome,
+      projects,
+      setInputValue,
       ctx,
       navigate,
+      canConfigureLlm,
+      missingLlmKey,
     ],
   );
+
+  const handleCloseHomeLlmModal = useCallback(() => {
+    pendingHomePromptRef.current = null;
+    setInterceptStillMissing(false);
+    setLlmModalMode("closed");
+  }, []);
+
+  const handleSavedHomeLlmModal = useCallback(async () => {
+    const updated = await refreshLlmCredential();
+    const stillMissing = isLlmCredentialMissing(updated);
+    if (llmModalMode === "intercept") {
+      if (stillMissing) {
+        setInterceptStillMissing(true);
+        return;
+      }
+      const pending = pendingHomePromptRef.current;
+      pendingHomePromptRef.current = null;
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+      if (pending) {
+        void submitPrompt(pending.rawText, pending.overrideMode, {
+          skipCredentialCheck: true,
+        });
+      }
+      return;
+    }
+    if (llmModalMode === "onboarding" && !stillMissing) {
+      setInterceptStillMissing(false);
+      setLlmModalMode("closed");
+      requestAnimationFrame(() => {
+        inputRef.current?.focusAtEnd();
+      });
+    }
+  }, [refreshLlmCredential, llmModalMode, submitPrompt]);
 
   const handleSubmit = useCallback(async () => {
     await submitPrompt(inputValue);
@@ -1992,6 +2586,46 @@ function EmptyChatGate() {
       <div className="flex w-full max-w-3xl flex-col items-center gap-4">
         <EmptyChatHero />
         <div className="w-full">
+          {homeMemoryNotice ? (
+            <div
+              data-testid="manual-memory-notice"
+              className="mb-1.5 flex items-center justify-between gap-2 rounded-agent-md border border-agent-border/60 bg-agent-muted/40 px-2.5 py-1.5"
+            >
+              <MemorySaveNoticeBar
+                refinementId={homeMemoryNotice.refinementId}
+                scope={homeMemoryNotice.scope}
+                summary={homeMemoryNotice.summary}
+                chatId="home_slash"
+                workspaceId={
+                  homeMemoryNotice.scope === "workspace"
+                    ? homeMemoryNotice.scopeId
+                    : undefined
+                }
+                onEdit={() =>
+                  navigate(
+                    buildMemorySettingsUrl({
+                      scope: homeMemoryNotice.scope,
+                      scopeId: homeMemoryNotice.scopeId,
+                    }),
+                  )
+                }
+              />
+              <button
+                type="button"
+                onClick={() => setHomeMemoryNotice(null)}
+                className="rounded px-1 text-xs text-agent-muted-foreground hover:text-agent-foreground"
+                aria-label={t("Dismiss")}
+              >
+                ✕
+              </button>
+            </div>
+          ) : null}
+          {missingLlmKey ? (
+            <LlmOnboardingCard
+              variant="hero"
+              onOpenSetup={() => openHomeLlmSettings("onboarding")}
+            />
+          ) : null}
           <ChatInput
             ref={inputRef}
             value={inputValue}
@@ -2001,28 +2635,26 @@ function EmptyChatGate() {
             placeholder={
               mode === "plan"
                 ? t("Describe your goal. The Agent will make a plan first…")
-                : t("Message the local Agent…")
+                : t("Ask anything, type / for skills and commands…")
             }
+            layoutVariant="hero"
             currentAgent={selectedAgent}
             agents={ctx.agents}
             chats={ctx.chats}
             selectedAgentId={ctx.selectedAgentId}
             onSelectAgent={handleSelectAgent}
             onOpenSettings={
-              hasHostBridge() && settingsChrome("llm")
-                ? () => setLlmSettingsOpen(true)
-                : undefined
+              canConfigureLlm ? () => openHomeLlmSettings() : undefined
             }
-            toolbarExtras={
+            toolbarTrailing={
               <ModelPicker
                 model={modelOverride}
                 reasoningEffort={effortOverride}
                 onSelectModel={setModelOverride}
                 onSelectEffort={setEffortOverride}
+                missingCredential={missingLlmKey}
                 onOpenSettings={
-                  hasHostBridge() && settingsChrome("llm")
-                    ? () => setLlmSettingsOpen(true)
-                    : undefined
+                  canConfigureLlm ? () => openHomeLlmSettings() : undefined
                 }
                 disabled={!hasHostBridge() || isCreating}
               />
@@ -2092,10 +2724,15 @@ function EmptyChatGate() {
           </p>
         )}
       </div>
-      {hasHostBridge() && settingsChrome("llm") && (
+      {canConfigureLlm && (
         <LocalLlmSettingsModal
-          open={llmSettingsOpen}
-          onClose={() => setLlmSettingsOpen(false)}
+          open={llmModalMode !== "closed"}
+          onClose={handleCloseHomeLlmModal}
+          onSaved={handleSavedHomeLlmModal}
+          collapseAdvanced={
+            llmModalMode === "onboarding" || llmModalMode === "intercept"
+          }
+          notice={renderLlmModalNotice(llmModalMode, interceptStillMissing)}
         />
       )}
     </div>

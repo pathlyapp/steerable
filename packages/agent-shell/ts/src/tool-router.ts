@@ -47,6 +47,7 @@ import {
   type AgentToolPolicy,
 } from './local-backend/agent-capability.js';
 import { processViewImage } from './image-attachment.js';
+import { getSidecarSupervisor } from './llm/index.js';
 import {
   PRESENT_FILES_SCHEMA,
   PRESENT_FILES_TOOL_NAME,
@@ -139,6 +140,8 @@ export interface ToolExecContext {
   isSubagent?: boolean;
   /** True when executing inside a forked conversation. */
   isFork?: boolean;
+  /** Canonical workspace memory scopeId (`project.folderPath` when bound, `'default'` otherwise). */
+  memoryWorkspaceId?: string;
 }
 
 export interface ToolSchema {
@@ -1402,7 +1405,7 @@ export class ToolRouter {
         return await executeMemoryTool(call.name, args, {
           store: activeStore,
           chatId: context?.chatId,
-          workspaceId: projectRoot ?? undefined,
+          workspaceId: context?.memoryWorkspaceId ?? (projectRoot ?? undefined),
           principal: context?.principal,
           isSubagent: context?.isSubagent,
           isFork: context?.isFork,
@@ -1413,13 +1416,15 @@ export class ToolRouter {
           target: String(args.target || ''),
         });
       case 'local_run_snippet': {
-        // cwd 默认项目根。代码片段不走 exec 沙箱，显式越界 cwd 直接拒绝。
+        // cwd 默认项目根；执行阶段如果当前回合开启了 OS 命令沙箱，通过 sandbox.wrap 包入同一沙箱边界。
         const sandboxed = this.applyProjectCwdSandbox(
           { cwd: typeof args.cwd === 'string' ? args.cwd : undefined },
           projectRoot,
           context?.additionalWriteRoots ?? null,
         );
         if ('error' in sandboxed) return sandboxed.error;
+        const chatId = context?.chatId;
+        const supervisor = chatId ? getSidecarSupervisor() : null;
         return await this.localExecutor.runCode({
           language: String(args.language || ''),
           code: String(args.code || ''),
@@ -1431,6 +1436,12 @@ export class ToolRouter {
           npmPackages: Array.isArray(args.npmPackages)
             ? args.npmPackages.map(String)
             : undefined,
+          ...(supervisor && chatId
+            ? {
+                sandboxWrap: (cmd: string) =>
+                  supervisor.call('sandbox.wrap', { chatId, command: cmd }),
+              }
+            : {}),
         });
       }
       case 'local_list_scripts':
@@ -1498,8 +1509,10 @@ export class ToolRouter {
         if (!script.trim()) {
           return { success: false, error: 'command is required', needsFollowup: true };
         }
-        const command =
-          process.platform === 'win32'
+        const sandboxWrapped = args._sandboxWrapped === true;
+        const command = sandboxWrapped
+          ? script
+          : process.platform === 'win32'
             ? script
             : `pwsh -NoProfile -NonInteractive -Command ${JSON.stringify(script)}`;
         return await this.executeShell(
@@ -1507,7 +1520,7 @@ export class ToolRouter {
             command,
             cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
             timeout: typeof args.timeout === 'number' ? args.timeout : undefined,
-            shell: process.platform === 'win32' ? 'powershell' : undefined,
+            shell: !sandboxWrapped && process.platform === 'win32' ? 'powershell' : undefined,
           },
           projectRoot,
           context?.additionalWriteRoots ?? null,

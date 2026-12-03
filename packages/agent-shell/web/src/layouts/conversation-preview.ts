@@ -9,6 +9,8 @@ export interface ConversationPreviewTarget {
   chatId: string;
   messageId: string;
   path: string;
+  /** True when this target is newly produced in the active turn and should auto-reveal the preview pane unless collapsed by user. */
+  autoReveal?: boolean;
 }
 
 const targets = new Map<string, ConversationPreviewTarget>();
@@ -22,6 +24,7 @@ function emit(target: ConversationPreviewTarget): void {
     previous
     && previous.messageId === target.messageId
     && previous.path === target.path
+    && !target.autoReveal
   ) {
     return;
   }

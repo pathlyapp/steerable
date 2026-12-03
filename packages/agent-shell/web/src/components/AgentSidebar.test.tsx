@@ -501,12 +501,50 @@ describe('AgentSidebar 会话列表渲染', () => {
     expect(screen.getByRole('alert').textContent).toContain('列表加载失败');
   });
 
-  it('底部汇总随会话数变化', () => {
+  it('全部会话加载完毕后底部不再展示冗余的会话总数统计', () => {
     renderSidebar('/agent', vi.fn(), {
       data: { chats: [existingChat, makeChat({ id: 'c-2', title: '第二条' })] },
     });
     expect(screen.queryByText('· 2')).toBeNull();
-    expect(screen.getByText('Total chats: 2')).toBeTruthy();
+    expect(screen.queryByText('Total chats: 2')).toBeNull();
+    expect(screen.queryByText('Scroll down to load more')).toBeNull();
+  });
+
+  it('侧栏搜索框支持按标题和项目过滤、快捷键聚焦与 Escape 清空', async () => {
+    enterElectron([makeProject({ id: 'proj-1', name: '季度财报' })]);
+    const chats = [
+      makeChat({ id: 'c-pinned', title: '置顶架构评审', isPinned: true }),
+      makeChat({ id: 'c-dufu', title: '制作杜甫介绍PPT' }),
+      makeChat({ id: 'c-li', title: '李白诗集整理' }),
+      makeChat({ id: 'c-proj', title: 'Q3 数据核对', projectId: 'proj-1' }),
+    ];
+    renderSidebar('/agent', vi.fn(), { data: { chats } });
+    await screen.findByText('季度财报');
+
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const searchInput = screen.getByTestId('sidebar-chat-search') as HTMLInputElement;
+    expect(document.activeElement).toBe(searchInput);
+
+    fireEvent.change(searchInput, { target: { value: '杜甫' } });
+    expect(screen.getByText('制作杜甫介绍PPT')).toBeTruthy();
+    expect(screen.queryByText('李白诗集整理')).toBeNull();
+    expect(screen.queryByText('置顶架构评审')).toBeNull();
+    expect(screen.queryByText('季度财报')).toBeNull();
+
+    // 搜项目名时保留该项目及其下会话
+    fireEvent.change(searchInput, { target: { value: '财报' } });
+    expect(screen.getByText('季度财报')).toBeTruthy();
+    expect(screen.getByText('Q3 数据核对')).toBeTruthy();
+
+    // 无匹配时显示空态
+    fireEvent.change(searchInput, { target: { value: '不存在的关键词' } });
+    expect(screen.getByTestId('sidebar-search-empty').textContent).toBe('No matching chats');
+
+    // Escape 清空搜索并恢复完整列表
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(searchInput.value).toBe('');
+    expect(screen.getByText('制作杜甫介绍PPT')).toBeTruthy();
+    expect(screen.getByText('李白诗集整理')).toBeTruthy();
   });
 
   it('有更多页时底部提示继续下滑，加载中提示加载更多', () => {
@@ -1501,6 +1539,14 @@ describe('AgentSidebar 项目模式（Electron）', () => {
     fireEvent.click(screen.getByTestId('create-project-submit'));
     await waitFor(() => expect(createProject).toHaveBeenCalledWith({ name: '演示项目' }));
     await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(2));
+  });
+
+  it('新建项目：空项目引导按钮也可直接打开新建项目弹窗', () => {
+    enterElectron([]);
+    renderSidebar('/agent');
+
+    fireEvent.click(screen.getByTestId('sidebar-empty-create-project'));
+    expect(screen.getByTestId('create-project-dialog')).toBeTruthy();
   });
 
   it('新建项目：取消弹窗则不建项目', async () => {

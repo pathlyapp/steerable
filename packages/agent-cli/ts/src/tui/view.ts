@@ -14,6 +14,7 @@ import {
   type StyledText,
 } from '@opentui/core';
 
+import { splitMessageWithProposedPlans } from '@steerable/agent-protocol';
 import { splitAtCursor } from './editor.js';
 import { childLines } from './children.js';
 import {
@@ -120,7 +121,7 @@ export class OpenTuiView {
       stickyStart: 'bottom',
       viewportCulling: false,
       rootOptions: { backgroundColor: canvas },
-      contentOptions: { backgroundColor: canvas, paddingLeft: 1, paddingRight: 1, gap: 1 },
+      contentOptions: { backgroundColor: canvas, paddingLeft: 1, paddingRight: 1, gap: 0 },
     });
 
     this.readOnly = text(renderer, danger);
@@ -349,10 +350,16 @@ export class OpenTuiView {
       return;
     }
     screen.lines.forEach((line, index) => {
-      this.body.add(transcriptRow(renderer, line, `line-${index}`));
+      const prev = index > 0 ? screen.lines[index - 1] : undefined;
+      const addTopGap = index > 0 && !(prev && isProcessKind(prev.kind) && isProcessKind(line.kind));
+      this.body.add(transcriptRow(renderer, line, `line-${index}`, addTopGap));
     });
     for (const line of childLines(screen.children ?? [])) this.body.add(text(renderer, tool, line));
   }
+}
+
+function isProcessKind(kind: TranscriptLine['kind']): boolean {
+  return kind === 'reasoning' || kind === 'tool';
 }
 
 function draftContent(draft: string, cursor: number): StyledText {
@@ -372,16 +379,24 @@ function bodyKey(screen: TuiScreen): string {
   });
 }
 
-function transcriptRow(renderer: CliRenderer, line: TranscriptLine, id: string): Renderable {
+function toolRowColor(row: string, index: number, status?: string): string {
+  if (index === 0) {
+    return status?.startsWith('✗') ? danger : tool;
+  }
+  const stripped = row.replace(/^\s*(?:[│└]\s*)?/, '');
+  if (stripped.startsWith('+') && !stripped.startsWith('+++')) return tool;
+  if (stripped.startsWith('-') && !stripped.startsWith('---')) return danger;
+  return dim;
+}
+
+function transcriptRow(renderer: CliRenderer, line: TranscriptLine, id: string, addTopGap = false): Renderable {
   if (line.kind === 'reasoning') {
     const card = new BoxRenderable(renderer, {
       id,
       width: '100%',
-      border: true,
-      borderStyle: 'rounded',
-      borderColor: warn,
+      flexDirection: 'column',
       paddingLeft: 1,
-      paddingRight: 1,
+      ...(addTopGap ? { marginTop: 1 } : {}),
     });
     for (const row of reasoningBlock(line)) card.add(text(renderer, row.startsWith('  ') ? dim : warn, row));
     return card;
@@ -390,53 +405,77 @@ function transcriptRow(renderer: CliRenderer, line: TranscriptLine, id: string):
     const card = new BoxRenderable(renderer, {
       id,
       width: '100%',
-      border: true,
-      borderStyle: 'rounded',
-      borderColor: tool,
+      flexDirection: 'column',
       paddingLeft: 1,
-      paddingRight: 1,
+      ...(addTopGap ? { marginTop: 1 } : {}),
     });
-    for (const row of toolBlock(line)) card.add(text(renderer, row.startsWith('  ') ? dim : tool, row));
+    const rows = toolBlock(line);
+    rows.forEach((row, idx) => {
+      card.add(text(renderer, toolRowColor(row, idx, line.status), row));
+    });
     return card;
   }
   if (line.kind === 'user') {
-    return text(renderer, user, `user ${line.text ?? ''}`, id);
+    return text(renderer, user, `user ${line.text ?? ''}`, id, addTopGap);
   }
   if (line.kind === 'assistant') {
-    return markdown(renderer, line.text ?? '', id);
+    return markdown(renderer, line.text ?? '', id, addTopGap);
   }
   const plain = plainMarkdown(line.text ?? '');
-  return text(renderer, ink, plain.length > 0 ? plain : ' ', id);
+  return text(renderer, ink, plain.length > 0 ? plain : ' ', id, addTopGap);
 }
 
-function markdown(renderer: CliRenderer, source: string, id: string): Renderable {
+function markdown(renderer: CliRenderer, source: string, id: string, addTopGap = false): Renderable {
   const box = new BoxRenderable(renderer, {
     id,
     width: '100%',
     flexDirection: 'column',
+    ...(addTopGap ? { marginTop: 1 } : {}),
   });
-  let fenced = false;
-  for (const raw of source.replace(/\r\n/g, '\n').split('\n')) {
-    if (raw.trim().startsWith('```')) {
-      fenced = !fenced;
+  for (const seg of splitMessageWithProposedPlans(source)) {
+    if (seg.kind === 'plan') {
+      box.add(text(renderer, warn, t`${bold(`▍ 计划 · ${seg.plan.title ?? '实施方案'}`)}`));
+      const body = seg.plan.bodyMarkdown || seg.plan.markdown;
+      for (const row of plainMarkdown(body).split('\n')) {
+        box.add(text(renderer, warn, row.length > 0 ? `▍ ${row}` : '▍'));
+      }
       continue;
     }
-    if (fenced) {
-      box.add(text(renderer, tool, raw.length > 0 ? raw : ' '));
-      continue;
+    let fenced = false;
+    for (const raw of seg.content.replace(/\r\n/g, '\n').split('\n')) {
+      if (raw.trim().startsWith('```')) {
+        fenced = !fenced;
+        continue;
+      }
+      if (fenced) {
+        box.add(text(renderer, tool, raw.length > 0 ? raw : ' '));
+        continue;
+      }
+      const content = plainMarkdown(raw);
+      if (/^#{1,6}\s+/.test(raw)) box.add(text(renderer, user, t`${bold(content)}`));
+      else if (/^\s*>/.test(raw)) box.add(text(renderer, dim, t`${italic(content.replace(/^\s*>\s?/, ''))}`));
+      else if (/\*\*[^*\n]+\*\*/.test(raw)) box.add(text(renderer, ink, t`${bold(content)}`));
+      else if (/~~[^~\n]+~~/.test(raw)) box.add(text(renderer, ink, t`${strikethrough(content)}`));
+      else if (/\[[^\]\n]+\]\([^)]+\)/.test(raw)) box.add(text(renderer, user, t`${underline(content)}`));
+      else if (/`[^`\n]+`/.test(raw)) box.add(text(renderer, tool, content));
+      else box.add(text(renderer, ink, content.length > 0 ? content : ' '));
     }
-    const content = plainMarkdown(raw);
-    if (/^#{1,6}\s+/.test(raw)) box.add(text(renderer, user, t`${bold(content)}`));
-    else if (/^\s*>/.test(raw)) box.add(text(renderer, dim, t`${italic(content.replace(/^\s*>\s?/, ''))}`));
-    else if (/\*\*[^*\n]+\*\*/.test(raw)) box.add(text(renderer, ink, t`${bold(content)}`));
-    else if (/~~[^~\n]+~~/.test(raw)) box.add(text(renderer, ink, t`${strikethrough(content)}`));
-    else if (/\[[^\]\n]+\]\([^)]+\)/.test(raw)) box.add(text(renderer, user, t`${underline(content)}`));
-    else if (/`[^`\n]+`/.test(raw)) box.add(text(renderer, tool, content));
-    else box.add(text(renderer, ink, content.length > 0 ? content : ' '));
   }
   return box;
 }
 
-function text(renderer: CliRenderer, fg: string, content: string | StyledText = '', id?: string): TextRenderable {
-  return new TextRenderable(renderer, { ...(id ? { id } : {}), content, fg, wrapMode: 'word' });
+function text(
+  renderer: CliRenderer,
+  fg: string,
+  content: string | StyledText = '',
+  id?: string,
+  addTopGap = false,
+): TextRenderable {
+  return new TextRenderable(renderer, {
+    ...(id ? { id } : {}),
+    ...(addTopGap ? { marginTop: 1 } : {}),
+    content,
+    fg,
+    wrapMode: 'word',
+  });
 }

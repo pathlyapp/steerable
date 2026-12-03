@@ -470,15 +470,15 @@ describe('CoverageReportCard selection mode', () => {
 });
 
 describe('ToolExecutionCard', () => {
-  it('keeps the status label on one line when the summary is long', () => {
-    render(
+  it('merges into a single interactive row button when onActivate is absent and keeps WKWebView inner-span padding', () => {
+    const { container } = render(
       <ToolExecutionCard
         payload={{
           id: 't',
           name: 'local_exec_shell',
           status: 'succeeded',
           summary: 'rm -f /tmp/r1.log; nohup /bin/zsh -c "sleep 999"',
-          args: null,
+          args: { command: 'ls' },
           output: null,
           error: null,
           durationMs: 12,
@@ -487,13 +487,36 @@ describe('ToolExecutionCard', () => {
         }}
       />,
     );
-    const label = screen.getByText('已完成');
+    const buttons = container.querySelectorAll('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]?.className).toMatch(/cursor-pointer/);
+    const label = screen.getByText('Completed');
     expect(label.parentElement?.className).toMatch(/shrink-0/);
     expect(label.parentElement?.className).toMatch(/whitespace-nowrap/);
     const row = label.parentElement?.parentElement;
     expect(row?.tagName).toBe('SPAN');
     expect(row?.className).toMatch(/pr-2\.5/);
     expect(label.closest('button')?.className ?? '').not.toMatch(/pr-2\.5/);
+  });
+
+  it('renders a static header without buttons when expandable is false and onActivate is absent', () => {
+    const { container } = render(
+      <ToolExecutionCard
+        payload={{
+          id: 't-static',
+          name: 'local_exec_shell',
+          status: 'succeeded',
+          summary: 'echo ok',
+          args: null,
+          output: null,
+          error: null,
+          durationMs: 10,
+          icon: null,
+          expandable: false,
+        }}
+      />,
+    );
+    expect(container.querySelectorAll('button')).toHaveLength(0);
   });
 
   it('expands to show args/output and renders error', () => {
@@ -535,37 +558,195 @@ describe('ToolExecutionCard', () => {
           expandable: true,
         }}
         onActivate={onActivate}
+        activateTitle="View run"
       />,
     );
     fireEvent.click(screen.getByText('search.web'));
     expect(onActivate).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/"q": "foo"/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '展开详情' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
     expect(screen.getByText(/"q": "foo"/)).toBeTruthy();
   });
 
-  it('renders label and lead instead of the payload name', () => {
-    render(
+  it('renders label, badge, compactStatus sr-only status, and localized labels', () => {
+    const { container } = render(
       <ToolExecutionCard
         payload={{
           id: 't',
           name: 'delegate_subagent',
-          status: 'running',
+          status: 'succeeded',
           summary: '探环境',
           args: null,
           output: null,
           error: null,
-          durationMs: null,
+          durationMs: 120,
           icon: null,
           expandable: true,
         }}
         label="委派 · 调研员"
         lead={<span data-testid="lead-dot" />}
+        badge={<span data-testid="sandbox-pill">沙箱</span>}
+        compactStatus
+        embedded
+        labels={{ succeeded: '已完成', expandDetails: '展开详情' }}
       />,
     );
     expect(screen.getByText('委派 · 调研员')).toBeTruthy();
     expect(screen.queryByText('delegate_subagent')).toBeNull();
     expect(screen.getByTestId('lead-dot')).toBeTruthy();
+    expect(screen.getByTestId('sandbox-pill')).toBeTruthy();
+    const statusText = screen.getByText('已完成');
+    expect(statusText.className).toBe('sr-only');
+    expect(screen.getByText('0.1s')).toBeTruthy();
+    expect(container.firstElementChild?.className).not.toMatch(/rounded-lg/);
+  });
+
+  it('T-UI-10 renders borderless ghost variant with trailingMeta, WKWebView inner-span padding, and left-rail details', () => {
+    const { container } = render(
+      <ToolExecutionCard
+        variant="ghost"
+        label="Edited"
+        lead={null}
+        trailingMeta={<span data-testid="diff-meta">+18 -5</span>}
+        payload={{
+          id: 't-ghost',
+          name: 'local_edit_file',
+          status: 'succeeded',
+          summary: 'src/components/chat/AssistantMessage.tsx',
+          args: null,
+          output: 'patched',
+          error: null,
+          durationMs: 90,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.dataset.variant).toBe('ghost');
+    expect(root.className).not.toMatch(/border/);
+    expect(root.className).not.toMatch(/rounded-lg/);
+    const button = container.querySelector('button')!;
+    expect(button.className).not.toMatch(/pl-1\.5|pr-2/);
+    const innerSpan = button.firstElementChild as HTMLElement;
+    expect(innerSpan.tagName).toBe('SPAN');
+    expect(innerSpan.className).toMatch(/pl-1\.5/);
+    expect(innerSpan.className).toMatch(/pr-2/);
+    expect(screen.getByTestId('diff-meta').textContent).toBe('+18 -5');
+
+    fireEvent.click(button);
+    const details = root.lastElementChild as HTMLElement;
+    expect(details.className).toMatch(/border-l/);
+    expect(details.className).not.toMatch(/border-t/);
+  });
+
+  it('T-UI-11 hides check icon and fast duration under quietSuccess while keeping sr-only status and slow-call note', () => {
+    const { rerender } = render(
+      <ToolExecutionCard
+        variant="ghost"
+        quietSuccess
+        payload={{
+          id: 't-quiet',
+          name: 'local_exec_shell',
+          status: 'succeeded',
+          summary: 'ls -la',
+          args: null,
+          output: null,
+          error: null,
+          durationMs: 120,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    expect(screen.queryByText('0.1s')).toBeNull();
+    const srStatus = screen.getByText('Completed');
+    expect(srStatus.className).toBe('sr-only');
+
+    rerender(
+      <ToolExecutionCard
+        variant="ghost"
+        quietSuccess
+        note="6.2s"
+        payload={{
+          id: 't-quiet',
+          name: 'local_exec_shell',
+          status: 'succeeded',
+          summary: 'curl https://example.com',
+          args: null,
+          output: null,
+          error: null,
+          durationMs: 6200,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    expect(screen.getByText('6.2s')).toBeTruthy();
+
+    rerender(
+      <ToolExecutionCard
+        variant="ghost"
+        quietSuccess
+        payload={{
+          id: 't-quiet',
+          name: 'local_exec_shell',
+          status: 'failed',
+          summary: 'npm run build',
+          args: null,
+          output: null,
+          error: 'exit 2',
+          durationMs: 1400,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    expect(screen.getByText('Failed')).toBeTruthy();
+    expect(screen.getByText(/1\.4s/)).toBeTruthy();
+  });
+
+  it('T-UI-01 omits duplicate sr-only status word when label already includes completion status', () => {
+    const { container, rerender } = render(
+      <ToolExecutionCard
+        variant="ghost"
+        quietSuccess
+        label="更新待办 · 5/5 已完成"
+        labels={{ succeeded: '已完成' }}
+        payload={{
+          id: 't-todo-zh',
+          name: 'todo_write',
+          status: 'succeeded',
+          summary: '',
+          args: null,
+          output: null,
+          error: null,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    expect(container.querySelector('.sr-only')).toBeNull();
+
+    rerender(
+      <ToolExecutionCard
+        variant="ghost"
+        quietSuccess
+        label="Update todos · 5/5 done"
+        payload={{
+          id: 't-todo-en',
+          name: 'todo_write',
+          status: 'succeeded',
+          summary: '',
+          args: null,
+          output: null,
+          error: null,
+          icon: null,
+          expandable: true,
+        }}
+      />,
+    );
+    expect(container.querySelector('.sr-only')).toBeNull();
   });
 });
 

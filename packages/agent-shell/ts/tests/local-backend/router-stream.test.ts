@@ -1130,8 +1130,14 @@ describe('流式回合的提示词与工具面', () => {
     const toolNames = seen[0].tools.map((t: { name: string }) => t.name);
     expect(toolNames).toContain('local_read_file');
     expect(toolNames).not.toContain('local_write_file');
-    // plan 模式的系统提示词包含模式前言
+    // plan 模式的系统提示词包含模式前言与 <proposed_plan> 协议，且子代理剔除写角色 coder
     expect(seen[0].systemPrompt).toContain('PLAN');
+    expect(seen[0].systemPrompt).toContain('<proposed_plan>');
+    expect(seen[0].subagent.profiles).toHaveProperty('explore');
+    expect(seen[0].subagent.profiles).toHaveProperty('research');
+    expect(seen[0].subagent.profiles).not.toHaveProperty('coder');
+    expect(seen[0].subagent.profiles.research.toolFilter).not.toContain('local_write_file');
+    expect(seen[0].askUser).not.toBe(false);
   });
 
   it('plan 模式列出滚动和悬停，不列出点击', async () => {

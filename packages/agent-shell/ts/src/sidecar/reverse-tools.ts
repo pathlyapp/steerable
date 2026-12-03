@@ -12,6 +12,7 @@ import {
   normalizeToolImagePayload,
   type ToolImagePayload,
 } from '../attachments/image-normalizer.js';
+import { saveViewedImageSnapshot } from '../attachments.js';
 import { classifyShellCommand } from './safety-patterns.js';
 import { isRejectedBeforeEffectError } from './rejected-before-effect.js';
 import { compactToolResultJson } from '../local-backend/context-compactor.js';
@@ -49,6 +50,10 @@ export interface ReverseToolDeps {
    * 附件目录不进这里。
    */
   resolveAdditionalWriteRoots?: (chatId: string) => string[] | Promise<string[]>;
+  /**
+   * 长期记忆工作区 scopeId 解析：绑定项目返回 `project.folderPath`，无项目返回 `'default'`。
+   */
+  resolveMemoryWorkspaceId?: (chatId: string) => string | undefined | Promise<string | undefined>;
 }
 
 /**
@@ -110,6 +115,8 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
         chatId?: string;
         workspaceRoot?: string;
         toolPolicy?: unknown;
+        isSubagent?: boolean;
+        childId?: string;
       } | null;
     };
     const name = typeof p.name === 'string' ? p.name : '';
@@ -214,6 +221,28 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
         workbenchHref,
       };
     }
+    const invalidMeta = toolArgs._steerable_invalid_arguments;
+    if (invalidMeta && typeof invalidMeta === 'object') {
+      const meta = invalidMeta as {
+        truncated?: unknown;
+        rawLength?: unknown;
+        error?: unknown;
+      };
+      const truncated = meta.truncated === true;
+      const rawLength = typeof meta.rawLength === 'number' ? meta.rawLength : 0;
+      const parseErr = typeof meta.error === 'string' ? meta.error : 'invalid JSON';
+      const code = truncated ? 'tool_arguments_truncated' : 'invalid_tool_arguments';
+      const detail = truncated
+        ? `tool call arguments for "${name}" were truncated before closing JSON (${rawLength} chars; ${parseErr}). Do NOT retry the same large tool call; split the output into smaller chunks/edits or write a compact generator script.`
+        : `tool call arguments for "${name}" were not a valid JSON object (${parseErr}). Pass a valid JSON object matching the tool schema.`;
+      return {
+        success: false,
+        error: `${code}: ${detail}`,
+        effect: 'none',
+        retryable: true,
+        needsFollowup: true,
+      };
+    }
     if (schema?.inputSchema && typeof schema.inputSchema === 'object') {
       const schemaObj = schema.inputSchema as {
         required?: unknown;
@@ -234,15 +263,28 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
       }
     }
     touchHostActivity();
+    const chatRecord =
+      chatId && activeStore && typeof activeStore.getChat === 'function'
+        ? await activeStore.getChat(chatId)
+        : null;
+    const isFork = Boolean(chatRecord?.forkedFrom);
+    const isSubagent = Boolean(p.context?.isSubagent || p.context?.childId);
+    const memoryWorkspaceId = chatId
+      ? await Promise.resolve(deps.resolveMemoryWorkspaceId?.(chatId))
+      : undefined;
     const execContext = {
       projectRoot,
       chatId,
       principal,
       originChannel,
+      ...(activeStore ? { store: activeStore } : {}),
       ...(turnSec?.credentials ? { credentials: turnSec.credentials } : {}),
       ...(toolPolicy ? { toolPolicy } : {}),
       ...(additionalReadRoots.length > 0 ? { additionalReadRoots } : {}),
       ...(additionalWriteRoots.length > 0 ? { additionalWriteRoots } : {}),
+      ...(memoryWorkspaceId !== undefined ? { memoryWorkspaceId } : {}),
+      ...(isFork ? { isFork: true } : {}),
+      ...(isSubagent ? { isSubagent: true } : {}),
     };
     const isNonIdempotent = schema?.idempotent === false;
     const recordUnknownOutcome = async (errorText: string): Promise<Record<string, unknown>> => {
@@ -293,7 +335,32 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
         return await recordUnknownOutcome(msg);
       }
       if (out && typeof out === 'object' && 'success' in (out as Record<string, unknown>)) {
-        return capResultForModelContext(out);
+        const capped = capResultForModelContext(out);
+        if (chatId && capped && typeof capped === 'object') {
+          const cappedData = (capped as { data?: unknown }).data;
+          if (cappedData && typeof cappedData === 'object') {
+            const rec = cappedData as Record<string, unknown>;
+            const img = rec._image as { b64?: unknown; media_type?: unknown } | undefined;
+            const srcPath =
+              typeof rec.sourcePath === 'string'
+                ? rec.sourcePath
+                : typeof toolArgs.path === 'string'
+                  ? toolArgs.path
+                  : null;
+            if (
+              srcPath &&
+              img &&
+              typeof img.b64 === 'string' &&
+              typeof img.media_type === 'string'
+            ) {
+              await saveViewedImageSnapshot(chatId, srcPath, {
+                b64: img.b64,
+                media_type: img.media_type,
+              }).catch(() => {});
+            }
+          }
+        }
+        return capped;
       }
       return capResultForModelContext({ success: true, data: { value: out } });
     } catch (err) {

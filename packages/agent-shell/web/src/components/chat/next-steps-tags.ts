@@ -26,3 +26,16 @@ export function stripNextStepsTags(text: string): string {
   out = out.replace(/\[\/?next_steps\]/gi, '');
   return stripIncompleteTrailingTag(out);
 }
+
+const UNCLOSED_TAIL_BLOCK_RE = /\[next_steps\][\s\S]*$/i;
+
+/**
+ * 当底部已渲染可点击追问胶囊（或正在流式生成尾部回合）时，
+ * 从正文中整块剥离 `[next_steps]...[/next_steps]`，避免正文列表与胶囊重复。
+ */
+export function omitNextStepsBlocks(text: string): string {
+  let out = (text ?? '').replace(COMPLETE_BLOCK_RE, '');
+  out = out.replace(UNCLOSED_TAIL_BLOCK_RE, '');
+  out = out.replace(/\[\/?next_steps\]/gi, '');
+  return stripIncompleteTrailingTag(out).trimEnd();
+}

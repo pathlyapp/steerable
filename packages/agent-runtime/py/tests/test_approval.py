@@ -1004,3 +1004,52 @@ async def test_subagent_child_reuses_the_parent_approval_session() -> None:
     assert click.success
     assert [item.tool_name for item in inner.requests] == ["browser_navigate"]
     assert click.data["_approval"]["cached"] is True
+
+
+def test_json_approval_store_mixed_by_policy_and_nested_values_do_not_crash(tmp_path) -> None:
+    """Regression: `_by_policy` dict in approvals.json must not raise `unhashable type: 'dict'`."""
+    import json
+    from steerable_agent_runtime.approval_policy import (
+        JsonApprovalPolicyStore,
+        rule_from_amendment,
+    )
+    from steerable_agent_runtime.approval import ApprovalRequest
+
+    store_file = tmp_path / "approvals.json"
+    store_file.write_text(
+        json.dumps(
+            {
+                "local_exec_shell": "allow_always",
+                "corrupt_nested": {"bad": True},
+                "_by_policy": {
+                    "deadbeef" * 4: {
+                        "browser": "allow_always",
+                        "nested_obj": {"ignored": 1},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    legacy = JsonApprovalStore(store_file)
+    assert legacy.load() == {"local_exec_shell": "allow_always"}
+
+    # Updating legacy store preserves `_by_policy` buckets written by digest-aware hosts.
+    legacy.put("glob", "allow_always")
+    scoped = JsonApprovalStore(store_file, policy_digest="deadbeef" * 4)
+    assert scoped.load() == {"browser": "allow_always"}
+    assert legacy.load() == {
+        "local_exec_shell": "allow_always",
+        "glob": "allow_always",
+    }
+
+    policy_file = tmp_path / "approval-policy.json"
+    policy_file.write_text(
+        json.dumps({"version": 1, "rules": [{"tool": "bash", "decision": {"bad": 1}}]}),
+        encoding="utf-8",
+    )
+    assert JsonApprovalPolicyStore(policy_file).load().rules == []
+    req = ApprovalRequest(tool_name="bash", arguments={}, mode="destructive", category="bash")
+    assert rule_from_amendment(req, {"decision": {"bad": 1}}) is None
+

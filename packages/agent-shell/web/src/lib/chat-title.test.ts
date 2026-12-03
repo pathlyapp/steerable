@@ -5,7 +5,11 @@
  * 改动它属于行为变更）。
  */
 import { describe, expect, it } from 'vitest';
-import { AUTOMATION_TITLE_PREFIX, parseChatTitle } from './chat-title';
+import {
+  AUTOMATION_TITLE_PREFIX,
+  parseChatTitle,
+  resolveChatDisplayTitle,
+} from './chat-title';
 
 describe('parseChatTitle', () => {
   it('null / undefined / 空串 → 空标题且非自动化', () => {
@@ -49,5 +53,13 @@ describe('parseChatTitle', () => {
       displayTitle: '笔记：[自动化] 方案',
       isAutomation: false,
     });
+  });
+
+  it('resolveChatDisplayTitle 将存储层默认占位「新对话」映射为本地化回退词，保留用户显式重命名', () => {
+    expect(resolveChatDisplayTitle('', '新建任务')).toBe('新建任务');
+    expect(resolveChatDisplayTitle('新对话', '新建任务')).toBe('新建任务');
+    expect(resolveChatDisplayTitle('新对话', '新建任务', 'auto')).toBe('新建任务');
+    expect(resolveChatDisplayTitle('新对话', '新建任务', 'user')).toBe('新对话');
+    expect(resolveChatDisplayTitle('整理周报', '新建任务')).toBe('整理周报');
   });
 });

@@ -5,8 +5,9 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { spawn, execSync } from 'child_process';
 import { log } from './log.js';
-import { constants as fsConstants } from 'fs';
-import { expandFencePath, resolveFencePath } from './fence-path.js';
+import { constants as fsConstants, existsSync, readFileSync } from 'fs';
+import { canonicalFencePath, expandFencePath, resolveFencePath } from './fence-path.js';
+import { createProcessSpawnHandler } from './sidecar/reverse-spawn.js';
 import { adaptCommandForPowerShell } from './shell-adapt.js';
 import {
   evaluateExecPolicy,
@@ -193,6 +194,21 @@ export interface LocalOpenResult {
 
 export type RunCodeLanguage = 'python' | 'node';
 
+export interface SnippetSandboxWrapResult {
+  wrapped: boolean;
+  command: string;
+  hostSpawn?: boolean;
+  policy?: {
+    writableRoots?: string[];
+    network?: boolean;
+    allowedHosts?: string[];
+  };
+  sandbox?: {
+    backend: string;
+    enforcement: string;
+  };
+}
+
 export interface LocalRunCodeRequest {
   language: string;
   code: string;
@@ -202,6 +218,8 @@ export interface LocalRunCodeRequest {
   pipPackages?: string[];
   /** 运行前要 npm 安装到 scratch 目录的依赖（如 ["xlsx"]）。 */
   npmPackages?: string[];
+  /** 可选：将片段执行命令包入当前回合的 OS 命令沙箱。 */
+  sandboxWrap?: (command: string) => Promise<SnippetSandboxWrapResult | null>;
 }
 
 export interface LocalRunCodeResult extends LocalExecResult {
@@ -212,6 +230,15 @@ export interface LocalRunCodeResult extends LocalExecResult {
   scriptPath?: string;
   /** 本次调用实际安装成功的依赖。 */
   installedPackages?: string[];
+  /** 实际应用的 OS 沙箱标记（透出到 sidecar ToolResult.data._sandbox）。 */
+  _sandbox?: {
+    backend: string;
+    enforcement: string;
+  };
+}
+
+function shSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
@@ -1138,9 +1165,14 @@ export class LocalExecutor {
         };
       }
 
+      const scratchDir = this.getCodeScratchDir();
+      await mkdir(scratchDir, { recursive: true });
+
       let interpreter: string | null;
       if (language === 'python') {
-        interpreter = this.pythonVenvPath ?? (await this.resolveInterpreter('python'));
+        interpreter =
+          (await this.resolveScratchVenvPython(scratchDir)) ??
+          (await this.resolveInterpreter('python'));
         if (!interpreter) {
           return {
             success: false,
@@ -1163,47 +1195,58 @@ export class LocalExecutor {
         }
       }
 
-      const scratchDir = this.getCodeScratchDir();
-      await mkdir(scratchDir, { recursive: true });
-
       const installed: string[] = [];
       if (language === 'python' && request.pipPackages?.length) {
         const bad = request.pipPackages.find((p) => !PIP_PACKAGE_RE.test(p));
         if (bad) {
           return { success: false, language, error: `非法 pip 包名: ${bad}` };
         }
-        const install = await this.installPythonPackages(
-          request.pipPackages,
-          scratchDir,
-          interpreter,
-        );
-        if (!install.success) {
-          return { success: false, language, interpreter, error: install.error };
+        const packagesToInstall =
+          this.shellBackend === null
+            ? await this.filterMissingPythonPackages(request.pipPackages, interpreter)
+            : request.pipPackages;
+        if (packagesToInstall.length > 0) {
+          const install = await this.installPythonPackages(
+            packagesToInstall,
+            scratchDir,
+            interpreter,
+          );
+          if (!install.success) {
+            return { success: false, language, interpreter, error: install.error };
+          }
+          interpreter = install.python ?? interpreter;
+          this.markPythonPackagesInstalled(interpreter, packagesToInstall);
+          installed.push(...packagesToInstall);
         }
-        interpreter = install.python ?? interpreter;
-        installed.push(...request.pipPackages);
       }
       if (language === 'node' && request.npmPackages?.length) {
         const bad = request.npmPackages.find((p) => !NPM_PACKAGE_RE.test(p));
         if (bad) {
           return { success: false, language, error: `非法 npm 包名: ${bad}` };
         }
-        const pkgs = request.npmPackages.map((p) => `"${p}"`).join(' ');
-        const install = await this.executeShell({
-          command: `npm install --silent --no-audit --no-fund --prefix "${scratchDir}" ${pkgs}`,
-          timeout: 180_000,
-        });
-        if (!install.success) {
-          return {
-            success: false,
-            language,
-            interpreter,
-            error:
-              `npm 依赖安装失败：${(install.stderr || install.error || '').slice(0, 1500)}` +
-              '。可考虑换用 python 实现，或把失败原因如实告诉用户。',
-          };
+        const npmToInstall =
+          this.shellBackend === null
+            ? this.filterMissingNpmPackages(request.npmPackages, scratchDir)
+            : request.npmPackages;
+        if (npmToInstall.length > 0) {
+          const pkgs = npmToInstall.map((p) => `"${p}"`).join(' ');
+          const install = await this.executeShell({
+            command: `npm install --silent --no-audit --no-fund --fetch-retries=2 --fetch-timeout=15000 --prefix "${scratchDir}" ${pkgs}`,
+            timeout: 90_000,
+          });
+          if (!install.success) {
+            const detail = install.timedOut
+              ? `npm 依赖安装超时（90s）：${npmToInstall.join(', ')}。当前网络或镜像源下载过慢，请勿重复安装同一批大型依赖`
+              : `npm 依赖安装失败：${(install.stderr || install.error || '').slice(0, 1500)}`;
+            return {
+              success: false,
+              language,
+              interpreter,
+              error: `${detail}。可考虑换用无需第三方包的方案，或把失败原因如实告诉用户。`,
+            };
+          }
+          installed.push(...npmToInstall);
         }
-        installed.push(...request.npmPackages);
       }
 
       const ext = language === 'python' ? 'py' : 'js';
@@ -1212,6 +1255,58 @@ export class LocalExecutor {
         `snippet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`,
       );
       await writeFile(scriptPath, code, 'utf-8');
+
+      // Wrap snippet execution in the active OS sandbox when available.
+      if (request.sandboxWrap && this.shellBackend === null) {
+        const rawPosixCmd =
+          process.platform === 'win32'
+            ? `"${interpreter}" "${scriptPath}"`
+            : `${shSingleQuote(interpreter)} ${shSingleQuote(scriptPath)}`;
+        const wrapInfo = await request.sandboxWrap(rawPosixCmd).catch(() => null);
+        if (wrapInfo?.wrapped) {
+          const confined = await this.executeShell({
+            command: wrapInfo.command,
+            cwd: request.cwd,
+            timeout: request.timeout,
+          });
+          return {
+            ...confined,
+            language,
+            interpreter,
+            scriptPath,
+            ...(installed.length > 0 ? { installedPackages: installed } : {}),
+            ...(wrapInfo.sandbox ? { _sandbox: wrapInfo.sandbox } : {}),
+          };
+        }
+        if (wrapInfo?.hostSpawn && wrapInfo.policy && process.platform === 'win32') {
+          const spawnHandler = createProcessSpawnHandler();
+          const spawned = (await spawnHandler({
+            command: `"${interpreter}" "${scriptPath}"`,
+            cwd: request.cwd,
+            policy: wrapInfo.policy,
+          })) as {
+            exitCode?: number;
+            stdout?: string;
+            stderr?: string;
+            truncated?: boolean;
+            sandbox?: { backend: string; enforcement: string };
+          };
+          const exitCode = typeof spawned.exitCode === 'number' ? spawned.exitCode : 0;
+          return {
+            success: exitCode === 0,
+            exitCode,
+            stdout: spawned.stdout ?? '',
+            stderr: spawned.stderr ?? '',
+            truncated: spawned.truncated,
+            platform: process.platform,
+            language,
+            interpreter,
+            scriptPath,
+            ...(installed.length > 0 ? { installedPackages: installed } : {}),
+            ...(spawned.sandbox ? { _sandbox: spawned.sandbox } : {}),
+          };
+        }
+      }
 
       // Windows 默认 PowerShell：带引号的命令名需要 `&` 调用运算符，否则被当成字符串。
       const callOperator = process.platform === 'win32' ? '& ' : '';
@@ -1233,6 +1328,186 @@ export class LocalExecutor {
     }
   }
 
+  /**
+   * Fast pre-approval check for ``local_run_snippet`` dependencies: returns
+   * ONLY the packages not yet installed in the active Python/Node environment.
+   */
+  async filterMissingSnippetPackages(input: {
+    language?: string;
+    pipPackages?: string[];
+    npmPackages?: string[];
+  }): Promise<{ valid: boolean; missingPackages: string[] }> {
+    const language = input.language?.trim().toLowerCase();
+    const pip = (input.pipPackages ?? []).map((p) => String(p).trim()).filter(Boolean);
+    const npm = (input.npmPackages ?? []).map((p) => String(p).trim()).filter(Boolean);
+    if (pip.some((p) => !PIP_PACKAGE_RE.test(p)) || npm.some((p) => !NPM_PACKAGE_RE.test(p))) {
+      return { valid: false, missingPackages: [...pip, ...npm] };
+    }
+    if (pip.length === 0 && npm.length === 0) {
+      return { valid: true, missingPackages: [] };
+    }
+    await this.init();
+    const scratchDir = this.getCodeScratchDir();
+    const missing: string[] = [];
+    if (pip.length > 0 && (language === 'python' || !language)) {
+      const interpreter =
+        (await this.resolveScratchVenvPython(scratchDir)) ??
+        (await this.resolveInterpreter('python'));
+      if (!interpreter) {
+        missing.push(...pip);
+      } else {
+        missing.push(...(await this.filterMissingPythonPackages(pip, interpreter)));
+      }
+    }
+    if (npm.length > 0 && (language === 'node' || !language)) {
+      missing.push(...this.filterMissingNpmPackages(npm, scratchDir));
+    }
+    return { valid: true, missingPackages: missing };
+  }
+
+  private verifiedPythonPackagesByInterpreter = new Map<string, Set<string>>();
+
+  private normalizePythonSpecKey(spec: string): string {
+    return spec.trim().toLowerCase().replace(/[-_.]+/g, '-');
+  }
+
+  private markPythonPackagesInstalled(interpreter: string, specs: readonly string[]): void {
+    let bucket = this.verifiedPythonPackagesByInterpreter.get(interpreter);
+    if (!bucket) {
+      bucket = new Set();
+      this.verifiedPythonPackagesByInterpreter.set(interpreter, bucket);
+    }
+    for (const spec of specs) {
+      const base = spec.split(/[[\]=<>!~]/, 1)[0]?.trim();
+      if (base && base === spec.trim()) {
+        bucket.add(this.normalizePythonSpecKey(base));
+      }
+    }
+  }
+
+  private async filterMissingPythonPackages(
+    packages: readonly string[],
+    interpreter: string,
+  ): Promise<string[]> {
+    const bucket = this.verifiedPythonPackagesByInterpreter.get(interpreter);
+    const uncached: string[] = [];
+    for (const spec of packages) {
+      const trimmed = spec.trim();
+      if (!trimmed) continue;
+      const hasOperator = /[=<>!~]/.test(trimmed);
+      if (!hasOperator && bucket?.has(this.normalizePythonSpecKey(trimmed))) {
+        continue;
+      }
+      uncached.push(trimmed);
+    }
+    if (uncached.length === 0) return [];
+
+    const probeCode = [
+      'import importlib.metadata as m, json, re, sys',
+      'missing, installed = [], []',
+      'for spec in sys.argv[1:]:',
+      '    base = re.split(r"[\\[=<>!~]", spec, maxsplit=1)[0].strip()',
+      '    has_ver = any(op in spec for op in ("=", "<", ">", "!", "~"))',
+      '    try:',
+      '        dist = m.distribution(base)',
+      '        if has_ver and "==" in spec:',
+      '            if dist.version != spec.split("==", 1)[1].strip():',
+      '                missing.append(spec)',
+      '                continue',
+      '        elif has_ver:',
+      '            missing.append(spec)',
+      '            continue',
+      '        installed.append(spec)',
+      '    except Exception:',
+      '        missing.append(spec)',
+      'print(json.dumps({"missing": missing, "installed": installed}))',
+    ].join('\n');
+
+    return await new Promise<string[]>((resolve) => {
+      let settled = false;
+      const finish = (res: string[]) => {
+        if (settled) return;
+        settled = true;
+        resolve(res);
+      };
+      let child;
+      try {
+        child = spawn(interpreter, ['-c', probeCode, ...uncached], {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+      } catch {
+        finish([...uncached]);
+        return;
+      }
+      const chunks: Buffer[] = [];
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Ignore kill errors on already exited process.
+        }
+        finish([...uncached]);
+      }, 2500);
+      child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
+      child.once('error', () => {
+        clearTimeout(timer);
+        finish([...uncached]);
+      });
+      child.once('close', (code) => {
+        clearTimeout(timer);
+        if (code !== 0) {
+          finish([...uncached]);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8').trim()) as {
+            missing?: string[];
+            installed?: string[];
+          };
+          if (Array.isArray(parsed.installed) && parsed.installed.length > 0) {
+            this.markPythonPackagesInstalled(interpreter, parsed.installed);
+          }
+          finish(Array.isArray(parsed.missing) ? parsed.missing : [...uncached]);
+        } catch {
+          finish([...uncached]);
+        }
+      });
+    });
+  }
+
+  private filterMissingNpmPackages(
+    packages: readonly string[],
+    scratchDir: string,
+  ): string[] {
+    const missing: string[] = [];
+    for (const spec of packages) {
+      const trimmed = spec.trim();
+      if (!trimmed) continue;
+      const atIdx = trimmed.startsWith('@')
+        ? trimmed.indexOf('@', 1)
+        : trimmed.indexOf('@');
+      const pkgName = atIdx > 0 ? trimmed.slice(0, atIdx) : trimmed;
+      const requestedVer = atIdx > 0 ? trimmed.slice(atIdx + 1) : '';
+      const pkgJsonPath = path.join(scratchDir, 'node_modules', pkgName, 'package.json');
+      if (!existsSync(pkgJsonPath)) {
+        missing.push(trimmed);
+        continue;
+      }
+      if (requestedVer) {
+        try {
+          const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as { version?: string };
+          if (meta.version !== requestedVer) {
+            missing.push(trimmed);
+          }
+        } catch {
+          missing.push(trimmed);
+        }
+      }
+    }
+    return missing;
+  }
+
   private getCodeScratchDir(): string {
     return path.join(os.tmpdir(), 'agent-shell-code');
   }
@@ -1240,8 +1515,39 @@ export class LocalExecutor {
   /** 解释器探测缓存：undefined=未探测，null=探测过但没有。 */
   private pythonCommand: string | null | undefined = undefined;
   private nodeCommand: string | null | undefined = undefined;
-  /** PEP 668 兜底 venv 的解释器路径；一旦建立，后续 python 运行都用它。 */
+  private uvCommand: string | null | undefined = undefined;
+  /** PEP 668 / uv scratch venv 的解释器路径；一旦建立，后续 python 运行都用它。 */
   private pythonVenvPath: string | null = null;
+  private scratchVenvProbed = false;
+
+  private scratchVenvPythonCandidate(scratchDir: string): string {
+    const venvDir = path.join(scratchDir, '.venv');
+    return process.platform === 'win32'
+      ? path.join(venvDir, 'Scripts', 'python.exe')
+      : path.join(venvDir, 'bin', 'python');
+  }
+
+  private async resolveScratchVenvPython(scratchDir: string): Promise<string | null> {
+    if (this.pythonVenvPath !== null) return this.pythonVenvPath;
+    if (this.scratchVenvProbed) return null;
+    this.scratchVenvProbed = true;
+    const candidate = this.scratchVenvPythonCandidate(scratchDir);
+    if (await this.probeCommand(candidate, ['--version'])) {
+      this.pythonVenvPath = candidate;
+      return candidate;
+    }
+    return null;
+  }
+
+  private async resolveUv(): Promise<string | null> {
+    if (this.uvCommand !== undefined) return this.uvCommand;
+    if (await this.probeCommand('uv', ['--version'])) {
+      this.uvCommand = 'uv';
+      return 'uv';
+    }
+    this.uvCommand = null;
+    return null;
+  }
 
   private async resolveInterpreter(kind: 'python' | 'node'): Promise<string | null> {
     if (kind === 'python' && this.pythonCommand !== undefined) return this.pythonCommand;
@@ -1279,9 +1585,11 @@ export class LocalExecutor {
   }
 
   /**
-   * pip 安装：`--user` 优先；遇到 PEP 668（externally-managed-environment，
-   * Homebrew/系统 Python 的默认限制）就在 scratch 目录建 venv 兜底，
-   * 并把 venv 解释器缓存下来供后续运行使用。
+   * Python 依赖安装：
+   * 1. 若本机有 `uv`，直接在 scratch `.venv` 中用 `uv pip install`（复用全局 wheel 缓存、
+   *    跳过 PEP 668 失败试探与慢速 `python -m venv` ensurepip，并限制单连接超时 20s）；
+   * 2. 无 `uv` 时优先复用已有 `.venv`，否则 `--user` 优先，遇 PEP 668 在 scratch 目录建 venv，
+   *    并显式传入 `--retries 2 --timeout 15` 防止被用户 `pip.conf` 的超大 timeout 拖死。
    *
    * 返回的 `python` 字段是后续运行脚本应使用的解释器（可能已被 venv 替换）。
    */
@@ -1292,20 +1600,59 @@ export class LocalExecutor {
   ): Promise<{ success: boolean; python?: string; error?: string }> {
     const callOperator = process.platform === 'win32' ? '& ' : '';
     const pkgs = packages.map((p) => `"${p}"`).join(' ');
+    const installTimeoutMs = 90_000;
+    const pipFastFailFlags = '--quiet --disable-pip-version-check --retries 2 --timeout 15';
+    const formatTimeoutError = () =>
+      `Python 依赖安装超时（${installTimeoutMs / 1000}s）：${packages.join(', ')}。` +
+      '当前网络或包源下载过慢，请勿重复安装同一批大型依赖；可改用无需第三方包的纯标准库方案，或提示用户检查网络/镜像源。';
+
+    const venvDir = path.join(scratchDir, '.venv');
+    const venvPython = this.scratchVenvPythonCandidate(scratchDir);
+    const uv = await this.resolveUv();
+    if (uv) {
+      if (this.pythonVenvPath === null) {
+        const create = await this.executeShell({
+          command: `${callOperator}"${uv}" venv --seed --clear --python "${python}" "${venvDir}"`,
+          timeout: 30_000,
+        });
+        if (create.success) {
+          this.pythonVenvPath = venvPython;
+        }
+      }
+      if (this.pythonVenvPath !== null) {
+        const uvInstall = await this.executeShell({
+          command: `${callOperator}"${uv}" pip install --python "${this.pythonVenvPath}" --quiet ${pkgs}`,
+          timeout: installTimeoutMs,
+          env: { UV_HTTP_TIMEOUT: '20' },
+        });
+        if (uvInstall.success) {
+          return { success: true, python: this.pythonVenvPath };
+        }
+        if (uvInstall.timedOut) {
+          return { success: false, error: formatTimeoutError() };
+        }
+        const uvErr = (uvInstall.stderr || uvInstall.error || '').slice(0, 1500);
+        return {
+          success: false,
+          error: `Python 依赖安装失败（uv）：${uvErr}。可检查包名/网络，或把失败原因如实告诉用户。`,
+        };
+      }
+    }
+
     const inVenv = this.pythonVenvPath !== null;
     const targetPython = this.pythonVenvPath ?? python;
     const userFlag = inVenv ? '' : '--user ';
     const install = await this.executeShell({
-      command: `${callOperator}"${targetPython}" -m pip install ${userFlag}--quiet ${pkgs}`,
-      timeout: 180_000,
+      command: `${callOperator}"${targetPython}" -m pip install ${userFlag}${pipFastFailFlags} ${pkgs}`,
+      timeout: installTimeoutMs,
     });
     if (install.success) return { success: true, python: targetPython };
+    if (install.timedOut) return { success: false, error: formatTimeoutError() };
 
     const installError = (install.stderr || install.error || '').slice(0, 1500);
     if (!inVenv && /externally[- ]managed|PEP\s*668/i.test(installError)) {
-      const venvDir = path.join(scratchDir, '.venv');
       const create = await this.executeShell({
-        command: `${callOperator}"${python}" -m venv "${venvDir}"`,
+        command: `${callOperator}"${python}" -m venv --clear "${venvDir}"`,
         timeout: 120_000,
       });
       if (!create.success) {
@@ -1315,15 +1662,12 @@ export class LocalExecutor {
             `pip --user 被 PEP 668 拒绝，且创建 venv 失败：${(create.stderr || create.error || '').slice(0, 1000)}`,
         };
       }
-      const venvPython =
-        process.platform === 'win32'
-          ? path.join(venvDir, 'Scripts', 'python.exe')
-          : path.join(venvDir, 'bin', 'python');
       const retry = await this.executeShell({
-        command: `${callOperator}"${venvPython}" -m pip install --quiet ${pkgs}`,
-        timeout: 180_000,
+        command: `${callOperator}"${venvPython}" -m pip install ${pipFastFailFlags} ${pkgs}`,
+        timeout: installTimeoutMs,
       });
       if (!retry.success) {
+        if (retry.timedOut) return { success: false, error: formatTimeoutError() };
         return {
           success: false,
           error: `venv 内 pip 安装失败：${(retry.stderr || retry.error || '').slice(0, 1500)}`,

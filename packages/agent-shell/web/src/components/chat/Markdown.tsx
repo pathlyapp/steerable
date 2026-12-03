@@ -10,7 +10,14 @@ import {
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
-import { LuBlocks, LuMessageSquare, LuPlug } from 'react-icons/lu';
+import {
+  LuBlocks,
+  LuCircle,
+  LuCircleCheck,
+  LuMessageSquare,
+  LuPlug,
+} from 'react-icons/lu';
+import { splitMessageWithProposedPlans } from '@steerable/agent-protocol';
 import { t } from '@/i18n';
 import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
 import {
@@ -128,8 +135,8 @@ const components: Components = {
 
   // ── Tables ───────────────────────────────────────────────────────────
   table: (props: ComponentPropsWithoutRef<'table'>) => (
-    <div className="my-1.5 w-full overflow-x-auto rounded-md border border-agent-border">
-      <table {...props} className="w-full border-collapse text-[12px]" />
+    <div className="my-2 w-full overflow-x-auto rounded-lg border border-agent-border">
+      <table {...props} className="w-full min-w-max border-collapse text-[12px]" />
     </div>
   ),
   thead: (props: ComponentPropsWithoutRef<'thead'>) => (
@@ -138,13 +145,13 @@ const components: Components = {
   th: (props: ComponentPropsWithoutRef<'th'>) => (
     <th
       {...props}
-      className="border-b border-agent-border px-2 py-1 text-left font-medium text-agent-foreground"
+      className="whitespace-nowrap border-b border-agent-border px-2.5 py-1.5 text-left font-medium text-agent-foreground"
     />
   ),
   td: (props: ComponentPropsWithoutRef<'td'>) => (
     <td
       {...props}
-      className="border-b border-agent-border px-2 py-1 align-top break-words"
+      className="min-w-[6rem] border-b border-agent-border px-2.5 py-1.5 align-top break-words"
       style={{ maxWidth: '300px' }}
     />
   ),
@@ -386,6 +393,19 @@ interface MarkdownProps {
    * 相对路径按 home 解析（同无项目对话里 exec 的缺省 cwd）。
    */
   chatId?: string | null;
+  /** Optional prefix to attach deterministic `id` attributes on h1–h3 headings for TOC outline links. */
+  headingIdPrefix?: string;
+}
+
+export function slugifyMarkdownHeading(text: string): string {
+  return (
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/[`*_~[\]()<>!@#$%^&+=|\\:;"',.?/]+/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'section'
+  );
 }
 
 /**
@@ -429,10 +449,45 @@ export function Markdown({
   skills = [],
   mcpTools = [],
   chatId = null,
+  headingIdPrefix,
 }: MarkdownProps) {
+  const headingSeen = new Map<string, number>();
+  const resolveHeadingId = (headingChildren: ReactNode): string | undefined => {
+    if (!headingIdPrefix) return undefined;
+    const base = slugifyMarkdownHeading(childrenToText(headingChildren));
+    const count = headingSeen.get(base) ?? 0;
+    headingSeen.set(base, count + 1);
+    return count === 0 ? `${headingIdPrefix}-${base}` : `${headingIdPrefix}-${base}-${count}`;
+  };
+
   const baseComponents: Components = {
     ...components,
     code: renderCode(chatId),
+    ...(headingIdPrefix
+      ? {
+          h1: (props: ComponentPropsWithoutRef<'h1'>) => (
+            <h1
+              {...props}
+              id={resolveHeadingId(props.children)}
+              className="mb-1 mt-2 scroll-mt-3 text-sm font-semibold text-agent-foreground first:mt-0"
+            />
+          ),
+          h2: (props: ComponentPropsWithoutRef<'h2'>) => (
+            <h2
+              {...props}
+              id={resolveHeadingId(props.children)}
+              className="mb-0.5 mt-2 scroll-mt-3 text-xs font-semibold text-agent-foreground first:mt-0"
+            />
+          ),
+          h3: (props: ComponentPropsWithoutRef<'h3'>) => (
+            <h3
+              {...props}
+              id={resolveHeadingId(props.children)}
+              className="mb-0.5 mt-1.5 scroll-mt-3 text-xs font-semibold text-agent-foreground first:mt-0"
+            />
+          ),
+        }
+      : {}),
     ...(inlineParagraph
       ? {
           p: (props: ComponentPropsWithoutRef<'p'>) => (
@@ -446,17 +501,108 @@ export function Markdown({
     renderTextWithMentions(node, agents, chats, skills, mcpTools),
   );
 
+  const cleaned = stripNextStepsTags(children);
+  const mayContainPlan =
+    cleaned.includes('<proposed_plan>') ||
+    cleaned.includes('<PROPOSED_PLAN>') ||
+    /(?:^|\n)\s*(?:`{3,}|~{3,})plan\b/i.test(cleaned);
+
+  if (!mayContainPlan) {
+    return (
+      <ReactMarkdown
+        remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+        rehypePlugins={[rehypeRaw]}
+        components={finalComponents}
+      >
+        {cleaned}
+      </ReactMarkdown>
+    );
+  }
+
+  const segments = splitMessageWithProposedPlans(cleaned);
+  const hasPlanSegment = segments.some((seg) => seg.kind === 'plan');
+  if (!hasPlanSegment) {
+    return (
+      <ReactMarkdown
+        remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+        rehypePlugins={[rehypeRaw]}
+        components={finalComponents}
+      >
+        {cleaned}
+      </ReactMarkdown>
+    );
+  }
+
+  const planBodyComponents: Components = {
+    ...finalComponents,
+    li: (props: ComponentPropsWithoutRef<'li'> & { className?: string }) => {
+      const isTaskItem =
+        typeof props.className === 'string' &&
+        props.className.includes('task-list-item');
+      return (
+        <li
+          {...props}
+          className={
+            isTaskItem
+              ? 'flex list-none items-start gap-2 leading-relaxed -ml-4'
+              : 'leading-relaxed marker:text-amber-500/70'
+          }
+        />
+      );
+    },
+    input: (props: ComponentPropsWithoutRef<'input'>) => {
+      if (props.type === 'checkbox') {
+        return props.checked ? (
+          <LuCircleCheck
+            aria-hidden="true"
+            className="mt-[3px] h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+          />
+        ) : (
+          <LuCircle
+            aria-hidden="true"
+            className="mt-[3px] h-3.5 w-3.5 shrink-0 text-amber-500/65"
+          />
+        );
+      }
+      return <input {...props} />;
+    },
+  };
+
+  let lastPlanIdx = -1;
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i]?.kind === 'plan') lastPlanIdx = i;
+  }
+
   return (
-    <ReactMarkdown
-      // `singleTilde: false` — GFM 删除线只认 `~~text~~`。remark-gfm 默认还把
-      // 单个 `~`（"约~50%"、"5~10 个"、"~/path"）当删除线开闭符，导致普通
-      // 文本被莫名划掉。GitHub 本站也只渲染双波浪线。
-      remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
-      rehypePlugins={[rehypeRaw]}
-      components={finalComponents}
-    >
-      {stripNextStepsTags(children)}
-    </ReactMarkdown>
+    <>
+      {segments.map((seg, idx) =>
+        seg.kind === 'markdown' ? (
+          <ReactMarkdown
+            key={`md-${idx}`}
+            remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+            rehypePlugins={[rehypeRaw]}
+            components={finalComponents}
+          >
+            {seg.content}
+          </ReactMarkdown>
+        ) : (
+          <PlanTodoList
+            key={`plan-${idx}`}
+            plan={seg.plan}
+            isLastPlanInMessage={idx === lastPlanIdx}
+            renderRichMarkdown={(md) => (
+              <ReactMarkdown
+                remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
+                rehypePlugins={[rehypeRaw]}
+                components={planBodyComponents}
+              >
+                {md}
+              </ReactMarkdown>
+            )}
+          />
+        ),
+      )}
+    </>
   );
 }
 

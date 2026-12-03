@@ -24,8 +24,6 @@ import type { TurnFailureCardProps } from './TurnFailureCard';
 import type { LlmSpeedSnapshot } from './process-status';
 import { ComposerStatusStack } from './composer-status-stack';
 import { t } from '@/i18n';
-import { SessionTodoList } from './SessionTodoList';
-import { resolveLatestSessionTodos } from './todo-list-model';
 import { SessionOrchestrationFlow } from './SessionOrchestrationFlow';
 import { resolveLatestSessionOrchestrationFlow } from './orchestration-flow-model';
 import {
@@ -35,6 +33,8 @@ import {
   saveChatAttachments,
   type AttachmentFile,
 } from '@/lib/attachments';
+import { parseModeSlashCommand } from '@/lib/chat-mode-store';
+import { clearChatDraft, getChatDraft, setChatDraft } from '@/lib/chat-draft-store';
 
 /**
  * LocalChatPanel — the product chat shell.
@@ -184,6 +184,12 @@ export interface LocalChatPanelProps {
    */
   suggestedReplies?: string[];
   onSelectSuggestion?: (text: string) => void;
+  /** 切去设置页或切换会话时在内存中保留未发送草稿文本。 */
+  preserveDraft?: boolean;
+  onOpenMemorySettings?: (target: {
+    scope: 'user' | 'workspace' | 'tenant';
+    scopeId: string;
+  }) => void;
 }
 
 export function LocalChatPanel({
@@ -247,8 +253,28 @@ export function LocalChatPanel({
   onShare,
   suggestedReplies,
   onSelectSuggestion,
+  preserveDraft = false,
+  onOpenMemorySettings,
 }: LocalChatPanelProps) {
-  const [inputValue, setInputValue] = useState('');
+  const [inputValue, setInputValueState] = useState(() =>
+    preserveDraft ? getChatDraft(chatId) : '',
+  );
+  const setInputValue = useCallback(
+    (next: string | ((prev: string) => string)) => {
+      setInputValueState((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        if (preserveDraft) {
+          setChatDraft(chatId, resolved);
+        }
+        return resolved;
+      });
+    },
+    [preserveDraft, chatId],
+  );
+  useEffect(() => {
+    if (!preserveDraft) return;
+    setInputValueState(getChatDraft(chatId));
+  }, [preserveDraft, chatId]);
   const [files, setFiles] = useState<AttachmentFile[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [mentionReferences, setMentionReferences] = useState<MentionReference[]>([]);
@@ -273,6 +299,18 @@ export function LocalChatPanel({
   const handleSubmit = useCallback(async () => {
     let trimmed = inputValue.trim();
     if (!trimmed && files.length === 0) return;
+
+    const slashCmd = trimmed ? parseModeSlashCommand(trimmed) : null;
+    let effectiveMode = mode;
+    if (slashCmd) {
+      effectiveMode = slashCmd.targetMode;
+      onModeChange?.(slashCmd.targetMode);
+      if (!slashCmd.remainder && files.length === 0) {
+        setInputValue('');
+        return;
+      }
+      trimmed = slashCmd.remainder;
+    }
 
     // 把上传的文件持久化到会话空间：成功项用落盘路径（稳定、可被 agent
     // 读回），失败项若在 Electron 下有源路径则退回源路径；浏览器模式下没有
@@ -313,7 +351,7 @@ export function LocalChatPanel({
     // persisted record reflects that an image was attached.
     const imageAttachments = collectImageAttachments(resolvedFiles);
     const metadata = {
-      ...(mode === 'plan' ? { mode: 'plan' as const } : {}),
+      ...(effectiveMode === 'plan' ? { mode: 'plan' as const } : {}),
       ...(execPolicy === 'full' ? { execPolicy: 'full' as const } : {}),
       ...(selectedAgentId ? { agentId: selectedAgentId } : {}),
       ...(mentionedAgentIds.length > 0 ? { mentionedAgentIds } : {}),
@@ -328,6 +366,9 @@ export function LocalChatPanel({
     const submittedMentions = mentionReferences;
     // 失败项留在输入框里，用户可以直接重试 / 移除；成功项随消息发出后清掉。
     const failedFiles = failures.map((f) => f.file);
+    if (preserveDraft) {
+      clearChatDraft(chatId);
+    }
     setInputValue('');
     setFiles(failedFiles);
     setMentionReferences([]);
@@ -340,30 +381,24 @@ export function LocalChatPanel({
       // Restore so the user doesn't lose what they typed; they can retry.
       // Callers here (ChatInput) invoke this fire-and-forget (`void onSubmit()`),
       // so we swallow rather than rethrow into an unhandled rejection.
-      console.warn('[LocalChatPanel] submit failed, restoring input', err);
+      if ((err as { code?: string } | null)?.code !== 'CREDENTIAL_SETUP_CANCELLED') {
+        console.warn('[LocalChatPanel] submit failed, restoring input', err);
+      }
       setInputValue(inputValue);
       setFiles(submittedFiles);
       setMentionReferences(submittedMentions);
     }
-  }, [inputValue, files, mentionReferences, onSubmit, mode, execPolicy, chatId, selectedAgentId]);
-
-  const sessionTodos = useMemo(
-    () =>
-      resolveLatestSessionTodos({
-        messages,
-        executedActionsByMessageId,
-        currentTurnActions,
-        timelineByMessageId,
-        currentTurnTimeline,
-      }),
-    [
-      messages,
-      executedActionsByMessageId,
-      currentTurnActions,
-      timelineByMessageId,
-      currentTurnTimeline,
-    ],
-  );
+  }, [
+    inputValue,
+    files,
+    mentionReferences,
+    onSubmit,
+    mode,
+    onModeChange,
+    execPolicy,
+    chatId,
+    selectedAgentId,
+  ]);
 
   const sessionOrchestrationFlow = useMemo(
     () =>
@@ -462,19 +497,17 @@ export function LocalChatPanel({
         selectedAgentId={selectedAgentId}
         onSelectAgent={onSelectAgent}
         onOpenSettings={onOpenSettings}
-        toolbarExtras={inputToolbarExtras}
+        layoutVariant={showEmptyHero ? 'hero' : 'chat'}
+        toolbarTrailing={inputToolbarExtras}
         leadingChrome={inputLeadingChrome}
         trailingChrome={
-          sessionOrchestrationFlow || sessionTodos ? (
+          sessionOrchestrationFlow ? (
             <ComposerStatusStack>
-              {sessionOrchestrationFlow ? (
-                <SessionOrchestrationFlow
-                  flow={sessionOrchestrationFlow}
-                  chatId={chatId}
-                  onInspectTask={onInspectTask}
-                />
-              ) : null}
-              {sessionTodos ? <SessionTodoList todos={sessionTodos} /> : null}
+              <SessionOrchestrationFlow
+                flow={sessionOrchestrationFlow}
+                chatId={chatId}
+                onInspectTask={onInspectTask}
+              />
             </ComposerStatusStack>
           ) : undefined
         }
@@ -560,6 +593,7 @@ export function LocalChatPanel({
                 onShare={onShare}
                 suggestedReplies={suggestedReplies}
                 onSelectSuggestion={onSelectSuggestion}
+                onOpenMemorySettings={onOpenMemorySettings}
               />
               <div className="mx-auto w-full max-w-3xl">
                 {inputBanner}

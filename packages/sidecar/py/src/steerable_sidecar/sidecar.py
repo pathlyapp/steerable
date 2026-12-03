@@ -187,26 +187,107 @@ _CANCEL_GRACE_S = 5.0
 
 
 class _TurnExecControl:
-    """Live command-sandbox switch for one running turn.
+    """Live command-sandbox and writable-root switch for one running turn.
 
     The composer can change workspace / full access after the stream has
-    started. Steer applies that choice here so the next shell call follows
-    it. The sandbox wrapper and the workspace auto-approver are optional:
-    a turn that never installed a wrapper cannot grow one mid-flight.
+    started, and session directory grants (``chat.grant_roots``) can widen
+    writable roots mid-turn without restarting the stream.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, chat_id: str | None = None) -> None:
+        self.chat_id: str | None = (
+            chat_id if isinstance(chat_id, str) and chat_id else None
+        )
         self.sandbox: Any = None
         self.approver: Any = None
+        self.sandbox_spec: dict[str, Any] | None = None
+        self.active: bool = False
 
     def apply(self, policy: str) -> None:
         active = policy != "full"
+        self.active = active
         sandbox = self.sandbox
         if sandbox is not None:
             sandbox.set_active(active)
         approver = self.approver
         if approver is not None:
             approver.set_sandbox_enforced(active)
+            set_policy = getattr(approver, "set_exec_policy", None)
+            if callable(set_policy):
+                set_policy("full" if policy == "full" else "workspace")
+
+    def add_writable_roots(self, roots: list[str]) -> list[str]:
+        cleaned = [r.strip() for r in roots if isinstance(r, str) and r.strip()]
+        if not cleaned:
+            return []
+        approver = self.approver
+        if approver is not None:
+            add_fn = getattr(approver, "add_writable_roots", None)
+            if callable(add_fn):
+                add_fn(cleaned)
+        spec = self.sandbox_spec
+        if spec is not None:
+            current = list(spec.get("writable_roots") or [])
+            seen = {os.path.normcase(os.path.realpath(os.path.expanduser(r))) for r in current}
+            for item in cleaned:
+                key = os.path.normcase(os.path.realpath(os.path.expanduser(item)))
+                if key not in seen:
+                    seen.add(key)
+                    current.append(item)
+            spec["writable_roots"] = current
+            sandbox = self.sandbox
+            if isinstance(sandbox, SandboxedToolExecutor):
+                new_backend = select_exec_backend(
+                    writable_roots=current,
+                    network=bool(spec.get("network")),
+                    allowed_hosts=spec.get("allowed_hosts") or None,
+                    shell=str(spec.get("shell") or "/bin/sh"),
+                )
+                sandbox.set_backend(new_backend)
+            elif sandbox is not None:
+                add_spawn_roots = getattr(sandbox, "add_writable_roots", None)
+                if callable(add_spawn_roots):
+                    add_spawn_roots(cleaned)
+            return current
+        return list(getattr(approver, "writable_roots", cleaned))
+
+    def wrap_command(self, command: str) -> dict[str, Any]:
+        if not self.active or self.sandbox_spec is None:
+            return {
+                "wrapped": False,
+                "command": command,
+                "sandbox": {"backend": "none", "enforcement": "none"},
+            }
+        sandbox = self.sandbox
+        if isinstance(sandbox, SandboxedToolExecutor):
+            backend = getattr(sandbox, "_backend", None)
+            if backend is not None:
+                wrapped = backend.wrap_command(command)
+                return {
+                    "wrapped": True,
+                    "command": wrapped,
+                    "sandbox": {
+                        "backend": backend.name,
+                        "enforcement": backend.enforcement,
+                    },
+                }
+        if self.sandbox_spec.get("host_spawn"):
+            return {
+                "wrapped": False,
+                "command": command,
+                "hostSpawn": True,
+                "policy": {
+                    "writableRoots": list(self.sandbox_spec.get("writable_roots") or []),
+                    "network": bool(self.sandbox_spec.get("network")),
+                    "allowedHosts": list(self.sandbox_spec.get("allowed_hosts") or []),
+                },
+                "sandbox": {"backend": "host-spawn", "enforcement": "partial"},
+            }
+        return {
+            "wrapped": False,
+            "command": command,
+            "sandbox": {"backend": "none", "enforcement": "none"},
+        }
 
 
 @dataclass
@@ -333,6 +414,8 @@ class Sidecar:
         register("config.set", self._handle_config_set)
         register("compat.describe", self._handle_compat_describe)
         register("sandbox.describe", self._handle_sandbox_describe)
+        register("sandbox.wrap", self._handle_sandbox_wrap)
+        register("chat.grant_roots", self._handle_chat_grant_roots)
         register("plugin.list", self._handle_plugin_list)
         register("plugin.enable", self._handle_plugin_enable)
         register("plugin.disable", self._handle_plugin_disable)
@@ -2099,6 +2182,52 @@ class Sidecar:
         loop.steer(content)
         return {"ok": True}
 
+    async def _handle_chat_grant_roots(
+        self, params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Hot-grant additional writable roots to active turns of ``chatId``."""
+        params = _require_params(params)
+        chat_id = params.get("chatId")
+        raw_roots = params.get("roots")
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise JsonRpcError("chatId required", code=-32602, kind="invalid_params")
+        if not isinstance(raw_roots, list):
+            raise JsonRpcError("roots list required", code=-32602, kind="invalid_params")
+        cleaned = [str(r).strip() for r in raw_roots if isinstance(r, str) and r.strip()]
+        updated = 0
+        effective: list[str] = list(cleaned)
+        for control in list(self._exec_controls.values()):
+            if control.chat_id == chat_id:
+                effective = control.add_writable_roots(cleaned)
+                updated += 1
+        return {"ok": True, "updatedStreams": updated, "roots": effective}
+
+    async def _handle_sandbox_wrap(
+        self, params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Wrap a host-executed command (such as ``local_run_snippet``) in the active turn's OS sandbox."""
+        params = _require_params(params)
+        command = params.get("command")
+        if not isinstance(command, str) or not command.strip():
+            raise JsonRpcError("non-empty command required", code=-32602, kind="invalid_params")
+        stream_id = params.get("streamId")
+        chat_id = params.get("chatId")
+        target: _TurnExecControl | None = None
+        if isinstance(stream_id, str) and stream_id:
+            target = self._exec_controls.get(stream_id)
+        if target is None and isinstance(chat_id, str) and chat_id:
+            for control in reversed(list(self._exec_controls.values())):
+                if control.chat_id == chat_id:
+                    target = control
+                    break
+        if target is None:
+            return {
+                "wrapped": False,
+                "command": command,
+                "sandbox": {"backend": "none", "enforcement": "none"},
+            }
+        return target.wrap_command(command)
+
     async def _handle_chat_compact(self, params: dict[str, Any] | None) -> dict[str, Any]:
         """Manually compact a running CoreLoop turn's transcript — the
         host-command path (CC ``/compact`` parity).
@@ -2371,16 +2500,32 @@ class Sidecar:
         # honest-partial Seatbelt/bwrap still runs).
         # Kept on the turn so a later steer can switch workspace / full
         # access without rebuilding the executor chain.
-        exec_control = _TurnExecControl()
+        exec_control = _TurnExecControl(
+            chat_id=_approval_prompt_chat_id(params) or (
+                str(params["chatId"]) if isinstance(params.get("chatId"), str) else None
+            )
+        )
         exec_sandbox = params.get("execSandbox")
         if isinstance(exec_sandbox, dict) and exec_sandbox.get("enabled"):
+            sandbox_roots = [
+                str(r) for r in exec_sandbox.get("writableRoots") or []
+            ]
+            sandbox_network = bool(exec_sandbox.get("network"))
+            sandbox_allowed_hosts = list(exec_sandbox.get("allowedHosts") or [])
+            sandbox_shell = str(exec_sandbox.get("shell") or "/bin/sh")
+            exec_control.sandbox_spec = {
+                "writable_roots": list(sandbox_roots),
+                "network": sandbox_network,
+                "allowed_hosts": sandbox_allowed_hosts,
+                "shell": sandbox_shell,
+                "host_spawn": bool(exec_sandbox.get("hostSpawn")),
+            }
+            exec_control.active = True
             backend = select_exec_backend(
-                writable_roots=[
-                    str(r) for r in exec_sandbox.get("writableRoots") or []
-                ],
-                network=bool(exec_sandbox.get("network")),
-                allowed_hosts=exec_sandbox.get("allowedHosts") or None,
-                shell=str(exec_sandbox.get("shell") or "/bin/sh"),
+                writable_roots=sandbox_roots,
+                network=sandbox_network,
+                allowed_hosts=sandbox_allowed_hosts or None,
+                shell=sandbox_shell,
             )
             if backend is None and exec_sandbox.get("hostSpawn"):
                 # W2.2.1: no local rewriter backend (Windows) — delegate
@@ -2394,11 +2539,9 @@ class Sidecar:
                     executor,
                     self.server,
                     policy={
-                        "writableRoots": [
-                            str(r) for r in exec_sandbox.get("writableRoots") or []
-                        ],
-                        "network": bool(exec_sandbox.get("network")),
-                        "allowedHosts": exec_sandbox.get("allowedHosts") or [],
+                        "writableRoots": list(sandbox_roots),
+                        "network": sandbox_network,
+                        "allowedHosts": sandbox_allowed_hosts,
                     },
                     shell_tools=(
                         exec_sandbox["tools"]
@@ -2441,6 +2584,12 @@ class Sidecar:
             approver: Any
             approval_chat_id = _approval_prompt_chat_id(params)
             policy_path = approval.get("policyPath")
+            raw_exec_policy = approval.get("execPolicy") or (
+                exec_sandbox.get("policy") if isinstance(exec_sandbox, dict) else None
+            )
+            initial_exec_policy: Literal["workspace", "full"] = (
+                "full" if raw_exec_policy == "full" else "workspace"
+            )
             # In-project file targets do not ask. Roots come from the host's
             # project fence (still sent when 「完整权限」 turns the OS sandbox
             # off). The exec sandbox list is the fallback for callers that
@@ -2485,6 +2634,7 @@ class Sidecar:
                     sandbox_enforced=bool(
                         isinstance(exec_sandbox, dict) and exec_sandbox.get("enabled")
                     ),
+                    exec_policy=initial_exec_policy,
                     auto_allow_tools=_AUTO_APPROVED_HOST_CONTROL_TOOLS,
                     path_base=path_base,
                 )
@@ -2526,6 +2676,12 @@ class Sidecar:
                 if isinstance(raw_net, list)
                 else []
             )
+            raw_policy_roots = approval.get("policyRoots")
+            digest_roots = (
+                [str(root) for root in raw_policy_roots if root]
+                if isinstance(raw_policy_roots, list)
+                else writable_roots
+            )
             policy_digest = (
                 approval.get("policyDigest")
                 if isinstance(approval.get("policyDigest"), str)
@@ -2535,7 +2691,7 @@ class Sidecar:
                     sandbox_enforced=bool(
                         isinstance(exec_sandbox, dict) and exec_sandbox.get("enabled")
                     ),
-                    writable_roots=writable_roots,
+                    writable_roots=digest_roots,
                     allowed_hosts=allowed_hosts,
                 )
             )

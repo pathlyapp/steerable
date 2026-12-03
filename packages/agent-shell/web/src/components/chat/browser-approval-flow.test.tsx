@@ -70,8 +70,9 @@ describe('browser approval on the web', () => {
     act(() => bridge.emit(NAVIGATE));
 
     expect(screen.getByTestId('approval-composer')).toBeTruthy();
-    expect(screen.getByText('Always allow Browser actions')).toBeTruthy();
     expect(screen.getByText(/Scrolling, reading, and screenshots do not need approval/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('approval-more-options'));
+    expect(screen.getByText('Always allow Browser actions')).toBeTruthy();
 
     fireEvent.click(screen.getByText('Allow Browser actions for this chat'));
     expect(bridge.decide).toHaveBeenCalledWith({

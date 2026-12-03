@@ -29,29 +29,31 @@ export function CliInstallSettingsPanel(props: {
   };
 
   return (
-    <div className="space-y-2 rounded-agent-md border border-agent-border bg-agent-card p-2.5" data-testid="cli-install-settings">
-      <p className="text-xs text-agent-muted-foreground">
-        {t('Install the command-line tool on your PATH so you can run it from a terminal.')}
-      </p>
-      <button
-        type="button"
-        data-testid="cli-install-button"
-        onClick={() => void onClick()}
-        disabled={running}
-        className="inline-flex items-center gap-1.5 rounded-agent-md bg-agent-primary px-3 py-1.5 text-xs font-medium text-agent-primary-foreground transition hover:bg-agent-primary/90 disabled:opacity-50"
-      >
-        {running ? (
-          <>
-            <LuLoader className="h-3.5 w-3.5 animate-spin" />
-            {t('Installing…')}
-          </>
-        ) : (
-          <>
-            <LuTerminal className="h-3.5 w-3.5" />
-            {t('Install command-line tool')}
-          </>
-        )}
-      </button>
+    <div className="space-y-3 border-t border-b border-agent-border/60 py-3.5" data-testid="cli-install-settings">
+      <div className="flex items-center justify-between gap-6">
+        <p className="text-xs leading-relaxed text-agent-muted-foreground">
+          {t('Install the command-line tool on your PATH so you can run it from a terminal.')}
+        </p>
+        <button
+          type="button"
+          data-testid="cli-install-button"
+          onClick={() => void onClick()}
+          disabled={running}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-agent-foreground px-3.5 text-xs font-medium text-agent-canvas transition hover:opacity-90 disabled:opacity-50"
+        >
+          {running ? (
+            <>
+              <LuLoader className="h-3.5 w-3.5 animate-spin" />
+              {t('Installing…')}
+            </>
+          ) : (
+            <>
+              <LuTerminal className="h-3.5 w-3.5" />
+              {t('Install command-line tool')}
+            </>
+          )}
+        </button>
+      </div>
       {message && (
         <p data-testid="cli-install-message" className="text-xs text-agent-foreground">
           {message}

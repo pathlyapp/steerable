@@ -8,13 +8,18 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getLocalFileDownload, openLocalPath } from '@/lib/local-api';
+import {
+  clearDeliverablePreviewersForTests,
+  registerDeliverablePreviewer,
+} from '@/lib/file-preview-registry';
+import { getLocalFileDownload, openLocalPath, revealLocalPath } from '@/lib/local-api';
 import { saveBase64AsFile } from '@/lib/download';
 import { TurnFilesCard } from './TurnFilesCard';
 import type { TurnFile } from './turn-files';
 
 vi.mock('@/lib/local-api', () => ({
   openLocalPath: vi.fn(async () => ({ success: true })),
+  revealLocalPath: vi.fn(async () => ({ success: true })),
   getLocalFileDownload: vi.fn(async () => ({
     fileName: '自我介绍.pptx',
     mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -28,13 +33,17 @@ vi.mock('@/lib/download', () => ({
 }));
 
 const openLocalPathMock = vi.mocked(openLocalPath);
+const revealLocalPathMock = vi.mocked(revealLocalPath);
 const getLocalFileDownloadMock = vi.mocked(getLocalFileDownload);
 const saveBase64AsFileMock = vi.mocked(saveBase64AsFile);
 
 afterEach(() => {
   cleanup();
+  clearDeliverablePreviewersForTests();
   openLocalPathMock.mockClear();
   openLocalPathMock.mockResolvedValue({ success: true });
+  revealLocalPathMock.mockClear();
+  revealLocalPathMock.mockResolvedValue({ success: true });
   getLocalFileDownloadMock.mockClear();
   saveBase64AsFileMock.mockClear();
 });
@@ -81,20 +90,20 @@ describe('TurnFilesCard', () => {
     expect(screen.getByText('Open with')).toBeTruthy();
     expect(document.querySelector('[data-deliverable-card]')).toBeTruthy();
 
-    // 中间修改文件卡片（默认折叠，点击 查看详情 展开）
-    expect(screen.getByText('Changed 1 files')).toBeTruthy();
-    expect(screen.getByText('View details')).toBeTruthy();
-    expect(document.querySelector('[data-edited-files-card]')).toBeTruthy();
+    // 有主交付物时，中间修改文件降级为单行轻折叠条（默认折叠，点击展开）
+    expect(screen.getByText('1 helper file change')).toBeTruthy();
+    expect(document.querySelector('[data-edited-files-card][data-compact="true"]')).toBeTruthy();
+    expect(screen.queryByText('Undo')).toBeNull();
     expect(screen.queryByText('review_work/build.mjs')).toBeNull();
 
-    // 点击 查看详情 展开文件列表
-    fireEvent.click(screen.getByText('View details'));
+    // 点击折叠条展开文件列表
+    fireEvent.click(screen.getByText('1 helper file change'));
     expect(screen.getAllByText('+110').length).toBeGreaterThan(0);
     expect(screen.getAllByText('-0').length).toBeGreaterThan(0);
     expect(screen.getByText('review_work/build.mjs')).toBeTruthy();
 
     // 再次点击折叠收起
-    fireEvent.click(screen.getByText('View details'));
+    fireEvent.click(screen.getByText('1 helper file change'));
     expect(screen.queryByText('review_work/build.mjs')).toBeNull();
   });
 
@@ -111,10 +120,10 @@ describe('TurnFilesCard', () => {
     expect(screen.getByText('公司介绍 12 页')).toBeTruthy();
     expect(screen.queryByText('Presentation · PPTX')).toBeNull();
     expect(document.querySelectorAll('[data-deliverable-card]')).toHaveLength(1);
-    expect(screen.getByText('Changed 1 files')).toBeTruthy();
+    expect(screen.getByText('1 helper file change')).toBeTruthy();
 
     // 展开查看 intermediate 文件
-    fireEvent.click(screen.getByText('View details'));
+    fireEvent.click(screen.getByText('1 helper file change'));
     expect(screen.getByText('proj/_预览_大事记页.png')).toBeTruthy();
   });
 
@@ -140,7 +149,7 @@ describe('TurnFilesCard', () => {
     expect(screen.getByText('10 页可编辑自我介绍')).toBeTruthy();
     expect(document.querySelectorAll('[data-deliverable-card]')).toHaveLength(1);
     expect(screen.queryByText('4432-自我介绍-预览.pdf')).toBeNull();
-    expect(screen.getByText('Changed 1 files')).toBeTruthy();
+    expect(screen.getByText('1 helper file change')).toBeTruthy();
   });
 
   it('点击 打开方式 按钮打开交付物文件', async () => {
@@ -236,5 +245,59 @@ describe('TurnFilesCard', () => {
 
     const button = screen.getByText('Download').closest('button') as HTMLButtonElement;
     expect(button.disabled).toBe(true);
+  });
+
+  it('T-WEB-03 注册应用内预览器后展示显式 Preview 主按钮，外部打开收纳至更多菜单', async () => {
+    const openPreview = vi.fn();
+    registerDeliverablePreviewer({
+      id: 'office',
+      canPreview: (p) => p.endsWith('.pptx'),
+      openPreview,
+    });
+
+    render(<TurnFilesCard files={[makeFile({ path: '/proj/杜甫介绍.pptx' })]} chatId="chat-ppt" />);
+
+    const previewBtn = screen.getByTestId('deliverable-preview');
+    expect(previewBtn.textContent).toContain('Preview');
+    expect(screen.queryByText('Open with')).toBeNull();
+
+    // 点击主按钮或文件名均打开应用内预览，不调系统 openLocalPath
+    fireEvent.click(previewBtn);
+    expect(openPreview).toHaveBeenCalledWith({
+      chatId: 'chat-ppt',
+      messageId: undefined,
+      filePath: '/proj/杜甫介绍.pptx',
+    });
+    expect(openLocalPathMock).not.toHaveBeenCalled();
+
+    // 点击更多菜单中的默认应用打开才调用 openLocalPath
+    fireEvent.click(screen.getByLabelText('More actions'));
+    fireEvent.click(screen.getByText('Open with default app'));
+    await waitFor(() => {
+      expect(openLocalPathMock).toHaveBeenCalledWith('/proj/杜甫介绍.pptx');
+      expect((screen.getByLabelText('More actions') as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    // 在文件夹中显示传完整文件路径调用 revealLocalPath，不再只打开父目录
+    fireEvent.click(screen.getByLabelText('More actions'));
+    fireEvent.click(screen.getByText('Show in folder'));
+    await waitFor(() => {
+      expect(revealLocalPathMock).toHaveBeenCalledWith('/proj/杜甫介绍.pptx');
+    });
+  });
+
+  it('T-WEB-04 纯代码回合无交付物时展示完整修改卡片且不渲染灰死 Undo 按钮', () => {
+    render(
+      <TurnFilesCard
+        files={[
+          makeFile({ path: '/proj/src/a.ts', kind: 'modified', additions: 12, deletions: 3 }),
+          makeFile({ path: '/proj/src/b.ts', kind: 'modified', additions: 5, deletions: 1 }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('Changed 2 files')).toBeTruthy();
+    expect(screen.getByText('View details')).toBeTruthy();
+    expect(screen.queryByText('Undo')).toBeNull();
   });
 });

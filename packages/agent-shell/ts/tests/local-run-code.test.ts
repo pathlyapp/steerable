@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expandFencePath, LocalExecutor } from '../src/local-executor.js';
 import { ToolRouter } from '../src/tool-router.js';
 
@@ -89,6 +92,70 @@ describe('LocalExecutor.runCode', () => {
     });
     expect(npm.success).toBe(false);
     expect(npm.error).toContain('非法 npm 包名');
+  });
+
+  it('预检只返回尚未安装的 npm 包', async () => {
+    const executor = new LocalExecutor();
+    const scratch = path.join(os.tmpdir(), 'agent-shell-code');
+    const pkgDir = path.join(scratch, 'node_modules', 'phase20-ready-pkg');
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ version: '1.2.3' }));
+    try {
+      const first = await executor.filterMissingSnippetPackages({
+        language: 'node',
+        npmPackages: ['phase20-ready-pkg', 'phase20-missing-pkg', 'phase20-ready-pkg@9.9.9'],
+      });
+      const second = await executor.filterMissingSnippetPackages({
+        language: 'node',
+        npmPackages: ['phase20-ready-pkg', 'phase20-missing-pkg'],
+      });
+      expect(first).toEqual({
+        valid: true,
+        missingPackages: ['phase20-missing-pkg', 'phase20-ready-pkg@9.9.9'],
+      });
+      expect(second).toEqual({
+        valid: true,
+        missingPackages: ['phase20-missing-pkg'],
+      });
+      const invalid = await executor.filterMissingSnippetPackages({
+        language: 'node',
+        npmPackages: ['not a package'],
+      });
+      expect(invalid.valid).toBe(false);
+    } finally {
+      fs.rmSync(pkgDir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!hasPython)('pipPackages 安装超时时返回明确包安装超时说明（不误报 GUI 启动超时）', async () => {
+    const executor = new LocalExecutor();
+    const seenCommands: string[] = [];
+    executor.setShellBackend({
+      run: async (spec) => {
+        const joined = [spec.file, ...spec.args].join(' ');
+        seenCommands.push(joined);
+        if (joined.includes(' venv ')) {
+          return { stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false };
+        }
+        return {
+          stdout: '',
+          stderr: '',
+          exitCode: -1,
+          timedOut: true,
+          truncated: false,
+        };
+      },
+    });
+    const res = await executor.runCode({
+      language: 'python',
+      code: 'import pptx',
+      pipPackages: ['python-pptx'],
+    });
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('Python 依赖安装超时');
+    expect(res.error).toContain('python-pptx');
+    expect(res.error).not.toContain('GUI app');
+    expect(seenCommands.length).toBeGreaterThan(0);
   });
 });
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LuLoaderCircle, LuChartBar, LuRefreshCw } from 'react-icons/lu';
+import { LuLoaderCircle, LuRefreshCw } from 'react-icons/lu';
 import { t } from '@/i18n';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
 
@@ -89,39 +89,32 @@ export function UsagePanel() {
   }, [fetchSummary, days]);
 
   return (
-    <div className="space-y-3">
-      <div className="bg-agent-muted/30 border border-agent-border/60 rounded-agent-md p-2.5 space-y-2">
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-semibold text-agent-foreground flex items-center gap-1.5">
-            <LuChartBar className="h-3.5 w-3.5 text-agent-muted-foreground" />
-            {t('Usage and cost')}
-          </h4>
-          <div className="flex items-center gap-1.5">
-            {WINDOW_OPTIONS.map((opt) => (
-              <button
-                key={opt.days}
-                type="button"
-                onClick={() => setDays(opt.days)}
-                className={`h-6 px-2 rounded-full text-[10px] font-medium transition-colors ${
-                  days === opt.days
-                    ? 'bg-agent-foreground text-agent-canvas'
-                    : 'bg-agent-canvas text-agent-muted-foreground border border-agent-border hover:bg-agent-muted/40'
-                }`}
-              >
-                {t('Last {days} days', { days: opt.days })}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => void fetchSummary(days)}
-              disabled={loading}
-              className="h-6 w-6 rounded-full border border-agent-border bg-agent-canvas text-agent-muted-foreground hover:bg-agent-muted/40 flex items-center justify-center"
-              title={t('Refresh')}
-            >
-              <LuRefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
+    <div className="space-y-3 border-t border-agent-border/60 pt-3">
+      <div className="flex items-center justify-end gap-1.5">
+        {WINDOW_OPTIONS.map((opt) => (
+          <button
+            key={opt.days}
+            type="button"
+            onClick={() => setDays(opt.days)}
+            className={`h-6 rounded-md px-2.5 text-xs font-medium transition-colors ${
+              days === opt.days
+                ? 'bg-agent-foreground text-agent-canvas'
+                : 'border border-agent-border bg-agent-canvas text-agent-muted-foreground hover:bg-agent-muted/40'
+            }`}
+          >
+            {t('Last {days} days', { days: opt.days })}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => void fetchSummary(days)}
+          disabled={loading}
+          className="flex h-6 w-6 items-center justify-center rounded-md border border-agent-border bg-agent-canvas text-agent-muted-foreground hover:bg-agent-muted/40"
+          title={t('Refresh')}
+        >
+          <LuRefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
 
         {loading && !summary ? (
           <div className="flex items-center gap-2 py-4 text-xs text-agent-muted-foreground">
@@ -199,7 +192,6 @@ export function UsagePanel() {
             )}
           </>
         )}
-      </div>
 
       {error && (
         <div className="rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 p-2.5 text-xs text-agent-destructive">

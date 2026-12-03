@@ -55,6 +55,35 @@ describe('LocalStore / LLM 设置', () => {
       .run('not-json');
     expect(await store.getLlmSettings()).toBeNull();
   });
+
+  it('启动时把官方 DeepSeek 已下线的 deepseek-chat 迁到当前默认模型并保留 key', async () => {
+    const { store } = await createTestStore();
+    await store.setLlmSettings({
+      provider: 'openai-compat',
+      vendorId: 'deepseek',
+      model: 'deepseek-chat',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'sk-keep-me',
+    });
+    await store.initialize();
+    expect(await store.getLlmSettings()).toMatchObject({
+      provider: 'openai-compat',
+      vendorId: 'deepseek',
+      model: DEFAULT_LLM_SETTINGS.model,
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'sk-keep-me',
+    });
+
+    await store.setLlmSettings({
+      provider: 'openai-compat',
+      vendorId: 'openrouter',
+      model: 'deepseek-chat',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-or',
+    });
+    await store.initialize();
+    expect((await store.getLlmSettings())?.model).toBe('deepseek-chat');
+  });
 });
 
 describe('LocalStore / 遥测设置', () => {

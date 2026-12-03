@@ -53,7 +53,7 @@ const FALLBACK_PROVIDERS: ProviderChoice[] = [
     label: 'DeepSeek',
     apiBaseUrl: 'https://api.deepseek.com',
     wireKind: 'openai_compat',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
     envVars: ['DEEPSEEK_API_KEY'],
     featured: true,
     needsKey: true,

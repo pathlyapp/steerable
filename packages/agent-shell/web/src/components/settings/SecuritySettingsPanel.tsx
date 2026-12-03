@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LuLoaderCircle, LuShieldCheck } from 'react-icons/lu';
+import { LuLoaderCircle } from 'react-icons/lu';
 import { t } from '@/i18n';
 import { hasHostBridge } from '@/lib/host-bridge';
 import {
@@ -7,22 +7,17 @@ import {
   type EgressPosture,
   type SidecarSandboxPosture,
 } from '@/lib/local-api';
+import { SettingRow, SettingStatusBadge } from './primitives';
 
 /**
  * SecuritySettingsPanel — W4-3 layer-1（sidecar 进程沙箱）态势的持久披露。
  *
- * sidecar 进程持有服务商 API 密钥并接收不可信工具输出。收容失败时主进程
- * 拒绝启动（不是裸跑），态势记在 supervisor / lastSpawnRefusal 上
- * （GET /api/v2/sidecar/sandbox-posture）。手动关闭（sandbox:false /
- * STEERABLE_SIDECAR_SANDBOX=0）中性展示；收容失败告知「无法收容、已拒绝启动」。
- * layer-3（每次命令的沙箱）披露在工具卡片，不在此重复。
- *
- * 数据自管理：挂载拉一次，走 local-backend REST，无专用 IPC channel。
+ * 采用 Codex 式细分割线行与直观状态徽标，同时完整保留诚实告知语义：
+ * 收容失败明确披露「无法收容、已拒绝启动」，部分强制明确标注「partial」。
  */
 
 type PostureReason = SidecarSandboxPosture['reason'];
 
-/** 收容失败、已拒绝启动（告警行首句）。 */
 const REFUSED_REASON_TEXT: Partial<Record<PostureReason, string>> = {
   platform_unsupported: 'No process sandbox backend is available on this platform',
   seatbelt_missing: '/usr/bin/sandbox-exec not found',
@@ -31,7 +26,6 @@ const REFUSED_REASON_TEXT: Partial<Record<PostureReason, string>> = {
   helper_missing: 'win-spawn-helper.exe not found',
 };
 
-/** 手动关闭原因的中文说明（中性行，不告警）。 */
 const OPT_OUT_REASON_TEXT: Partial<Record<PostureReason, string>> = {
   disabled_by_option: 'Turned off with sandbox: false',
   disabled_by_env: 'Turned off with STEERABLE_SIDECAR_SANDBOX=0',
@@ -75,30 +69,41 @@ function activeBody(backend: SidecarSandboxPosture['backend']): string {
   }
 }
 
-/** 出网管控态势行（W-egress-posture）：退回分支此前只有主进程日志可见。 */
 function EgressPostureRow({ egress }: { egress: EgressPosture }) {
   if (egress.mode === 'per-host-proxy') {
     return (
-      <p className="text-[11px] text-agent-muted-foreground">
-        {t(
+      <SettingRow
+        title={t('Outbound network control')}
+        badge={<SettingStatusBadge tone="success">{t('Active')}</SettingStatusBadge>}
+        description={t(
           'Egress control: the per-host allowlist proxy is active. Requests outside the allowlist ask you to allow them one by one (valid for this session only).',
         )}
-      </p>
+      />
     );
   }
   if (egress.mode === 'disabled') {
     return (
-      <p className="text-[11px] text-agent-muted-foreground">
-        {t('Egress control: off{reason}.', { reason: egress.reason ? ` — ${egress.reason}` : '' })}
-      </p>
+      <SettingRow
+        title={t('Outbound network control')}
+        badge={<SettingStatusBadge tone="neutral">{t('Off')}</SettingStatusBadge>}
+        description={t('Egress control: off{reason}.', {
+          reason: egress.reason ? ` — ${egress.reason}` : '',
+        })}
+      />
     );
   }
   return (
-    <p className="text-[11px] text-amber-600 dark:text-amber-400">
-      {t('Egress control: fell back to port level (coarser control){reason}.', {
-        reason: egress.reason ? ` — ${egress.reason}` : '',
-      })}
-    </p>
+    <SettingRow
+      title={t('Outbound network control')}
+      badge={<SettingStatusBadge tone="warning">{t('Fallback')}</SettingStatusBadge>}
+      description={
+        <span className="text-amber-600 dark:text-amber-400">
+          {t('Egress control: fell back to port level (coarser control){reason}.', {
+            reason: egress.reason ? ` — ${egress.reason}` : '',
+          })}
+        </span>
+      }
+    />
   );
 }
 
@@ -118,7 +123,6 @@ export function SecuritySettingsPanel() {
       setEgress(res.egress ?? null);
       if (!res.posture) setUnavailable(t('Could not read sandbox status'));
     } catch {
-      // 503 = sidecar 未就绪且没有收容失败记录。
       setPosture(null);
       setEgress(null);
       setUnavailable(t('Sidecar not ready — could not read sandbox status'));
@@ -134,57 +138,74 @@ export function SecuritySettingsPanel() {
   const refusedReason = posture ? REFUSED_REASON_TEXT[posture.reason] : undefined;
   const optOutReason = posture ? OPT_OUT_REASON_TEXT[posture.reason] : undefined;
 
-  return (
-    <div className="bg-agent-muted/30 border border-agent-border/60 rounded-agent-md p-2.5 space-y-2">
-      <h4 className="text-xs font-semibold text-agent-foreground flex items-center gap-1.5">
-        <LuShieldCheck className="h-3.5 w-3.5 text-agent-muted-foreground" />
-        {t('Sidecar process sandbox')}
-      </h4>
+  if (!hasHostBridge()) {
+    return (
+      <p className="py-2 text-xs text-agent-muted-foreground">
+        {t('Open this in the desktop app')}
+      </p>
+    );
+  }
 
-      {!hasHostBridge() ? (
-        <p className="text-[11px] text-agent-muted-foreground">{t('Open this in the desktop app')}</p>
-      ) : loading ? (
-        <div className="flex items-center gap-2 py-2 text-xs text-agent-muted-foreground">
-          <LuLoaderCircle className="h-3.5 w-3.5 animate-spin" />
-          {t('Loading sandbox status...')}
-        </div>
-      ) : unavailable ? (
-        <p className="text-[11px] text-agent-muted-foreground">{unavailable}</p>
-      ) : posture && refusedReason ? (
-        <div className="rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 p-2.5 text-xs text-agent-destructive space-y-1.5">
-          <p className="font-medium">
-            {t('Cannot contain the process, so startup was refused — {reason}.', {
-              reason: t(refusedReason),
-            })}
-          </p>
-          <p>
-            {t(
-              'The sidecar process that holds the provider API keys did not start, so it is not running without isolation either.',
-            )}{' '}
-            {t('The only way to run it unsandboxed is to set STEERABLE_SIDECAR_SANDBOX=0 explicitly.')}
-          </p>
-          <p>
-            {t(
-              'For isolation, install the containment backend for your platform (macOS Seatbelt, Linux bwrap/Landlock, Windows win-spawn-helper), or run this app in a container.',
-            )}
-          </p>
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 py-2 text-xs text-agent-muted-foreground">
+        <LuLoaderCircle className="h-3.5 w-3.5 animate-spin" />
+        {t('Loading sandbox status...')}
+      </div>
+    );
+  }
+
+  if (unavailable) {
+    return <p className="py-2 text-xs text-agent-muted-foreground">{unavailable}</p>;
+  }
+
+  return (
+    <div className="divide-y divide-agent-border/60 border-t border-b border-agent-border/60">
+      {posture && refusedReason ? (
+        <div className="py-3.5">
+          <div className="space-y-1.5 rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 p-3 text-xs text-agent-destructive">
+            <p className="font-medium">
+              {t('Cannot contain the process, so startup was refused — {reason}.', {
+                reason: t(refusedReason),
+              })}
+            </p>
+            <p>
+              {t(
+                'The sidecar process that holds the provider API keys did not start, so it is not running without isolation either.',
+              )}{' '}
+              {t(
+                'The only way to run it unsandboxed is to set STEERABLE_SIDECAR_SANDBOX=0 explicitly.',
+              )}
+            </p>
+            <p>
+              {t(
+                'For isolation, install the containment backend for your platform (macOS Seatbelt, Linux bwrap/Landlock, Windows win-spawn-helper), or run this app in a container.',
+              )}
+            </p>
+          </div>
         </div>
       ) : posture && optOutReason ? (
-        <div className="rounded-agent-md border border-agent-border/60 bg-agent-canvas p-2.5 text-xs text-agent-muted-foreground space-y-1.5">
-          <p className="font-medium text-agent-foreground">
-            {t('Turned off manually — {reason}.', { reason: t(optOutReason) })}
-          </p>
-          <p>
-            {t(
-              'The sidecar process (which holds the provider API keys) runs without OS isolation. To restore it, remove the setting and restart the app.',
-            )}
-          </p>
-        </div>
+        <SettingRow
+          align="start"
+          title={t('Turned off manually — {reason}.', { reason: t(optOutReason) })}
+          badge={<SettingStatusBadge tone="neutral">{t('Off')}</SettingStatusBadge>}
+          description={t(
+            'The sidecar process (which holds the provider API keys) runs without OS isolation. To restore it, remove the setting and restart the app.',
+          )}
+        />
       ) : posture ? (
-        <div className="rounded-agent-md border border-agent-border/60 bg-agent-canvas p-2.5 text-xs text-agent-muted-foreground space-y-1.5">
-          <p className="font-medium text-agent-foreground">{activeHeadline(posture.backend)}</p>
-          <p>{activeBody(posture.backend)}</p>
-        </div>
+        <SettingRow
+          align="start"
+          title={activeHeadline(posture.backend)}
+          badge={
+            posture.backend === 'none' ? (
+              <SettingStatusBadge tone="neutral">{t('Off')}</SettingStatusBadge>
+            ) : (
+              <SettingStatusBadge tone="success">{t('Active')}</SettingStatusBadge>
+            )
+          }
+          description={activeBody(posture.backend)}
+        />
       ) : null}
 
       {egress && <EgressPostureRow egress={egress} />}

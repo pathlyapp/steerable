@@ -1,8 +1,16 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ToolsFlow } from './ExecutedActionsCard';
+import { configureI18n, registerLocale, resetI18nForTests } from '@/i18n/runtime';
+import * as localApi from '@/lib/local-api';
+import { ExecutedActionsCard, ToolsFlow } from './ExecutedActionsCard';
+import { clearLocalImageCacheForTests } from './rich-tool-views';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetI18nForTests();
+  clearLocalImageCacheForTests();
+  vi.restoreAllMocks();
+});
 
 describe('ToolsFlow / declared view', () => {
   it('用声明的标题，不用参数名里先出现的 path', () => {
@@ -52,7 +60,7 @@ describe('ToolsFlow / declared view', () => {
       />,
     );
     const row = screen.getByText('Allowed for this chat').parentElement?.textContent ?? '';
-    expect(row.indexOf('0.1s')).toBeGreaterThan(row.indexOf('已完成'));
+    expect(row.indexOf('0.1s')).toBeGreaterThan(row.indexOf('Completed'));
     expect(row.indexOf('Allowed for this chat')).toBeGreaterThan(row.indexOf('0.1s'));
   });
 
@@ -178,7 +186,7 @@ describe('ToolsFlow / declared view', () => {
 
 describe('ToolsFlow / todo_write', () => {
   it('keeps the compact tool row in the turn process, not a checklist', () => {
-    render(
+    const { container } = render(
       <ToolsFlow
         actions={[
           {
@@ -195,8 +203,9 @@ describe('ToolsFlow / todo_write', () => {
       />,
     );
 
-    expect(screen.getByText('todo_write')).toBeTruthy();
-    expect(screen.getByText('已完成')).toBeTruthy();
+    expect(screen.getByText('Updated plan · 1/2 done')).toBeTruthy();
+    expect(screen.getByText('写补丁')).toBeTruthy();
+    expect(container.querySelector('.text-emerald-700')).toBeTruthy();
     expect(screen.queryByTestId('todo-write-card')).toBeNull();
     expect(screen.queryByTestId('todo-item-a')).toBeNull();
     expect(screen.queryByText('调研仓库')).toBeNull();
@@ -224,7 +233,7 @@ describe('ToolsFlow / delegate_subagent', () => {
 
     expect(screen.getByText('Delegate · 调研员')).toBeTruthy();
     expect(screen.getByText('调研 PDF 方案并给出带 URL 的结论')).toBeTruthy();
-    expect(screen.getByText('执行中')).toBeTruthy();
+    expect(screen.getByText('Running')).toBeTruthy();
     expect(screen.queryByText('delegate_subagent')).toBeNull();
     const dot = container.querySelector('[data-agent-color-dot]') as HTMLElement | null;
     expect(dot?.style.backgroundColor).toBe('#2563eb');
@@ -243,7 +252,7 @@ describe('ToolsFlow / delegate_subagent', () => {
       />,
     );
     expect(screen.getByText('Delegate · Explore')).toBeTruthy();
-    expect(screen.getByText('已完成')).toBeTruthy();
+    expect(screen.getByText('Completed')).toBeTruthy();
   });
 });
 
@@ -262,7 +271,7 @@ describe('ToolsFlow / task_run', () => {
     );
     expect(screen.getByText('Background task')).toBeTruthy();
     expect(screen.getByText('写一份今晚的时间块安排，落成文件')).toBeTruthy();
-    expect(screen.getByText('已完成')).toBeTruthy();
+    expect(screen.getByText('Completed')).toBeTruthy();
     expect(screen.queryByText('task_run')).toBeNull();
   });
 
@@ -386,9 +395,9 @@ describe('ToolsFlow / 后台任务跳转', () => {
       chatId: 'chat-1',
       title: '写一份今晚的时间块安排',
     });
-    expect(screen.queryByText('输入')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '展开详情' }));
-    expect(screen.getByText('输入')).toBeTruthy();
+    expect(screen.queryByText('Input')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
+    expect(screen.getByText('Input')).toBeTruthy();
     expect(onInspectTask).toHaveBeenCalledTimes(1);
   });
 
@@ -538,5 +547,324 @@ describe('ToolsFlow / agent_* 多智能体编排六件套', () => {
 
     expect(screen.getByText('agent_spawn')).toBeTruthy();
     expect(screen.getByText('agent_wait')).toBeTruthy();
+  });
+});
+
+describe('ToolsFlow / 12th & 13th iteration UX, ghost process tree & rich artifact views', () => {
+  it('maps shell commands to semantic verbs (Ran / Listed files in), collapses repeated sandbox pills in standalone mode, and keeps unsandboxed warning', () => {
+    const longCmd =
+      'for d in /workspace/alpha /workspace/beta /workspace/gamma; do ls -la "$d" 2>&1 | head -40; done';
+    const { container } = render(
+      <ToolsFlow
+        actions={[
+          {
+            tool: 'local_exec_shell',
+            sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+            view: { card: 'terminal', kind: 'execute', title: 'for d in …', declared: true },
+            arguments: { command: longCmd },
+            result: { success: true, output: 'ok' },
+            durationMs: 110,
+          },
+          {
+            tool: 'local_exec_shell',
+            sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+            view: { card: 'terminal', kind: 'execute', title: 'ls -la', declared: true },
+            arguments: { command: 'ls -la' },
+            result: { success: true, output: 'ok' },
+            durationMs: 40,
+          },
+          {
+            tool: 'local_exec_shell',
+            sandbox: { backend: 'none', enforcement: 'none' },
+            arguments: { command: 'uname -a' },
+            result: { success: true, output: 'Darwin' },
+          },
+          {
+            tool: 'local_read_file',
+            view: { card: 'read', kind: 'read', title: 'src/app.ts', declared: true },
+            arguments: { path: 'src/app.ts', startLine: 1, endLine: 30 },
+            result: { success: true, output: 'export {}' },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getAllByText('Ran')).toHaveLength(2);
+    expect(screen.getByText('Listed files in')).toBeTruthy();
+    expect(screen.getByText('Read')).toBeTruthy();
+    expect(screen.queryByText('local_exec_shell')).toBeNull();
+    expect(screen.getByText(longCmd)).toBeTruthy();
+    expect(screen.getByText(longCmd).getAttribute('title')).toBe(longCmd);
+    expect(screen.getByText('src/app.ts:L1-30')).toBeTruthy();
+    expect(container.querySelectorAll('[data-sandbox-pill="partial"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-sandbox-pill="none"]')).toHaveLength(1);
+    expect(container.querySelector('.space-y-px')).toBeNull();
+  });
+
+  it('T-GRP-01..02 & T-OUT-01 renders compact ghost timeline with L1 tool-group fold, quiet fast calls, slow duration, and 5+5 middle truncation', () => {
+    const thirtyLines = Array.from({ length: 30 }, (_, i) => `row-${i + 1}`).join('\n');
+    const { container } = render(
+      <ToolsFlow
+        compact
+        actions={[
+          {
+            tool: 'local_read_file',
+            sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+            arguments: { path: 'package.json' },
+            result: { success: true, output: '{}' },
+            durationMs: 80,
+          },
+          {
+            tool: 'local_read_file',
+            sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+            arguments: { path: 'tsconfig.json' },
+            result: { success: true, output: '{}' },
+            durationMs: 70,
+          },
+          {
+            tool: 'local_exec_shell',
+            sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+            arguments: { command: 'curl -I https://example.com', cwd: '/proj' },
+            result: { success: true, stdout: thirtyLines, exitCode: 0 },
+            durationMs: 6200,
+          },
+        ]}
+      />,
+    );
+
+    // Compact timeline folds routine calls into a single L1 button and hides routine partial sandbox pills
+    const groupBtn = screen.getByTestId('tool-group-fold');
+    expect(groupBtn.textContent).toBe('Explored files · ran 1 command');
+    expect(container.querySelectorAll('[data-sandbox-pill="partial"]')).toHaveLength(0);
+
+    fireEvent.click(groupBtn);
+    expect(screen.getByText('package.json, tsconfig.json')).toBeTruthy();
+    expect(screen.queryByText('0.1s')).toBeNull();
+    expect(screen.getByText('6.2s')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('curl -I https://example.com'));
+    expect(screen.getByText(/cwd: \/proj · seatbelt \(partial\)/)).toBeTruthy();
+    expect(screen.getByText(/row-1/)).toBeTruthy();
+    expect(screen.getByText(/row-30/)).toBeTruthy();
+    expect(screen.queryByText(/row-15/)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('expand-middle-lines'));
+    expect(screen.getByText(/row-15/)).toBeTruthy();
+  });
+
+  it('T-RICH-01..05 renders view_image thumbnail + crop box, truncated-JSON diff recovery (+N -M), SKILL badge, web sources, and todo checklist', async () => {
+    const resolveSpy = vi
+      .spyOn(localApi, 'resolveLocalPaths')
+      .mockResolvedValue({
+        resolved: [{ candidate: 'chart.png', path: '/proj/chart.png', isDirectory: false }],
+      });
+    const downloadSpy = vi
+      .spyOn(localApi, 'getLocalFileDownload')
+      .mockResolvedValue({
+        fileName: 'chart.png',
+        mime: 'image/png',
+        size: 128,
+        base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      });
+
+    render(
+      <ToolsFlow
+        compact
+        chatId="chat-rich"
+        actions={[
+          {
+            tool: 'view_image',
+            arguments: { path: 'chart.png', region: { x: 100, y: 50, w: 400, h: 300 } },
+            result: { success: true, data: { originalWidth: 1000, originalHeight: 800 } },
+          },
+          {
+            tool: 'local_read_file',
+            arguments: { path: '/Users/demo/.steer/skills/ppt-master/SKILL.md' },
+            result: { success: true },
+          },
+          {
+            tool: 'local_edit_file',
+            arguments: {
+              path: 'src/app.ts',
+              edits: [{ oldText: 'const a = 1;', newText: 'const a = 2;\nconst b = 3;' }],
+            },
+            result: '{"success":true,"data":{"diff":"--- a/src/app.ts\\n…',
+          },
+          {
+            tool: 'web_search',
+            arguments: { query: '专项扣除' },
+            result: {
+              success: true,
+              data: {
+                result_count: 1,
+                results: [{ title: '国务院通知', url: 'https://www.gov.cn/1', snippet: '摘要' }],
+              },
+            },
+          },
+          {
+            tool: 'todo_write',
+            arguments: {
+              todos: [
+                { id: '1', content: '扫描文件', status: 'completed' },
+                { id: '2', content: '生成图表', status: 'in_progress' },
+              ],
+            },
+            result: { success: true },
+          },
+        ]}
+      />,
+    );
+
+    // High-value items appear directly at L1 without secondary folding
+    expect(screen.queryByTestId('tool-group-fold')).toBeNull();
+    expect(screen.getByText('Viewed image')).toBeTruthy();
+    expect(screen.getByText('1000×800 · cropped')).toBeTruthy();
+    expect(screen.getByText('Used skill')).toBeTruthy();
+    expect(screen.getByText('ppt-master')).toBeTruthy();
+    expect(screen.getByText('Edited')).toBeTruthy();
+    expect(screen.getByTestId('diff-stats').textContent).toBe('+2-1');
+    expect(screen.getByText('Searched the web')).toBeTruthy();
+    expect(screen.getByText('1 results')).toBeTruthy();
+    expect(screen.getByText('Updated plan · 1/2 done')).toBeTruthy();
+
+    await waitFor(() => expect(screen.getByTestId('tool-image-thumb')).toBeTruthy());
+    expect(screen.getByTestId('tool-image-inline-preview')).toBeTruthy();
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+
+    // Clicking the inline thumbnail directly expands the full preview with crop box & Open image
+    fireEvent.click(screen.getByTestId('tool-image-inline-preview'));
+    expect(screen.getByTestId('image-crop-box')).toBeTruthy();
+    expect(screen.getByText('Open image')).toBeTruthy();
+    // Cached: expanding does not trigger a duplicate download
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('src/app.ts'));
+    expect(screen.getByText('const b = 3;')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('"专项扣除"'));
+    expect(screen.getByTestId('web-search-results').textContent).toContain('国务院通知');
+
+    fireEvent.click(screen.getByText('生成图表'));
+    expect(screen.getByTestId('todo-checklist').textContent).toContain('扫描文件');
+  });
+
+  it('renders clean terminal command, plain-text stdout/stderr, non-zero exit code, max-h-60 scroll cap, and copy buttons', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(
+      <ExecutedActionsCard
+        defaultExpanded
+        actions={[
+          {
+            tool: 'local_exec_shell',
+            sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+            arguments: { command: 'pytest tests/test_parser.py -q', cwd: '/workspace/demo' },
+            result: {
+              success: false,
+              _sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+              exitCode: 127,
+              stdout: 'collecting ...',
+              stderr: 'pytest: command not found',
+            },
+            durationMs: 80,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('$ pytest tests/test_parser.py -q')).toBeTruthy();
+    expect(screen.getByText(/cwd: \/workspace\/demo/)).toBeTruthy();
+    expect(screen.getByText('Exit code 127')).toBeTruthy();
+    const outPre = screen.getByText('collecting ...');
+    expect(outPre.className).toMatch(/max-h-60/);
+    expect(screen.getByText('pytest: command not found')).toBeTruthy();
+    expect(screen.queryByText(/_sandbox/)).toBeNull();
+    expect(screen.queryByText(/"success"/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }));
+    expect(writeText).toHaveBeenCalledWith('pytest tests/test_parser.py -q');
+    expect(screen.getByText('Copied')).toBeTruthy();
+  });
+
+  it('T-I18N-10 switches cleanly between English source copy and Chinese catalog without residual mixed strings', () => {
+    registerLocale('zh', {
+      'Listed files in': '列出目录',
+      'Sandboxed · partial': '沙箱·部分',
+      Completed: '已完成',
+      Failed: '失败',
+      Output: '输出',
+      'Copy command': '复制命令',
+      'Copy output': '复制输出',
+      'Exit code {code}': '退出码 {code}',
+    });
+    configureI18n({ locales: ['en', 'zh'], defaultLocale: 'zh', systemLocale: null, storage: null });
+
+    const { container } = render(
+      <ToolsFlow
+        defaultExpanded
+        actions={[
+          {
+            tool: 'local_exec_shell',
+            sandbox: { backend: 'seatbelt', enforcement: 'partial' },
+            arguments: { command: 'ls -la' },
+            result: { success: false, exitCode: 1, output: 'denied' },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('列出目录')).toBeTruthy();
+    expect(screen.getByText('沙箱·部分')).toBeTruthy();
+    expect(screen.getByText('失败')).toBeTruthy();
+    expect(screen.getByText('退出码 1')).toBeTruthy();
+    expect(screen.getByText('复制命令')).toBeTruthy();
+    expect(container.textContent).not.toContain('local_exec_shell');
+  });
+
+  it('shows pipPackages badge on local_run_snippet and renders error details on failed local_write_file', () => {
+    render(
+      <ExecutedActionsCard
+        defaultExpanded
+        actions={[
+          {
+            tool: 'local_run_snippet',
+            arguments: {
+              language: 'python',
+              code: 'import pptx\nprint("ok")',
+              pipPackages: ['python-pptx'],
+            },
+          },
+          {
+            tool: 'local_write_file',
+            arguments: {
+              _steerable_invalid_arguments: {
+                truncated: true,
+                finishReason: 'length',
+                rawLength: 28400,
+                targetHint: 'slides/dufu.py',
+              },
+            },
+            result: {
+              success: false,
+              error: 'tool_arguments_truncated',
+              data: {
+                message:
+                  "Tool call 'local_write_file' (target: 'slides/dufu.py') arguments were cut off mid-JSON because this response reached the model's max_tokens output limit.",
+              },
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('snippet-packages-badge').textContent).toBe('+python-pptx');
+    expect(screen.getByText(/deps: python-pptx/)).toBeTruthy();
+    expect(screen.getAllByText('slides/dufu.py').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/cut off mid-JSON/)).toBeTruthy();
   });
 });

@@ -12,12 +12,19 @@ import {
   LuTriangleAlert,
 } from 'react-icons/lu';
 import type { ChatMessage } from '@steerable/agent-protocol';
-import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
+import type { LocalChat, LocalChatAgent, SavedMemoryNotice } from '@/lib/local-api';
 import { t } from '@/i18n';
+import { CurrentMessageIdContext } from '@/lib/chat-mode-store';
 import { Markdown } from './Markdown';
+import { MemorySaveNoticeBar } from './MemorySaveNoticeBar';
 import { ExecutedActionsCard, type ExecutedAction } from './ExecutedActionsCard';
 import type { ChildInfo } from './OrchestrationChildrenCard';
-import { collectTurnParticipants, extractMentionedAgentIds } from './executed-actions-model';
+import {
+  collectTurnParticipants,
+  extractMentionedAgentIds,
+  filterRedundantPresentFiles,
+  shouldShowTurnAgentBadges,
+} from './executed-actions-model';
 import type { InspectTaskInput } from './executed-actions-model';
 import { StreamingStatus } from './StreamingStatus';
 import { classifyErrorMessage } from '@steerable/agent-protocol';
@@ -31,7 +38,7 @@ import { TurnProcessGroup } from './TurnProcessGroup';
 import { TurnFilesCard } from './TurnFilesCard';
 import type { TurnFile } from './turn-files';
 import type { TurnUsage } from './turn-usage';
-import { stripNextStepsTags } from './next-steps-tags';
+import { omitNextStepsBlocks, stripNextStepsTags } from './next-steps-tags';
 import {
   formatTokenSpeed,
   llmRequestElapsedMs,
@@ -169,6 +176,17 @@ interface AssistantMessageProps {
   /** R7：子代理面板的「继续」/「停止」。 */
   onContinueChild?: (childId: string, recordId: string) => void;
   onStopChild?: (childId: string) => void;
+  /**
+   * True when follow-up suggestion chips are rendered below this message
+   * (or while streaming the tail turn), omitting `[next_steps]...[/next_steps]`
+   * from inline Markdown so suggestions are not shown twice.
+   */
+  hideInlineNextSteps?: boolean;
+  /** Open the Memory settings tab pre-focused on a saved memory's scope/workspace. */
+  onOpenMemorySettings?: (target: {
+    scope: 'user' | 'workspace' | 'tenant';
+    scopeId: string;
+  }) => void;
 }
 
 function agentInitial(name: string): string {
@@ -344,6 +362,36 @@ function readPersistedAgentId(message: ChatMessage): string | undefined {
   }
 }
 
+export function readSavedMemories(message: ChatMessage): SavedMemoryNotice[] {
+  const raw = (message as { messageMetadata?: unknown }).messageMetadata;
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as { savedMemories?: unknown };
+    if (!Array.isArray(parsed.savedMemories)) return [];
+    const out: SavedMemoryNotice[] = [];
+    for (const item of parsed.savedMemories) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.refinementId !== 'string' || !rec.refinementId) continue;
+      const scope =
+        rec.scope === 'workspace' || rec.scope === 'tenant' ? rec.scope : 'user';
+      const scopeId = typeof rec.scopeId === 'string' ? rec.scopeId : 'default';
+      out.push({
+        refinementId: rec.refinementId,
+        scope,
+        scopeId,
+        ...(typeof rec.summary === 'string' && rec.summary
+          ? { summary: rec.summary }
+          : {}),
+        ...(rec.withdrawn === true ? { withdrawn: true } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function TurnErrorBubble({
   failure,
   completedSteps,
@@ -486,16 +534,25 @@ export function AssistantMessage({
   onInspectTask,
   onContinueChild,
   onStopChild,
+  hideInlineNextSteps = false,
+  onOpenMemorySettings,
 }: AssistantMessageProps) {
   const content = message.content || '';
+  const savedMemories = readSavedMemories(message);
   const failure = readTurnFailure(message, content);
   const stopped = !failure && readTurnStatus(message) === 'cancelled';
   const stoppedDuringRetry = stopped && readStoppedDuringRetry(message);
   const continued = readContinued(message);
   // live 错误文本（"[stream error] ..."）不当正文渲染；落库的失败回合可能
   // 留有部分正文，此时正文与错误气泡都展示。
-  const displayContent = failure?.contentIsError ? '' : content;
-  const { copied, copy } = useCopy(stripNextStepsTags(content));
+  const rawDisplayContent = failure?.contentIsError ? '' : content;
+  const displayContent = hideInlineNextSteps
+    ? omitNextStepsBlocks(rawDisplayContent)
+    : rawDisplayContent;
+  const copySource = hideInlineNextSteps
+    ? omitNextStepsBlocks(content)
+    : stripNextStepsTags(content);
+  const { copied, copy } = useCopy(copySource);
   const [regenerating, setRegenerating] = useState(false);
   const [regenerateError, setRegenerateError] = useState<string | null>(null);
   const persistedAgentId =
@@ -509,17 +566,39 @@ export function AssistantMessage({
   // while it's actively streaming and hasn't flushed agentId to the DB yet.
   const displayAgent = persistedAgent ?? (isStreaming ? currentAgent : null);
   const useTimeline = timeline !== undefined;
-  const blocks = timeline ?? [];
+  const rawBlocks = timeline ?? [];
+  const blocks: TurnBlock[] = hideInlineNextSteps
+    ? rawBlocks.flatMap<TurnBlock>((block) => {
+        if (block.type !== 'text') return [block];
+        const cleaned = omitNextStepsBlocks(block.content);
+        if (!cleaned.trim() && rawBlocks.length > 1) return [];
+        return [{ ...block, content: cleaned }];
+      })
+    : rawBlocks;
   const toolActions = [
     ...(executedActions ?? []),
     ...blocks.flatMap((block) => (block.type === 'tools' ? block.actions : [])),
   ];
+  const mentionedAgentIds = extractMentionedAgentIds(previousUser, agents);
   const participants = collectTurnParticipants(displayAgent, {
     agents,
     children: orchestrationChildren,
     actions: toolActions,
-    mentionedAgentIds: extractMentionedAgentIds(previousUser, agents),
+    mentionedAgentIds,
   });
+  const showTurnAgentBadges = shouldShowTurnAgentBadges({
+    participants,
+    currentAgent,
+    mentionedAgentIds,
+  });
+  const deliveredFilePaths =
+    !isStreaming && turnFiles && turnFiles.length > 0
+      ? new Set(turnFiles.map((file) => file.path))
+      : null;
+  const legacyVisibleActions =
+    executedActions && executedActions.length > 0
+      ? filterRedundantPresentFiles(executedActions, deliveredFilePaths)
+      : [];
   const now = useLiveNow(Boolean(isStreaming && llmSpeed?.live));
   const tokenSpeed = formatTokenSpeed(
     llmSpeed?.tokens ?? 0,
@@ -531,6 +610,7 @@ export function AssistantMessage({
     continued ? <ContinuedHereLine>{card}</ContinuedHereLine> : card;
 
   return (
+    <CurrentMessageIdContext.Provider value={message.id}>
     <motion.div
       className="group/message"
       data-message-role="assistant"
@@ -540,9 +620,13 @@ export function AssistantMessage({
       transition={{ duration: 0.25 }}
     >
       <div className="mx-auto w-full max-w-[var(--chat-input-box-width)] px-1">
-        {(participants.length > 0 || isPlanMode) && (
-          <div className="mb-1 flex min-h-4 items-center justify-between gap-2">
-            {participants.length > 0 ? (
+        {(showTurnAgentBadges || isPlanMode) && (
+          <div
+            className={`mb-1 flex min-h-4 items-center gap-2 ${
+              showTurnAgentBadges ? 'justify-between' : 'justify-start'
+            }`}
+          >
+            {showTurnAgentBadges && (
               <div
                 data-testid="turn-agent-badges"
                 className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
@@ -556,13 +640,11 @@ export function AssistantMessage({
                   />
                 ))}
               </div>
-            ) : (
-              <div />
             )}
             {isPlanMode && (
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 dark:border-amber-800/50 bg-amber-100/70 dark:bg-amber-900/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300 select-none">
-                <LuListChecks className="h-3.5 w-3.5" />
-                <span>{t('Plan mode (Plan)')}</span>
+                <LuListChecks className="h-3 w-3" />
+                <span>{t('Plan mode')}</span>
               </span>
             )}
           </div>
@@ -572,6 +654,7 @@ export function AssistantMessage({
           <TurnProcessGroup
             blocks={blocks}
             isStreaming={isStreaming}
+            turnFailed={Boolean(failure)}
             startedAtMs={startedAtMs}
             durationMs={durationMs}
             agents={agents}
@@ -582,6 +665,7 @@ export function AssistantMessage({
             turnUsage={turnUsage}
             onContinueChild={onContinueChild}
             onStopChild={onStopChild}
+            deliveredFilePaths={deliveredFilePaths}
             emptyFallback={
               failure ? (
                 wrapContinued(
@@ -648,9 +732,9 @@ export function AssistantMessage({
           </>
         ) : (
           <>
-            {executedActions && executedActions.length > 0 && (
+            {legacyVisibleActions.length > 0 && (
               <ExecutedActionsCard
-                actions={executedActions}
+                actions={legacyVisibleActions}
                 agents={agents}
                 chatId={chatId}
                 onInspectTask={onInspectTask}
@@ -710,7 +794,28 @@ export function AssistantMessage({
             <TurnFilesCard files={turnFiles} executedActions={executedActions} chatId={chatId} />
           </div>
         )}
-        <div className="mt-2 flex items-center gap-2 text-[11px] text-agent-muted-foreground/80">
+        {!isStreaming && savedMemories.length > 0 && (
+          <div className="mt-2 space-y-1" data-testid="assistant-saved-memories">
+            {savedMemories.map((mem) => (
+              <MemorySaveNoticeBar
+                key={mem.refinementId}
+                refinementId={mem.refinementId}
+                scope={mem.scope}
+                summary={mem.summary}
+                chatId={chatId ?? undefined}
+                messageId={message.id}
+                workspaceId={mem.scope === 'workspace' ? mem.scopeId : undefined}
+                initialWithdrawn={mem.withdrawn}
+                onEdit={
+                  onOpenMemorySettings
+                    ? () => onOpenMemorySettings({ scope: mem.scope, scopeId: mem.scopeId })
+                    : undefined
+                }
+              />
+            ))}
+          </div>
+        )}
+        <div className="mt-2 flex select-none items-center gap-2 text-[11px] text-agent-muted-foreground/80">
           <span>
             {message.createdAt
               ? getFriendlyDate(new Date(message.createdAt))
@@ -789,6 +894,7 @@ export function AssistantMessage({
         )}
       </div>
     </motion.div>
+    </CurrentMessageIdContext.Provider>
   );
 }
 

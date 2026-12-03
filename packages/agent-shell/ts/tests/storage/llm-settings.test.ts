@@ -7,6 +7,7 @@ import {
   OLLAMA_DEFAULTS,
   OPENAI_COMPAT_DEFAULTS,
   llmSettingsCarryExpiredBakedKey,
+  llmSettingsCarryRetiredDeepSeekModel,
   llmSettingsMatchOllamaDefaults,
   mergeLlmSettings,
   sanitizeCompatOverrides,
@@ -22,6 +23,37 @@ describe('factory defaults ship no baked-in apiKey', () => {
   it('neither DEFAULT_LLM_SETTINGS nor the OpenAI-compat preset carries a key', () => {
     expect(DEFAULT_LLM_SETTINGS.apiKey).toBeUndefined();
     expect(OPENAI_COMPAT_DEFAULTS.apiKey).toBeUndefined();
+    expect(DEFAULT_LLM_SETTINGS.model).toBe('deepseek-flash');
+  });
+});
+
+describe('llmSettingsCarryRetiredDeepSeekModel', () => {
+  it('matches retired deepseek-chat on official DeepSeek endpoint', () => {
+    expect(
+      llmSettingsCarryRetiredDeepSeekModel({
+        provider: 'openai-compat',
+        vendorId: 'deepseek',
+        model: 'deepseek-chat',
+        baseUrl: 'https://api.deepseek.com',
+      }),
+    ).toBe(true);
+    expect(
+      llmSettingsCarryRetiredDeepSeekModel({
+        provider: 'openai-compat',
+        model: 'deepseek-chat',
+      }),
+    ).toBe(true);
+  });
+
+  it('does not match active DeepSeek models or third-party gateways', () => {
+    expect(llmSettingsCarryRetiredDeepSeekModel(OPENAI_COMPAT_DEFAULTS)).toBe(false);
+    expect(
+      llmSettingsCarryRetiredDeepSeekModel({
+        provider: 'openai-compat',
+        model: 'deepseek-chat',
+        baseUrl: 'https://openrouter.ai/api/v1',
+      }),
+    ).toBe(false);
   });
 });
 

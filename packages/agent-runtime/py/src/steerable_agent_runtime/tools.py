@@ -29,6 +29,7 @@ from steerable_agent_harness.safety import CommandSafetyConfig, classify_shell_c
 from steerable_agent_protocol.generated import ToolCall, ToolResult
 
 from .errors import PolicyDeniedError, ToolDispatchError
+from .llm.tool_call_args import format_invalid_tool_arguments_error
 from .tool_presentation import builtin_presentation
 from .tool_schema import derive_schema
 
@@ -264,6 +265,17 @@ class ToolRouter:
                 terminal=False,
                 needsFollowup=True,
                 data={"unknownTool": call.name, "suggestions": suggestions},
+            )
+        invalid_args = format_invalid_tool_arguments_error(call.name, call.arguments)
+        if invalid_args is not None:
+            code, message = invalid_args
+            return ToolResult(
+                success=False,
+                error=f"{code}: {message}",
+                effect="none",
+                retryable=True,
+                terminal=False,
+                needsFollowup=True,
             )
         if tool.require_consent and not consent_granted:
             raise PolicyDeniedError(

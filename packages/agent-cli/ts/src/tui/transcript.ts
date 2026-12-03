@@ -1,3 +1,11 @@
+import {
+  classifyShellCommand,
+  extractFileChangePreview,
+  extractSkillInvocation,
+  isBenignSearchNoMatch,
+  parseJsonValue,
+  parseTerminalExecution,
+} from '@steerable/agent-protocol';
 import { applyChildEvent, childLines, type ChildEvent } from './children.js';
 import { cliText } from '../copy.js';
 
@@ -19,14 +27,48 @@ export function formatDuration(ms: number): string {
   return `${Math.round(ms / 1000)}s`;
 }
 
+const SHELL_TOOL_NAMES = new Set([
+  'local_exec_shell',
+  'bash',
+  'pwsh',
+  'shell',
+  'local_run_snippet',
+  'local_run_script',
+]);
+
+function extractShellCommandString(action: ToolAction): string {
+  const args = parseJsonValue(action.arguments);
+  if (args && typeof args === 'object' && !Array.isArray(args)) {
+    const cmd = (args as { command?: unknown; cmd?: unknown }).command ?? (args as { cmd?: unknown }).cmd;
+    if (typeof cmd === 'string' && cmd.trim()) return cmd.trim();
+  }
+  if (typeof action.view?.title === 'string' && action.view.title.trim()) {
+    return action.view.title.trim();
+  }
+  return '';
+}
+
+function isBenignSearch(action: ToolAction): boolean {
+  if (!SHELL_TOOL_NAMES.has(action.tool ?? '')) return false;
+  const cmd = extractShellCommandString(action);
+  if (!cmd) return false;
+  return isBenignSearchNoMatch(classifyShellCommand(cmd), parseTerminalExecution(action));
+}
+
 export function toolStatus(action: ToolAction): string {
   const settled = typeof action.durationMs === 'number' || typeof action.success === 'boolean' || action.error != null;
   if (!settled) return '…';
-  const failed = action.success === false || action.error != null;
+  const benignNoMatch = isBenignSearch(action);
+  const failed = !benignNoMatch && (action.success === false || action.error != null);
   if (!failed && askUserReplay(action)?.auto) return `✓ ${cliText('tui.toolAutoAnswer')}`;
   const mark = failed ? '✗' : '✓';
   const duration = typeof action.durationMs === 'number' ? formatDuration(action.durationMs) : '';
-  const base = duration ? `${mark} ${duration}` : mark;
+  const exitCode = failed && SHELL_TOOL_NAMES.has(action.tool ?? '')
+    ? parseTerminalExecution(action).exitCode
+    : null;
+  const exitTag = exitCode !== null && exitCode !== 0 ? `(exit ${exitCode})` : '';
+  const noMatchTag = benignNoMatch ? '无匹配' : '';
+  const base = [mark, duration, exitTag, noMatchTag].filter((part) => part.length > 0).join(' ');
   if (action.approval?.kind === 'allow_for_session' && action.approval.cached === true) {
     return `${base} ${cliText('tui.toolSessionAllow')}`;
   }
@@ -44,7 +86,138 @@ export function toolOutput(action: ToolAction): string {
   // A reopened chat only has the stored result object, which has no string field the generic extractor reads.
   const replay = askUserReplay(action);
   if (replay) return clip(replay.lines);
+  if (SHELL_TOOL_NAMES.has(action.tool ?? '')) {
+    const parsed = parseTerminalExecution(action);
+    const streams = [parsed.stdout, parsed.stderr, parsed.error]
+      .filter((chunk): chunk is string => typeof chunk === 'string' && chunk.trim().length > 0);
+    if (streams.length > 0) return clip(streams.join('\n'));
+  }
   return clip(textOf(action.result));
+}
+
+export interface FormattedTuiToolHeader {
+  label?: string;
+  args?: string;
+  meta?: string;
+  diff?: string;
+}
+
+function shortBaseName(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const idx = normalized.lastIndexOf('/');
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
+/**
+ * Shared Tier-1 semantic tool header + diff recovery for interactive TUI rows.
+ * Preserves canonical `name` on `TranscriptLine` while supplying friendly localized verbs.
+ */
+export function formatTuiToolHeader(action: ToolAction): FormattedTuiToolHeader {
+  const tool = typeof action.tool === 'string' ? action.tool : '';
+  const rawInput = { tool, arguments: action.arguments, result: action.result };
+
+  const skill = extractSkillInvocation(rawInput);
+  if (skill) {
+    return { label: '✦ 启用技能', args: skill.skillName };
+  }
+
+  if (tool === 'view_image') {
+    const args = parseJsonValue(action.arguments);
+    const p = args && typeof args === 'object' && !Array.isArray(args)
+      ? String((args as Record<string, unknown>).path ?? (args as Record<string, unknown>).file_path ?? '')
+      : '';
+    return { label: '查看图片', args: shortBaseName(p) || p };
+  }
+
+  if (tool === 'capture_display') {
+    const res = parseJsonValue(action.result);
+    const p = res && typeof res === 'object' && !Array.isArray(res)
+      ? String((res as Record<string, unknown>).path ?? '')
+      : '';
+    return { label: '截取屏幕', args: p ? shortBaseName(p) : '' };
+  }
+
+  const fileChange = extractFileChangePreview(rawInput);
+  if (fileChange) {
+    const hasStats = fileChange.addedLines > 0 || fileChange.removedLines > 0;
+    const meta = hasStats
+      ? `+${fileChange.addedLines} -${fileChange.removedLines}`
+      : fileChange.isWrite && fileChange.totalLines !== null
+        ? `${fileChange.totalLines} 行`
+        : undefined;
+    return {
+      label: fileChange.isWrite ? '新建文件' : '编辑',
+      args: fileChange.path,
+      meta,
+      diff: fileChange.diff ?? undefined,
+    };
+  }
+
+  if (tool === 'local_read_file' || tool === 'read_file') {
+    const args = parseJsonValue(action.arguments);
+    const p = args && typeof args === 'object' && !Array.isArray(args)
+      ? String((args as Record<string, unknown>).path ?? (args as Record<string, unknown>).file_path ?? '')
+      : '';
+    return { label: '读取', args: p };
+  }
+
+  if (tool === 'grep' || tool === 'glob') {
+    const args = parseJsonValue(action.arguments);
+    const q = args && typeof args === 'object' && !Array.isArray(args)
+      ? String((args as Record<string, unknown>).pattern ?? (args as Record<string, unknown>).query ?? '')
+      : '';
+    return { label: '搜索', args: q };
+  }
+
+  if (tool === 'web_search') {
+    const args = parseJsonValue(action.arguments);
+    const q = args && typeof args === 'object' && !Array.isArray(args)
+      ? String((args as Record<string, unknown>).query ?? (args as Record<string, unknown>).q ?? '')
+      : '';
+    return { label: '搜索网页', args: q };
+  }
+
+  if (tool === 'web_fetch') {
+    const args = parseJsonValue(action.arguments);
+    const u = args && typeof args === 'object' && !Array.isArray(args)
+      ? String((args as Record<string, unknown>).url ?? '')
+      : '';
+    return { label: '阅读网页', args: u };
+  }
+
+  if (tool === 'todo_write') {
+    const args = parseJsonValue(action.arguments);
+    const todos = args && typeof args === 'object' && !Array.isArray(args) && Array.isArray((args as { todos?: unknown }).todos)
+      ? ((args as { todos: Array<{ status?: unknown }> }).todos)
+      : [];
+    const done = todos.filter((item) => item?.status === 'completed').length;
+    return { label: '更新待办', args: todos.length > 0 ? `${done}/${todos.length} 已完成` : '' };
+  }
+
+  if (SHELL_TOOL_NAMES.has(tool) && !tool.startsWith('local_run_')) {
+    const cmd = extractShellCommandString(action);
+    if (cmd) {
+      const classified = classifyShellCommand(cmd);
+      if (classified.kind === 'list') {
+        return { label: '列出目录', args: classified.paths.join(', ') };
+      }
+      if (classified.kind === 'read') {
+        return { label: '读取', args: classified.files.join(', ') };
+      }
+      if (classified.kind === 'search') {
+        const target = classified.query
+          ? classified.path ? `${classified.query} (${classified.path})` : classified.query
+          : (classified.path ?? '.');
+        return { label: '搜索', args: target };
+      }
+      if (classified.kind === 'skill') {
+        return { label: '✦ 启用技能', args: classified.skillName };
+      }
+      return { label: '运行', args: classified.command };
+    }
+  }
+
+  return {};
 }
 
 /**

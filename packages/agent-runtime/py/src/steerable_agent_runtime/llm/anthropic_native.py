@@ -22,6 +22,7 @@ from steerable_agent_protocol.generated import ToolCall
 from . import LLMMessage, LLMStreamChunk, LLMUsage
 from .errors import LLMError, classify_http_status, describe_transport_error
 from .parts import ImagePart, TextPart
+from .tool_call_args import replay_tool_call_arguments
 
 
 def _classify_anthropic_error(
@@ -293,7 +294,7 @@ def _split_system_and_messages(
                         "type": "tool_use",
                         "id": tc.id or "",
                         "name": tc.name,
-                        "input": tc.arguments or {},
+                        "input": replay_tool_call_arguments(tc.arguments),
                     }
                 )
             out.append({"role": "assistant", "content": blocks})

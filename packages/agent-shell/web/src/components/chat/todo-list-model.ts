@@ -141,6 +141,69 @@ function actionsFromTimeline(blocks: TurnBlock[] | undefined): ExecutedAction[] 
   return actions;
 }
 
+export interface ResolveTurnTodosInput {
+  /** Assistant message IDs belonging to this `ConversationTurn` in chronological order. */
+  assistantMessageIds: readonly string[];
+  /** True when this turn is the newest turn in the conversation (eligible for live tail actions). */
+  isLatestTurn: boolean;
+  executedActionsByMessageId?: Record<string, ExecutedAction[]>;
+  timelineByMessageId?: Record<string, TurnBlock[]>;
+  currentTurnActions?: ExecutedAction[];
+  currentTurnTimeline?: TurnBlock[];
+}
+
+/**
+ * Extract the latest `todo_write` snapshot strictly within a single `ConversationTurn`.
+ * Never walks backwards into earlier turns so unfinished items from an older turn
+ * cannot leak onto a subsequent unrelated prompt.
+ */
+export function resolveTurnTodos(input: ResolveTurnTodosInput): SessionTodo[] | null {
+  if (input.isLatestTurn) {
+    const live =
+      latestTodosFromActions(input.currentTurnActions) ??
+      latestTodosFromActions(actionsFromTimeline(input.currentTurnTimeline));
+    if (live) return live;
+  }
+
+  for (let i = input.assistantMessageIds.length - 1; i >= 0; i -= 1) {
+    const id = input.assistantMessageIds[i]!;
+    const turnScoped =
+      latestTodosFromActions(input.executedActionsByMessageId?.[id]) ??
+      latestTodosFromActions(actionsFromTimeline(input.timelineByMessageId?.[id]));
+    if (turnScoped) return turnScoped;
+  }
+  return null;
+}
+
+/**
+ * Sticky turn-strip visibility:
+ * - Only rendered on the latest conversation turn so historical turns stay compact;
+ * - Visible throughout streaming (including the brief moment after `n/n` completes);
+ * - Auto-hides once streaming finishes and all items are completed, while keeping
+ *   an interrupted/incomplete strip collapsed beneath the prompt until resumed or superseded.
+ */
+export function shouldShowTurnTodoStrip(
+  todos: SessionTodo[] | null | undefined,
+  options: { isLatestTurn: boolean; isTurnStreaming: boolean },
+): todos is SessionTodo[] {
+  if (!todos || todos.length === 0) return false;
+  if (!options.isLatestTurn) return false;
+  if (options.isTurnStreaming) return true;
+  return todos.some((todo) => todo.status !== 'completed');
+}
+
+/**
+ * Composer meta-row visibility (legacy helper retained for pure model tests).
+ */
+export function shouldShowComposerTodos(
+  todos: SessionTodo[] | null | undefined,
+  isStreaming: boolean,
+): todos is SessionTodo[] {
+  if (!todos || todos.length === 0) return false;
+  if (isStreaming) return true;
+  return todos.some((todo) => todo.status !== 'completed');
+}
+
 /**
  * Newest `todo_write` list for the open chat. Live turn first, then
  * historical actions / timelines walking messages newest-first.

@@ -1,3 +1,8 @@
+import {
+  extractLatestProposedPlan,
+  splitMessageWithProposedPlans,
+  truncateOutputMiddle,
+} from '@steerable/agent-protocol';
 import { Box, CURSOR_MARKER, Text, type Component } from '@earendil-works/pi-tui';
 
 import { cliText } from '../copy.js';
@@ -10,7 +15,11 @@ export interface TranscriptLine {
   kind: 'user' | 'assistant' | 'tool' | 'tree' | 'reasoning';
   text?: string;
   name?: string;
+  /** Friendly localized verb for display while keeping `name` as the canonical tool identifier. */
+  label?: string;
   args?: string;
+  /** Compact trailing summary such as `+18 -5` or `42 行`. */
+  meta?: string;
   status?: string;
   /** This row was answered by the unattended policy, so the status keeps the auto mark. */
   auto?: boolean;
@@ -85,15 +94,40 @@ export function renderScreen(screen: TuiScreen, width: number): string[] {
 }
 
 export function toolText(line: TranscriptLine): string {
-  return `▸ ${line.name}  ${line.args}  ${line.status ?? ''}`.trimEnd();
+  const headName = line.label ?? line.name ?? 'tool';
+  const prefix = headName.startsWith('✦ ')
+    ? headName
+    : `▸ ${headName}`;
+  return [prefix, line.args, line.meta, line.status]
+    .filter((part): part is string => Boolean(part && part.length > 0))
+    .join('  ')
+    .trimEnd();
 }
 
 export function toolBlock(line: TranscriptLine): string[] {
   const head = toolText(line);
   if (!line.open) return [head];
   const rows: string[] = [];
-  if (line.diff) rows.push(...line.diff.split('\n').slice(0, 12).map((row) => `  ${row}`));
-  if (line.output) rows.push(...line.output.split('\n').slice(0, 8).map((row) => `  ${row}`));
+  if (line.diff) {
+    const diffSliced = truncateOutputMiddle(line.diff, { headLines: 8, tailLines: 6, minTotalLines: 16 });
+    rows.push(...diffSliced.head.split('\n').map((row) => `  │ ${row}`));
+    if (diffSliced.truncated) {
+      rows.push(`    … 已省略中间 ${diffSliced.omittedLines} 行 …`);
+      rows.push(...diffSliced.tail.split('\n').map((row) => `  │ ${row}`));
+    }
+  }
+  if (line.output) {
+    const outSliced = truncateOutputMiddle(line.output, { headLines: 4, tailLines: 4, minTotalLines: 10 });
+    const headRows = outSliced.head.split('\n');
+    if (!outSliced.truncated) {
+      rows.push(...headRows.map((row, idx, arr) => `  ${idx === arr.length - 1 ? '└' : '│'} ${row}`));
+    } else {
+      const tailRows = outSliced.tail.split('\n');
+      rows.push(...headRows.map((row) => `  │ ${row}`));
+      rows.push(`    … 已省略中间 ${outSliced.omittedLines} 行 …`);
+      rows.push(...tailRows.map((row, idx, arr) => `  ${idx === arr.length - 1 ? '└' : '│'} ${row}`));
+    }
+  }
   return rows.length > 0 ? [head, ...rows] : [head];
 }
 
@@ -184,6 +218,28 @@ export function visibleText(lines: string[]): string {
   return lines.map((line) => line.trimEnd()).join('\n');
 }
 
+export function assistantLines(source: string): string[] {
+  const segments = splitMessageWithProposedPlans(source);
+  if (!segments.some((seg) => seg.kind === 'plan')) {
+    return plainMarkdown(source).split('\n');
+  }
+  const out: string[] = [];
+  for (const seg of segments) {
+    if (seg.kind === 'markdown') {
+      const trimmed = seg.content.trim();
+      if (trimmed) out.push(...plainMarkdown(trimmed).split('\n'));
+      continue;
+    }
+    const header = `▍ 计划 · ${seg.plan.title ?? '实施方案'}`;
+    out.push(header);
+    const body = seg.plan.bodyMarkdown || seg.plan.markdown;
+    for (const row of plainMarkdown(body).split('\n')) {
+      out.push(row.length > 0 ? `▍ ${row}` : '▍');
+    }
+  }
+  return out.length > 0 ? out : [''];
+}
+
 function screenLines(screen: TuiScreen): string[] {
   const lines = [`${screen.product} · ${screen.title} · ${screen.modelName}`];
   if (screen.help) {
@@ -196,7 +252,7 @@ function screenLines(screen: TuiScreen): string[] {
       if (line.kind === 'tool') lines.push(...toolBlock(line));
       else if (line.kind === 'reasoning') lines.push(...reasoningBlock(line));
       else if (line.kind === 'user') lines.push(`user ${line.text ?? ''}`);
-      else lines.push(...plainMarkdown(line.text ?? '').split('\n'));
+      else lines.push(...assistantLines(line.text ?? ''));
     }
   }
   if (!screen.help && !screen.chats) lines.push(...childLines(screen.children ?? []));
@@ -239,6 +295,13 @@ export function bannerLines(screen: TuiScreen): string[] {
       lines.push(`Loop · ${screen.loops!.length} 个运行中`);
     }
     for (const todo of screen.todos ?? []) lines.push(todoText(todo));
+    const tail = screen.lines[screen.lines.length - 1];
+    if (tail && tail.kind === 'assistant' && !tail.streaming && tail.text) {
+      const plan = extractLatestProposedPlan(tail.text);
+      if (plan?.complete) {
+        lines.push('计划就绪 · /exec 原地执行 · /exec new 新会话执行');
+      }
+    }
   }
   if (screen.mode === 'plan') lines.push('模式 计划');
   if (screen.permission === 'auto' && screen.approvalPolicy !== 'allow-all') {
