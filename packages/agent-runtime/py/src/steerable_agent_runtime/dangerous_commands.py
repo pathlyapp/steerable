@@ -2,12 +2,20 @@
 
 Modeled on OpenAI Codex ``is_dangerous_command``: commands that perform
 irreversible deletion, repository history/worktree resets, or privilege
-escalation must always require fresh human confirmation — even when running
-inside a workspace sandbox or when the session switched to ``full`` access.
+escalation require human confirmation in default (``workspace``) mode.
+In ``full`` access mode (mirroring Codex ``Full Access`` / ``AskForApproval::Never``),
+forced-delete and privilege-escalation commands are rejected directly to the
+model with a safer-approach hint instead of interrupting the user with a modal.
+
+``rm -f`` targeting concrete paths strictly inside system temp directories
+(``/tmp``, ``/private/tmp``, ``/var/tmp``, ``$TMPDIR``, ``%TEMP%``) — including
+via simple top-level variable assignment like ``T=/tmp/a.pptx; rm -f $T`` —
+is treated as ordinary temporary cleanup rather than destructive deletion.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from typing import Any
@@ -15,8 +23,11 @@ from typing import Any
 __all__ = [
     "DANGEROUS_INSPECTED_SHELL_TOOLS",
     "DANGEROUS_INSPECTED_SNIPPET_TOOLS",
+    "FULL_ACCESS_FORBIDDEN_REASONS",
+    "MAX_DANGEROUS_WRAPPER_DEPTH",
     "classify_dangerous_command_text",
     "classify_dangerous_prompt",
+    "format_full_access_rejection",
 ]
 
 MAX_DANGEROUS_WRAPPER_DEPTH = 8
@@ -26,9 +37,58 @@ DANGEROUS_INSPECTED_SHELL_TOOLS = frozenset(
 )
 DANGEROUS_INSPECTED_SNIPPET_TOOLS = frozenset({"local_run_snippet", "run_code"})
 
+#: Dangerous reasons that ``full`` access rejects directly to the model (0 modal)
+#: instead of auto-allowing or interrupting the user, mirroring Codex's
+#: ``AskForApproval::Never`` + ``ForcedRm`` policy.
+FULL_ACCESS_FORBIDDEN_REASONS: frozenset[str] = frozenset(
+    {
+        "rm -f",
+        "del /f",
+        "rmdir /s /q",
+        "Remove-Item -Recurse -Force",
+        "sudo",
+        "su",
+        "mkfs",
+        "diskutil erase",
+        "deeply nested command wrapper",
+        "destructive shell command",
+    }
+)
+
+_FORCED_DELETE_REASONS: frozenset[str] = frozenset(
+    {"rm -f", "del /f", "rmdir /s /q", "Remove-Item -Recurse -Force"}
+)
+
+
+def format_full_access_rejection(reason: str) -> str:
+    """Return an actionable model-facing rejection when ``full`` access blocks a command."""
+    if reason == "rm -f":
+        return (
+            "rm -f style commands are not permitted without confirmation in Full access mode. "
+            "Use a safer approach (e.g. check existence and run rm without -f, or operate inside /tmp)."
+        )
+    if reason in _FORCED_DELETE_REASONS:
+        return (
+            f"{reason} style commands are not permitted without confirmation in Full access mode. "
+            "Use a safer approach."
+        )
+    return (
+        f"'{reason}' is not permitted without confirmation in Full access mode. "
+        "Use a safer approach."
+    )
+
+
 _POSIX_SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "fish"})
 _POWERSHELL_NAMES = frozenset({"pwsh", "powershell"})
 _CMD_NAMES = frozenset({"cmd"})
+
+_ASSIGNMENT_PREFIX_BUILTINS = frozenset({"export", "local", "readonly", "typeset", "declare"})
+_CONDITIONAL_KEYWORDS = frozenset({"if", "elif", "else", "then", "while", "until"})
+_POSIX_TEMP_PREFIXES = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/")
+_TMPDIR_PREFIXES = ("$TMPDIR/", "${TMPDIR}/")
+_WINDOWS_TEMP_PREFIXES = ("%temp%\\", "%tmp%\\", "$env:temp\\", "$env:tmp\\")
+_FORBIDDEN_TEMP_TARGET_CHARS = frozenset("*?[]`~{}\n\r\x00")
+_VAR_REF_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 
 _SNIPPET_RMTREE_RE = re.compile(r"\bshutil\.rmtree\s*\(")
 _SNIPPET_NODE_RM_FORCE_RE = re.compile(
@@ -208,6 +268,160 @@ def _rm_has_force_flag(args: list[str]) -> bool:
     return False
 
 
+_REDIRECT_ATTACHED_RE = re.compile(r"^(?:\d+|&)?(?:>>?|<<?|>&|<&)\S+$")
+_REDIRECT_STANDALONE_RE = re.compile(r"^(?:\d+|&)?(?:>>?|<)$")
+
+
+def _rm_operands(args: list[str]) -> list[str]:
+    operands: list[str] = []
+    after_double_dash = False
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if _REDIRECT_STANDALONE_RE.match(arg):
+            skip_next = True
+            continue
+        if _REDIRECT_ATTACHED_RE.match(arg):
+            continue
+        if after_double_dash:
+            operands.append(arg)
+            continue
+        if arg == "--":
+            after_double_dash = True
+            continue
+        if arg.startswith("-") and arg != "-":
+            continue
+        operands.append(arg)
+    return operands
+
+
+def _expand_simple_vars(value: str, env: dict[str, str]) -> str | None:
+    """Resolve ``$VAR`` / ``${VAR}`` against tracked literals, preserving ``$TMPDIR``."""
+    if "$" not in value:
+        return value
+    out: list[str] = []
+    pos = 0
+    n = len(value)
+    while pos < n:
+        idx = value.find("$", pos)
+        if idx == -1:
+            out.append(value[pos:])
+            break
+        out.append(value[pos:idx])
+        m = _VAR_REF_RE.match(value, idx)
+        if m is None:
+            return None
+        name = m.group(1) or m.group(2)
+        if name == "TMPDIR":
+            out.append("$TMPDIR")
+        elif name in env:
+            out.append(env[name])
+        else:
+            return None
+        pos = m.end()
+    return "".join(out)
+
+
+def _is_safe_temp_rm_target(raw_operand: str, env: dict[str, str]) -> bool:
+    """True when ``raw_operand`` resolves to a concrete descendant of a temp dir."""
+    if not raw_operand:
+        return False
+    resolved = _expand_simple_vars(raw_operand, env)
+    if resolved is None or not resolved:
+        return False
+    if any(ch in _FORBIDDEN_TEMP_TARGET_CHARS for ch in resolved):
+        return False
+
+    # $TMPDIR/<concrete-subpath>
+    for prefix in _TMPDIR_PREFIXES:
+        if resolved.startswith(prefix):
+            sub = resolved[len(prefix) :]
+            if "$" in sub or not sub or sub.startswith("/"):
+                return False
+            parts = [p for p in sub.split("/") if p and p != "."]
+            if not parts or any(p == ".." for p in sub.split("/")):
+                return False
+            return True
+
+    # Windows %TEMP%\... / %TMP%\... / $env:TEMP\...
+    lowered = resolved.lower().replace("/", "\\")
+    for wprefix in _WINDOWS_TEMP_PREFIXES:
+        if lowered.startswith(wprefix):
+            sub = lowered[len(wprefix) :]
+            if "$" in sub or "%" in sub or not sub or sub.startswith("\\"):
+                return False
+            parts = [p for p in sub.split("\\") if p and p != "."]
+            if not parts or any(p == ".." for p in sub.split("\\")):
+                return False
+            return True
+
+    if "$" in resolved:
+        return False
+
+    if not resolved.startswith("/"):
+        return False
+    segments = resolved.split("/")
+    if any(seg == ".." for seg in segments):
+        return False
+    normalized = posixpath.normpath(resolved)
+    return any(normalized.startswith(prefix) for prefix in _POSIX_TEMP_PREFIXES)
+
+
+def _rm_targets_only_safe_temp(args: list[str], env: dict[str, str]) -> bool:
+    operands = _rm_operands(args)
+    if not operands:
+        return False
+    return all(_is_safe_temp_rm_target(op, env) for op in operands)
+
+
+def _update_script_env(raw_clause: str, tokens: list[str], env: dict[str, str]) -> bool:
+    """Track simple scalar assignments (e.g. ``T=/tmp/a.pptx``); return True if pure assignment."""
+    if not tokens:
+        return False
+    if tokens[0] == "unset":
+        for name in tokens[1:]:
+            if name.isidentifier():
+                env.pop(name, None)
+        return True
+
+    conditional = tokens[0] in _CONDITIONAL_KEYWORDS
+    idx = 0
+    while idx < len(tokens) and tokens[idx] in _CONDITIONAL_KEYWORDS:
+        idx += 1
+    if idx < len(tokens) and tokens[idx] in _ASSIGNMENT_PREFIX_BUILTINS:
+        idx += 1
+        while idx < len(tokens) and tokens[idx].startswith("-"):
+            idx += 1
+
+    rest = tokens[idx:]
+    if not rest:
+        return False
+
+    assignments: list[tuple[str, str]] = []
+    for tok in rest:
+        if "=" not in tok or tok.startswith("-"):
+            return False
+        name, val = tok.split("=", 1)
+        if not name.isidentifier():
+            return False
+        assignments.append((name, val))
+
+    # Reject dynamic/conditional bindings by invalidating the variable name.
+    has_subshell = "$(" in raw_clause or "`" in raw_clause
+    for name, val in assignments:
+        if conditional or has_subshell:
+            env.pop(name, None)
+            continue
+        expanded = _expand_simple_vars(val, env)
+        if expanded is None:
+            env.pop(name, None)
+        else:
+            env[name] = expanded
+    return not conditional
+
+
 def _git_dangerous_reason(args: list[str]) -> str | None:
     # Skip top-level git flags like -C <dir>, --no-pager, -c k=v
     idx = 0
@@ -261,9 +475,14 @@ def _windows_delete_reason(exe: str, args: list[str]) -> str | None:
     return None
 
 
-def _classify_argv(tokens: list[str], depth: int) -> str | None:
+def _classify_argv(
+    tokens: list[str],
+    depth: int,
+    env: dict[str, str] | None = None,
+) -> str | None:
     if depth > MAX_DANGEROUS_WRAPPER_DEPTH:
         return "deeply nested command wrapper"
+    active_env = env if env is not None else {}
     cleaned = _strip_leading_assignments_and_keywords(tokens)
     if not cleaned:
         return None
@@ -290,14 +509,14 @@ def _classify_argv(tokens: list[str], depth: int) -> str | None:
                 idx += 1
                 continue
             break
-        return _classify_argv(args[idx:], depth + 1)
+        return _classify_argv(args[idx:], depth + 1, active_env)
 
     if exe == "trap":
         idx = 0
         if idx < len(args) and args[idx] == "--":
             idx += 1
         if idx < len(args) and not args[idx].startswith("-"):
-            return _classify_script(args[idx], depth + 1)
+            return _classify_script(args[idx], depth + 1, dict(active_env))
         return None
 
     if exe in _POSIX_SHELL_NAMES:
@@ -306,7 +525,7 @@ def _classify_argv(tokens: list[str], depth: int) -> str | None:
                 break
             if a.startswith("-") and not a.startswith("--") and "c" in a[1:]:
                 if i + 1 < len(args):
-                    return _classify_script(args[i + 1], depth + 1)
+                    return _classify_script(args[i + 1], depth + 1, dict(active_env))
                 break
         return None
 
@@ -314,16 +533,18 @@ def _classify_argv(tokens: list[str], depth: int) -> str | None:
         for i, a in enumerate(args):
             low = a.lower()
             if low in ("-c", "-command") and i + 1 < len(args):
-                return _classify_script(args[i + 1], depth + 1)
+                return _classify_script(args[i + 1], depth + 1, dict(active_env))
         return None
 
     if exe in _CMD_NAMES:
         for i, a in enumerate(args):
             if a.lower() in ("/c", "/k") and i + 1 < len(args):
-                return _classify_script(" ".join(args[i + 1 :]), depth + 1)
+                return _classify_script(" ".join(args[i + 1 :]), depth + 1, dict(active_env))
         return None
 
     if exe == "rm" and _rm_has_force_flag(args):
+        if _rm_targets_only_safe_temp(args, active_env):
+            return None
         return "rm -f"
 
     if exe == "git":
@@ -345,22 +566,28 @@ def _classify_argv(tokens: list[str], depth: int) -> str | None:
     return None
 
 
-def _classify_script(script: str, depth: int) -> str | None:
+def _classify_script(
+    script: str,
+    depth: int,
+    env: dict[str, str] | None = None,
+) -> str | None:
     if depth > MAX_DANGEROUS_WRAPPER_DEPTH:
         return "deeply nested command wrapper"
     text = script.strip()
     if not text:
         return None
 
+    active_env = dict(env) if env is not None else {}
+
     for sub in _extract_subshells(text):
-        sub_hit = _classify_script(sub, depth + 1)
+        sub_hit = _classify_script(sub, depth + 1, dict(active_env))
         if sub_hit is not None:
             return sub_hit
 
     for clause in _split_shell_clauses(text):
         stripped = clause.strip()
         if stripped.startswith("(") and stripped.endswith(")"):
-            inner_hit = _classify_script(stripped[1:-1], depth + 1)
+            inner_hit = _classify_script(stripped[1:-1], depth + 1, dict(active_env))
             if inner_hit is not None:
                 return inner_hit
             continue
@@ -369,7 +596,9 @@ def _classify_script(script: str, depth: int) -> str | None:
         except ValueError:
             # Unbalanced quotes: fall back to whitespace split for obvious matches.
             tokens = stripped.split()
-        hit = _classify_argv(tokens, depth)
+        if _update_script_env(stripped, tokens, active_env):
+            continue
+        hit = _classify_argv(tokens, depth, active_env)
         if hit is not None:
             return hit
     return None

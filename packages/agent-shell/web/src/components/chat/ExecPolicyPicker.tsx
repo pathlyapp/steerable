@@ -8,8 +8,9 @@ import { t } from '@/i18n';
  *
  * Default (`workspace`) runs files, commands, and snippets inside the workspace
  * without a prompt, and asks before leaving it. `Allow full access` (`full`)
- * runs local files, commands, and snippets without a prompt, and still asks
- * for destructive commands and outward submissions.
+ * runs local files, commands, and snippets without a prompt, rejects forced-delete
+ * commands outside /tmp so the agent uses a safer approach, and still asks
+ * for outward submissions.
  */
 
 export function ExecPolicyPicker({
@@ -50,7 +51,7 @@ export function ExecPolicyPicker({
 
   const descriptionText = isFull
     ? t(
-        'Full access is enabled. Files, commands, and snippets on this computer run without a prompt. Destructive commands and outward submissions still ask.',
+        'Full access is enabled. Local files, commands, and snippets run without a prompt. Forced-delete commands outside /tmp are rejected so the agent uses a safer approach; outward submissions still ask.',
       )
     : t(
         'Running with default permissions. Files, commands, and snippets inside the workspace run automatically. Access outside it, new packages, and destructive commands still ask.',
