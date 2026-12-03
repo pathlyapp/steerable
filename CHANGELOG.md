@@ -4,6 +4,13 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.11](https://github.com/pathlyapp/steerable/compare/v0.14.10...v0.14.11) - 2026-12-03
+
+### Added
+
+- **runtime:** Reject forced deletes outside temp directories in full access.
+- **shell:** Add theme and interface size settings.
+
 ## [0.14.10](https://github.com/pathlyapp/steerable/compare/v0.14.9...v0.14.10) - 2026-12-02
 
 ### Added
