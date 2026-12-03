@@ -206,12 +206,12 @@ function AgentBadge({
 }) {
   return (
     <div
-      className="inline-flex items-center gap-1.5 text-[11px] leading-none text-agent-muted-foreground"
+      className="inline-flex items-center gap-1.5 text-[0.6875rem] leading-none text-agent-muted-foreground"
       title={title || name}
     >
       <span
         data-agent-color-dot=""
-        className="inline-flex items-center justify-center rounded-full text-[9px] font-semibold text-white"
+        className="inline-flex items-center justify-center rounded-full text-[0.5625rem] font-semibold text-white"
         style={{
           width: 14,
           height: 14,
@@ -431,7 +431,7 @@ function ContinuedHereLine({ children }: { children: React.ReactNode }) {
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="inline-flex items-center gap-1 text-[11px] text-agent-muted-foreground hover:text-agent-foreground"
+        className="inline-flex items-center gap-1 text-[0.6875rem] text-agent-muted-foreground hover:text-agent-foreground"
         data-action="continued-here"
       >
         <LuTriangleAlert className="h-3 w-3" />
@@ -642,7 +642,7 @@ export function AssistantMessage({
               </div>
             )}
             {isPlanMode && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 dark:border-amber-800/50 bg-amber-100/70 dark:bg-amber-900/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300 select-none">
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 dark:border-amber-800/50 bg-amber-100/70 dark:bg-amber-900/30 px-1.5 py-0.5 text-[0.625rem] font-medium text-amber-700 dark:text-amber-300 select-none">
                 <LuListChecks className="h-3 w-3" />
                 <span>{t('Plan mode')}</span>
               </span>
@@ -815,7 +815,7 @@ export function AssistantMessage({
             ))}
           </div>
         )}
-        <div className="mt-2 flex select-none items-center gap-2 text-[11px] text-agent-muted-foreground/80">
+        <div className="mt-2 flex select-none items-center gap-2 text-[0.6875rem] text-agent-muted-foreground/80">
           <span>
             {message.createdAt
               ? getFriendlyDate(new Date(message.createdAt))
@@ -885,7 +885,7 @@ export function AssistantMessage({
         </div>
         {regenerateError && (
           <div
-            className="mt-1 text-[11px] text-amber-700 dark:text-amber-400"
+            className="mt-1 text-[0.6875rem] text-amber-700 dark:text-amber-400"
             role="status"
             data-regenerate-error
           >

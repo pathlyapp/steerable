@@ -304,7 +304,7 @@ export function OrchestrationFlowCard({
           </div>
           <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-agent-foreground">
             <span>{t('Multi-agent orchestration')}</span>
-            <span className="rounded-full bg-violet-500/10 px-1.5 py-0.2 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+            <span className="rounded-full bg-violet-500/10 px-1.5 py-0.2 text-[0.625rem] font-medium text-violet-700 dark:text-violet-300">
               {t('Fork-Join flow')}
             </span>
           </div>
@@ -312,7 +312,7 @@ export function OrchestrationFlowCard({
 
         <div className="flex items-center gap-2 text-xs">
           <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium transition-colors ${
               isAllCompleted
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : hasActive
@@ -345,7 +345,7 @@ export function OrchestrationFlowCard({
             <div className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-1 text-xs font-semibold text-violet-800 dark:text-violet-200 shadow-2xs">
               <LuBot className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
               <span>{t('Main agent goal dispatch (Fork)')}</span>
-              <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+              <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-[0.625rem] font-medium text-violet-700 dark:text-violet-300">
                 {t('{count} parallel branches', { count: nodes.length })}
               </span>
             </div>
@@ -370,13 +370,13 @@ export function OrchestrationFlowCard({
                       <div className="flex items-center justify-between gap-1 border-b border-agent-border/40 pb-1.5">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <NodeStatusIcon status={node.status} />
-                          <span className="font-semibold text-agent-foreground text-[11px] truncate">
+                          <span className="font-semibold text-agent-foreground text-[0.6875rem] truncate">
                             {t('Branch #{index}', { index: index + 1 })}
                           </span>
                         </div>
                         <div className="flex items-center gap-1">
                           <span
-                            className={`rounded-full border px-1.5 py-0.2 text-[10px] font-medium ${statusBadgeStyle(
+                            className={`rounded-full border px-1.5 py-0.2 text-[0.625rem] font-medium ${statusBadgeStyle(
                               node.status,
                             )}`}
                           >
@@ -394,7 +394,7 @@ export function OrchestrationFlowCard({
                                   title: node.task || t('Subagent run'),
                                 })
                               }
-                              className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-agent-muted-foreground hover:bg-agent-muted hover:text-agent-foreground"
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[0.625rem] text-agent-muted-foreground hover:bg-agent-muted hover:text-agent-foreground"
                               title={t('View reasoning process')}
                             >
                               <LuExternalLink className="h-2.5 w-2.5" />
@@ -407,7 +407,7 @@ export function OrchestrationFlowCard({
                       {/* 任务描述 */}
                       <div className="mt-1.5 leading-relaxed">
                         <p
-                          className={`line-clamp-3 text-[11px] ${
+                          className={`line-clamp-3 text-[0.6875rem] ${
                             done
                               ? 'text-agent-foreground/90 font-medium'
                               : active
@@ -422,7 +422,7 @@ export function OrchestrationFlowCard({
 
                       {/* 追加指令 */}
                       {node.steers.length > 0 ? (
-                        <div className="mt-1.5 space-y-0.5 rounded border border-amber-800/20 bg-amber-100 px-1.5 py-1 text-[10px] text-amber-950">
+                        <div className="mt-1.5 space-y-0.5 rounded border border-amber-800/20 bg-amber-100 px-1.5 py-1 text-[0.625rem] text-amber-950">
                           {node.steers.map((s, sIdx) => (
                             <div key={sIdx} className="flex items-start gap-1">
                               <LuMessageSquare className="mt-0.5 h-2.5 w-2.5 shrink-0 text-amber-900" />
@@ -435,8 +435,8 @@ export function OrchestrationFlowCard({
 
                     {/* 结论预览 */}
                     {node.answer ? (
-                      <div className="mt-2 rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 text-[11px]">
-                        <div className="flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 text-[10px]">
+                      <div className="mt-2 rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 text-[0.6875rem]">
+                        <div className="flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 text-[0.625rem]">
                           <LuCheck className="h-3 w-3" />
                           <span>{t('Conclusion:')}</span>
                           <span className="font-mono text-emerald-950 dark:text-emerald-50 truncate">
@@ -445,7 +445,7 @@ export function OrchestrationFlowCard({
                         </div>
                       </div>
                     ) : node.error ? (
-                      <div className="mt-2 rounded bg-agent-destructive/10 px-1.5 py-1 text-[10px] text-agent-destructive truncate">
+                      <div className="mt-2 rounded bg-agent-destructive/10 px-1.5 py-1 text-[0.625rem] text-agent-destructive truncate">
                         {t('Failed: {error}', { error: node.error })}
                       </div>
                     ) : null}
@@ -467,7 +467,7 @@ export function OrchestrationFlowCard({
             >
               <LuCircleCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>{t('Result merge (Join)')}</span>
-              <span className="text-[10px] opacity-80">
+              <span className="text-[0.625rem] opacity-80">
                 {isAllCompleted
                   ? t('All branches merged and answered')
                   : hasActive

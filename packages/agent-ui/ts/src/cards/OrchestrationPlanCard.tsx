@@ -237,7 +237,7 @@ export const OrchestrationPlanCard: React.FC<OrchestrationPlanCardProps> = ({
                 </>
               )}
               {!hideMode && payload.mode && (
-                <span className="ml-1 rounded-full bg-[var(--agent-muted,#f3f4f6)] px-2 py-0.5 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
+                <span className="ml-1 rounded-full bg-[var(--agent-muted,#f3f4f6)] px-2 py-0.5 text-[0.625rem] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
                   {payload.mode}
                 </span>
               )}
@@ -307,7 +307,7 @@ export const OrchestrationPlanCard: React.FC<OrchestrationPlanCardProps> = ({
                         </p>
                       )}
                       {(t.dependsOn?.length ?? 0) > 0 && (
-                        <p className="mt-0.5 text-[10px] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
+                        <p className="mt-0.5 text-[0.625rem] uppercase tracking-wider text-[var(--agent-muted-foreground,#4b5563)]">
                           依赖：{t.dependsOn!.join(', ')}
                         </p>
                       )}

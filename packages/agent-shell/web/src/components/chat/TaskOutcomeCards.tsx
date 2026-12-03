@@ -41,7 +41,7 @@ export function TaskOutcomeCards({ tasks, onInspect, onDismiss }: TaskOutcomeCar
         />
       ))}
       {overflow > 0 && (
-        <div className="px-1 text-[11px] text-agent-muted-foreground">
+        <div className="px-1 text-[0.6875rem] text-agent-muted-foreground">
           {t('{count} more background tasks finished. See Chat resources in the title bar.', {
             count: overflow,
           })}
@@ -104,7 +104,7 @@ function TaskOutcomeCard({
         {needsReview && (
           <div className="mt-1 flex items-center gap-1 text-agent-muted-foreground">
             <LuGitBranch className="h-3 w-3 shrink-0" />
-            <span className="min-w-0 truncate font-mono text-[10px]">
+            <span className="min-w-0 truncate font-mono text-[0.625rem]">
               {task.worktreeBranch}
             </span>
             <span>{t('Awaiting merge. Handle it from Chat resources in the title bar.')}</span>

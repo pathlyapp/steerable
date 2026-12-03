@@ -318,7 +318,7 @@ export function ChatPanelPreviewPage() {
               key={s.id}
               type="button"
               onClick={() => setScene(s.id)}
-              className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+              className={`rounded-full border px-2 py-0.5 text-[0.6875rem] transition-colors ${
                 scene === s.id
                   ? 'border-agent-foreground/40 bg-agent-foreground/10 text-agent-foreground'
                   : 'border-agent-border bg-agent-canvas text-agent-muted-foreground hover:bg-agent-foreground/5'

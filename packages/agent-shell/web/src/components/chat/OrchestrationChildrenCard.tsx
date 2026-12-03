@@ -89,20 +89,20 @@ export function OrchestrationChildrenCard({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span
                   data-agent-color-dot=""
-                  className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white"
+                  className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[0.5rem] font-semibold text-white"
                   style={{ backgroundColor: agent?.color || '#7c3aed' }}
                   aria-hidden
                 >
                   {displayName.trim()[0]?.toUpperCase() ?? 'A'}
                 </span>
-                <span className="font-mono text-[11px] text-[var(--agent-muted-foreground,#6b7280)]">
+                <span className="font-mono text-[0.6875rem] text-[var(--agent-muted-foreground,#6b7280)]">
                   {task.id}
                 </span>
                 <span className="font-medium text-[var(--agent-foreground,#111827)]">
                   {displayName}
                 </span>
                 {depth ? (
-                  <span className="text-[10px] text-[var(--agent-muted-foreground,#6b7280)]">
+                  <span className="text-[0.625rem] text-[var(--agent-muted-foreground,#6b7280)]">
                     {t('Depth {n}', { n: depth })}
                   </span>
                 ) : null}
@@ -110,11 +110,11 @@ export function OrchestrationChildrenCard({
                   {childRowStatusLabel(child, status)}
                 </span>
                 {child?.elapsedMs !== undefined ? (
-                  <span className="text-[10px] tabular-nums text-[var(--agent-muted-foreground,#6b7280)]">
+                  <span className="text-[0.625rem] tabular-nums text-[var(--agent-muted-foreground,#6b7280)]">
                     {formatElapsed(child.elapsedMs)}
                   </span>
                 ) : null}
-                <span className="text-[10px] tabular-nums text-[var(--agent-muted-foreground,#6b7280)]">
+                <span className="text-[0.625rem] tabular-nums text-[var(--agent-muted-foreground,#6b7280)]">
                   {formatChildBill(child)}
                 </span>
                 <span className="ml-auto flex items-center gap-1.5">
@@ -122,7 +122,7 @@ export function OrchestrationChildrenCard({
                     <button
                       type="button"
                       onClick={() => onStop(task.id)}
-                      className="rounded-full border border-agent-border px-1.5 py-0.5 text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+                      className="rounded-full border border-agent-border px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
                       data-testid={`orchestration-child-stop-${task.id}`}
                     >
                       {t('Stop')}
@@ -132,7 +132,7 @@ export function OrchestrationChildrenCard({
                     <button
                       type="button"
                       onClick={() => onContinue(task.id, child.recordId ?? '')}
-                      className="rounded-full border border-agent-border px-1.5 py-0.5 text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+                      className="rounded-full border border-agent-border px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
                       data-testid={`orchestration-child-continue-${task.id}`}
                     >
                       {t('Continue')}
@@ -142,7 +142,7 @@ export function OrchestrationChildrenCard({
                     <button
                       type="button"
                       onClick={() => onViewProcess(child.recordId as string)}
-                      className="rounded-full border border-agent-border px-1.5 py-0.5 text-[10px] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+                      className="rounded-full border border-agent-border px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
                       aria-label={t('View process')}
                       title={t('View process')}
                       data-testid={`orchestration-child-process-${task.id}`}
@@ -156,7 +156,7 @@ export function OrchestrationChildrenCard({
                 // R2 允许 fork 换模型，代价是父历史整体重算缓存。这是提示，
                 // 不是错误——状态点不变色。
                 <p
-                  className="mt-0.5 text-[10px] text-[var(--agent-muted-foreground,#6b7280)]"
+                  className="mt-0.5 text-[0.625rem] text-[var(--agent-muted-foreground,#6b7280)]"
                   title={`${child.parentModel ?? ''} → ${child.childModel ?? ''}`}
                 >
                   {t('Model switched · cache recomputed')}

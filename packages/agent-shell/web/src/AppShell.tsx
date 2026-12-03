@@ -14,7 +14,7 @@ export function AppShell() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-agent-border bg-agent-muted px-3 py-1 text-xs text-agent-muted-foreground">
           <span>
             Demo &middot; interactive CoreLoop &amp; sandbox playbook (no live model — run{' '}
-            <code className="rounded bg-agent-canvas px-1 py-0.5 font-mono text-[11px] text-agent-foreground">
+            <code className="rounded bg-agent-canvas px-1 py-0.5 font-mono text-[0.6875rem] text-agent-foreground">
               steerable-cli login
             </code>{' '}
             locally for live LLMs)

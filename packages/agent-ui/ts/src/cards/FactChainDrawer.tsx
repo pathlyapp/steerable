@@ -147,7 +147,7 @@ export const FactChainDrawer: React.FC<FactChainDrawerProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-medium">{node.toolName}</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                    className={`rounded px-1.5 py-0.5 text-[0.625rem] font-medium ${
                       node.status === 'executed'
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : node.status === 'outcome_unknown'
@@ -159,7 +159,7 @@ export const FactChainDrawer: React.FC<FactChainDrawerProps> = ({
                   </span>
                 </div>
                 {node.argsSummary ? (
-                  <div className="mt-1 truncate font-mono text-[11px] text-slate-500">
+                  <div className="mt-1 truncate font-mono text-[0.6875rem] text-slate-500">
                     {node.argsSummary}
                   </div>
                 ) : null}
@@ -184,7 +184,7 @@ export const FactChainDrawer: React.FC<FactChainDrawerProps> = ({
           {deliv.verifierSummary ? (
             <div className="text-slate-600 dark:text-slate-400">{deliv.verifierSummary}</div>
           ) : null}
-          <div className="font-mono text-[11px] text-slate-500">
+          <div className="font-mono text-[0.6875rem] text-slate-500">
             Snapshot SHA-256: {deliv.snapshotSha256}
           </div>
           {deliv.snapshotDownloadUrl ? (

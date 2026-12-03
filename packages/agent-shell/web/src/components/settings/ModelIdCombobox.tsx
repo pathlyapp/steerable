@@ -130,7 +130,7 @@ export function ModelIdCombobox({
                     {(name || row.entry) && (
                       <span className="flex min-w-0 flex-wrap items-center gap-1">
                         {name ? (
-                          <span className="truncate text-[11px] text-agent-muted-foreground">
+                          <span className="truncate text-[0.6875rem] text-agent-muted-foreground">
                             {name}
                           </span>
                         ) : null}

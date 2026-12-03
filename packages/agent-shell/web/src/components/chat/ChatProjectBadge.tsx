@@ -157,7 +157,7 @@ function BadgeButton({
       aria-haspopup="menu"
       aria-expanded={open}
       data-testid="project-badge-button"
-      className={`inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2 text-[12px] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
+      className={`inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2 text-[0.75rem] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
         compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : ''
       } ${
         active
@@ -229,7 +229,7 @@ function MenuSectionLabel({
 }) {
   return (
     <div className="flex items-center justify-between gap-1 px-2 py-1">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
+      <div className="text-[0.625rem] font-semibold uppercase tracking-wider text-agent-muted-foreground">
         {children}
       </div>
       {onAdd && (
@@ -428,7 +428,7 @@ export function ChatProjectBadge({
                 <LuCheck className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
               </div>
               <div
-                className="truncate px-2 pb-1 text-[10px] font-mono text-agent-muted-foreground/70"
+                className="truncate px-2 pb-1 text-[0.625rem] font-mono text-agent-muted-foreground/70"
                 title={project.folderPath}
               >
                 {project.folderPath}
@@ -455,7 +455,7 @@ export function ChatProjectBadge({
                   ))}
                 </div>
               ) : (
-                <div className="px-2 py-2 text-center text-[11px] text-agent-muted-foreground/70">
+                <div className="px-2 py-2 text-center text-[0.6875rem] text-agent-muted-foreground/70">
                   {t('No matching projects')}
                 </div>
               )}
@@ -463,7 +463,7 @@ export function ChatProjectBadge({
           )}
 
           {!project && projects.length === 0 && (
-            <div className="px-2 py-1.5 text-[11px] text-agent-muted-foreground/70">
+            <div className="px-2 py-1.5 text-[0.6875rem] text-agent-muted-foreground/70">
               {t('No projects yet')}
             </div>
           )}
@@ -499,7 +499,7 @@ export function ChatProjectBadge({
           )}
 
           {error && (
-            <div className="mx-1 mt-1 rounded bg-agent-destructive/10 px-2 py-1 text-[11px] text-agent-destructive">
+            <div className="mx-1 mt-1 rounded bg-agent-destructive/10 px-2 py-1 text-[0.6875rem] text-agent-destructive">
               {error}
             </div>
           )}
@@ -635,12 +635,12 @@ export function ProjectPickerButton({
                 ))}
               </div>
             ) : (
-              <div className="px-2 py-2 text-center text-[11px] text-agent-muted-foreground/70">
+              <div className="px-2 py-2 text-center text-[0.6875rem] text-agent-muted-foreground/70">
                 {t('No matching projects')}
               </div>
             )
           ) : (
-            <div className="px-2 py-1.5 text-[11px] text-agent-muted-foreground/70">
+            <div className="px-2 py-1.5 text-[0.6875rem] text-agent-muted-foreground/70">
               {t('No projects yet')}
             </div>
           )}

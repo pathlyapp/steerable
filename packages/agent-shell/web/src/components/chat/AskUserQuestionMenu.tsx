@@ -145,7 +145,7 @@ function Footer({
         )}
       </div>
       <div className="flex min-w-0 items-center gap-3">
-        <span className="hidden truncate text-[11px] text-agent-muted-foreground sm:inline">
+        <span className="hidden truncate text-[0.6875rem] text-agent-muted-foreground sm:inline">
           {hint}
         </span>
         {children}
@@ -288,7 +288,7 @@ function SelectQuestionStep({
       >
         <span
           className={[
-            'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px]',
+            'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[0.625rem]',
             active
               ? 'border-agent-foreground bg-agent-foreground text-agent-canvas'
               : 'border-agent-border text-transparent',
@@ -305,7 +305,7 @@ function SelectQuestionStep({
           )}
         </span>
         {!question.multiSelect && (
-          <kbd className="hidden rounded border border-agent-border px-1 text-[10px] text-agent-muted-foreground sm:inline">
+          <kbd className="hidden rounded border border-agent-border px-1 text-[0.625rem] text-agent-muted-foreground sm:inline">
             ↵
           </kbd>
         )}
@@ -344,7 +344,7 @@ function SelectQuestionStep({
       >
         <span
           className={[
-            'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px]',
+            'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[0.625rem]',
             active
               ? 'border-agent-foreground bg-agent-foreground text-agent-canvas'
               : 'border-agent-border text-transparent',
@@ -362,7 +362,7 @@ function SelectQuestionStep({
     <div>
       <div className="space-y-2 px-3 py-2">
         {question.header && (
-          <p className="text-[11px] font-medium uppercase tracking-wide text-agent-muted-foreground">
+          <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-agent-muted-foreground">
             {question.header}
           </p>
         )}
@@ -495,7 +495,7 @@ function TextQuestionStep({
     <div>
       <div className="space-y-2 px-3 py-2">
         {question.header && (
-          <p className="text-[11px] font-medium uppercase tracking-wide text-agent-muted-foreground">
+          <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-agent-muted-foreground">
             {question.header}
           </p>
         )}
@@ -596,7 +596,7 @@ export function AskUserQuestionMenu({
           {source ? (
             // 来源行：几个子代理同时在跑时，用户要知道这份提问是谁的。
             <p
-              className="mb-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300"
+              className="mb-0.5 text-[0.625rem] font-medium text-violet-700 dark:text-violet-300"
               data-testid="ask-user-source"
             >
               {source.profile
@@ -610,13 +610,13 @@ export function AskUserQuestionMenu({
           <p className="text-xs font-medium text-agent-foreground">
             {intro || t('Your input is needed')}
           </p>
-          <p className="mt-0.5 text-[11px] text-agent-muted-foreground">
+          <p className="mt-0.5 text-[0.6875rem] text-agent-muted-foreground">
             {t('Question {current} / {total}', { current: step + 1, total: normalized.length })}
             {bottomHint ? ` · ${bottomHint}` : ''}
           </p>
         </div>
         {current.type === 'password' || current.multiSelect ? (
-          <span className="rounded-full border border-agent-border px-2 py-0.5 text-[10px] font-medium text-agent-muted-foreground">
+          <span className="rounded-full border border-agent-border px-2 py-0.5 text-[0.625rem] font-medium text-agent-muted-foreground">
             {current.type === 'password' ? t('Password input') : t('Multiple choice')}
           </span>
         ) : null}

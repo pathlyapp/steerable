@@ -92,7 +92,7 @@ function Stat({ value, label }: { value: number; label: string }) {
   return (
     <div className="rounded-agent-sm bg-agent-muted/40 px-2.5 py-1.5">
       <div className="font-mono text-sm text-agent-foreground">{value}</div>
-      <div className="text-[11px] text-agent-muted-foreground">{label}</div>
+      <div className="text-[0.6875rem] text-agent-muted-foreground">{label}</div>
     </div>
   );
 }

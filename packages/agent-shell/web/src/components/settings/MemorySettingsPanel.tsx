@@ -317,7 +317,7 @@ export function MemorySettingsPanel({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-agent-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2.5 text-[0.6875rem] text-agent-muted-foreground">
             {scope === 'workspace' &&
             (projects.length > 0 || selectedWorkspaceId !== 'default') ? (
               <select
@@ -400,7 +400,7 @@ export function MemorySettingsPanel({
           />
           {!readOnly ? (
             <div className="flex items-center justify-between gap-3">
-              <div className="text-[11px] text-agent-muted-foreground">
+              <div className="text-[0.6875rem] text-agent-muted-foreground">
                 {isDirty ? (
                   <span>{t('Unsaved changes · press ⌘S / Ctrl+S to save')}</span>
                 ) : savedOk ? (
@@ -427,7 +427,7 @@ export function MemorySettingsPanel({
               </button>
             </div>
           ) : (
-            <p className="text-[11px] text-agent-muted-foreground">
+            <p className="text-[0.6875rem] text-agent-muted-foreground">
               {t('Read-only: only administrators can edit department shared rules.')}
             </p>
           )}
@@ -449,7 +449,7 @@ export function MemorySettingsPanel({
               >
                 <div className="space-y-0.5">
                   <div className="text-agent-foreground">{item.content}</div>
-                  <div className="font-mono text-[11px] text-agent-muted-foreground">
+                  <div className="font-mono text-[0.6875rem] text-agent-muted-foreground">
                     {item.id}
                     {item.expiresAt ? ` · ${t('Expires')} ${item.expiresAt.slice(0, 10)}` : ''}
                   </div>
@@ -490,7 +490,7 @@ export function MemorySettingsPanel({
 
       {/* Revoked hashes count */}
       {revokedHashes.length > 0 ? (
-        <div className="text-[11px] text-agent-muted-foreground" data-testid="memory-revoked-summary">
+        <div className="text-[0.6875rem] text-agent-muted-foreground" data-testid="memory-revoked-summary">
           {t('{count} withdrawn items blocked from re-learning.', {
             count: String(revokedHashes.length),
           })}

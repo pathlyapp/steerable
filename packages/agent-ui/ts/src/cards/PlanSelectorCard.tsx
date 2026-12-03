@@ -166,7 +166,7 @@ export const PlanSelectorCard: React.FC<PlanSelectorCardProps> = ({
                       <div className="flex items-center gap-2">
                         <h4 className="truncate text-sm font-medium">{p.name}</h4>
                         {isSelected && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-blue-100 px-1.5 py-0.5 text-[0.625rem] font-medium text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
                             <CheckIcon size={10} /> 已选择
                           </span>
                         )}
@@ -179,19 +179,19 @@ export const PlanSelectorCard: React.FC<PlanSelectorCardProps> = ({
 
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {p.metrics?.duration && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--agent-muted,#f3f4f6)] px-2 py-0.5 text-[10px] font-medium text-[var(--agent-muted-foreground,#4b5563)]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--agent-muted,#f3f4f6)] px-2 py-0.5 text-[0.625rem] font-medium text-[var(--agent-muted-foreground,#4b5563)]">
                         <ClockIcon size={11} />
                         {p.metrics.duration}
                       </span>
                     )}
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${effort.bg} ${effort.text}`}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.625rem] font-medium ${effort.bg} ${effort.text}`}
                     >
                       <FlameIcon size={11} />
                       {effort.label}
                     </span>
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${risk.bg} ${risk.text}`}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.625rem] font-medium ${risk.bg} ${risk.text}`}
                     >
                       <ShieldIcon size={11} />
                       {risk.label}
@@ -203,7 +203,7 @@ export const PlanSelectorCard: React.FC<PlanSelectorCardProps> = ({
                       <button
                         type="button"
                         onClick={() => setExpandedId(isExpanded ? null : p.id)}
-                        className="inline-flex items-center gap-1 text-[11px] text-[var(--agent-muted-foreground,#4b5563)] transition-colors duration-200 hover:text-[var(--agent-foreground,#111827)]"
+                        className="inline-flex items-center gap-1 text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)] transition-colors duration-200 hover:text-[var(--agent-foreground,#111827)]"
                       >
                         {isExpanded ? (
                           <>
@@ -241,14 +241,14 @@ export const PlanSelectorCard: React.FC<PlanSelectorCardProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                       {(p.pros?.length ?? 0) > 0 && (
                         <div className="space-y-1">
-                          <div className="flex items-center gap-1 text-[10px] font-medium text-green-700 dark:text-green-400">
+                          <div className="flex items-center gap-1 text-[0.625rem] font-medium text-green-700 dark:text-green-400">
                             <ThumbsUpIcon size={11} />
                             优势
                           </div>
                           {p.pros!.map((pro, i) => (
                             <p
                               key={`pro-${i}`}
-                              className="pl-4 text-[11px] text-[var(--agent-muted-foreground,#4b5563)]"
+                              className="pl-4 text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)]"
                             >
                               {pro}
                             </p>
@@ -257,14 +257,14 @@ export const PlanSelectorCard: React.FC<PlanSelectorCardProps> = ({
                       )}
                       {(p.cons?.length ?? 0) > 0 && (
                         <div className="space-y-1">
-                          <div className="flex items-center gap-1 text-[10px] font-medium text-amber-700 dark:text-amber-400">
+                          <div className="flex items-center gap-1 text-[0.625rem] font-medium text-amber-700 dark:text-amber-400">
                             <AlertIcon size={11} />
                             注意
                           </div>
                           {p.cons!.map((con, i) => (
                             <p
                               key={`con-${i}`}
-                              className="pl-4 text-[11px] text-[var(--agent-muted-foreground,#4b5563)]"
+                              className="pl-4 text-[0.6875rem] text-[var(--agent-muted-foreground,#4b5563)]"
                             >
                               {con}
                             </p>
@@ -273,7 +273,7 @@ export const PlanSelectorCard: React.FC<PlanSelectorCardProps> = ({
                       )}
                     </div>
                     {p.bestFor && (
-                      <p className="text-[11px] italic text-[var(--agent-muted-foreground,#4b5563)]">
+                      <p className="text-[0.6875rem] italic text-[var(--agent-muted-foreground,#4b5563)]">
                         适合：{p.bestFor}
                       </p>
                     )}

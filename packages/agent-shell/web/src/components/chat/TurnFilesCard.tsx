@@ -295,7 +295,7 @@ function DeliverableCard({
           >
             {name}
           </button>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-agent-muted-foreground">
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.6875rem] text-agent-muted-foreground">
             <span className="truncate" title={file.description}>
               {file.description ?? `${t(meta.label)} · ${meta.extBadge}`}
             </span>
@@ -424,12 +424,12 @@ function DeliverableCard({
       </div>
 
       {error && (
-        <div className="mt-2 px-1 text-[11px] text-agent-destructive" role="status">
+        <div className="mt-2 px-1 text-[0.6875rem] text-agent-destructive" role="status">
           {t('Could not open: {error}', { error })}
         </div>
       )}
       {downloadError && (
-        <div className="mt-2 px-1 text-[11px] text-agent-destructive" role="status">
+        <div className="mt-2 px-1 text-[0.6875rem] text-agent-destructive" role="status">
           {t('Could not download: {error}', { error: downloadError })}
         </div>
       )}
@@ -550,7 +550,7 @@ function EditedFilesList({
                 {busy ? (
                   <LuLoaderCircle className="h-3.5 w-3.5 animate-spin text-agent-muted-foreground" />
                 ) : hasDiffStats ? (
-                  <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                  <span className="flex items-center gap-1.5 font-mono text-[0.6875rem] tabular-nums">
                     <span className="font-medium text-emerald-600 dark:text-emerald-400">
                       +{file.additions ?? 0}
                     </span>
@@ -559,7 +559,7 @@ function EditedFilesList({
                     </span>
                   </span>
                 ) : size ? (
-                  <span className="text-[11px] text-agent-muted-foreground tabular-nums">
+                  <span className="text-[0.6875rem] text-agent-muted-foreground tabular-nums">
                     {size}
                   </span>
                 ) : null}
@@ -567,7 +567,7 @@ function EditedFilesList({
             </button>
 
             {error && (
-              <div className="px-3 pb-1 text-[11px] text-agent-destructive" role="status">
+              <div className="px-3 pb-1 text-[0.6875rem] text-agent-destructive" role="status">
                 {t('Could not open: {error}', { error })}
               </div>
             )}
@@ -603,7 +603,7 @@ function EditedFilesCard({
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="inline-flex max-w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11px] text-agent-muted-foreground transition-colors hover:text-agent-foreground cursor-pointer"
+          className="inline-flex max-w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[0.6875rem] text-agent-muted-foreground transition-colors hover:text-agent-foreground cursor-pointer"
         >
           {expanded ? (
             <LuChevronDown className="h-3 w-3 shrink-0" />
@@ -612,7 +612,7 @@ function EditedFilesCard({
           )}
           <span className="truncate">{label}</span>
           {(totalAdditions > 0 || totalDeletions > 0) && (
-            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[0.6875rem] tabular-nums">
               <span className="font-medium text-emerald-600 dark:text-emerald-400">
                 +{totalAdditions}
               </span>
@@ -654,7 +654,7 @@ function EditedFilesCard({
               {t('Changed {count} files', { count: files.length })}
             </div>
             {(totalAdditions > 0 || totalDeletions > 0) && (
-              <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-agent-muted-foreground">
+              <div className="flex items-center gap-1.5 font-mono text-[0.6875rem] tabular-nums text-agent-muted-foreground">
                 <span className="font-medium text-emerald-600 dark:text-emerald-400">
                   +{totalAdditions}
                 </span>

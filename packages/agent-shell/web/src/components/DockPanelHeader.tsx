@@ -24,7 +24,7 @@ export function DockPanelHeader({
 }) {
   return (
     <div className="flex items-center gap-2 border-b border-agent-border bg-agent-canvas px-3 py-1.5">
-      <span className="min-w-0 flex-1 truncate text-[11px] text-agent-muted-foreground">
+      <span className="min-w-0 flex-1 truncate text-[0.6875rem] text-agent-muted-foreground">
         {title}
       </span>
       {actions}
@@ -59,7 +59,7 @@ export function DockHeaderButton({
     <button
       type="button"
       onClick={onClick}
-      className="flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground"
+      className="flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-[0.6875rem] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground"
       title={title ?? label}
     >
       {icon}

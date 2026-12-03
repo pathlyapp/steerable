@@ -162,7 +162,7 @@ export function UserMessage({
               type="button"
               onClick={cancelEditing}
               data-action="cancel-edit-user-message"
-              className="rounded-agent-sm border border-agent-border px-2 py-0.5 text-[11px] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground"
+              className="rounded-agent-sm border border-agent-border px-2 py-0.5 text-[0.6875rem] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground"
             >
               {t('Cancel')}
             </button>
@@ -171,7 +171,7 @@ export function UserMessage({
               disabled={!draft.trim() || isSubmittingEdit}
               onClick={() => void submitEditing()}
               data-action="save-edit-user-message"
-              className="rounded-agent-sm bg-agent-primary px-2.5 py-0.5 text-[11px] font-medium text-agent-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-agent-sm bg-agent-primary px-2.5 py-0.5 text-[0.6875rem] font-medium text-agent-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('Save and submit')}
             </button>
@@ -265,7 +265,7 @@ export function UserMessage({
               </button>
             )}
           </div>
-          <div className="text-[11px] text-agent-muted-foreground">
+          <div className="text-[0.6875rem] text-agent-muted-foreground">
             {message.createdAt
               ? getFriendlyDate(new Date(message.createdAt))
               : getFriendlyDate(new Date())}
@@ -285,9 +285,9 @@ export function UserMessage({
         data-message-id={message.id}
       >
         {isAppended && (
-          <div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-agent-muted-foreground select-none">
+          <div className="mb-1 flex items-center gap-1 text-[0.6875rem] font-medium text-agent-muted-foreground select-none">
             <LuCornerDownRight className="h-3 w-3 text-agent-primary/80" />
-            <span className="rounded bg-agent-primary/10 px-1 py-0.5 text-[10px] text-agent-primary font-medium">
+            <span className="rounded bg-agent-primary/10 px-1 py-0.5 text-[0.625rem] text-agent-primary font-medium">
               {t('Appended')}
             </span>
           </div>

@@ -71,7 +71,7 @@ export function TodoItems({
             key={todo.id}
             data-testid={`todo-item-${todo.id}`}
             data-status={todo.status}
-            className="flex items-start gap-2 text-[11px] leading-relaxed"
+            className="flex items-start gap-2 text-[0.6875rem] leading-relaxed"
           >
             <StatusIcon status={todo.status} className="mt-[2px]" />
             <span
@@ -170,7 +170,7 @@ export function TurnTodoStrip({
         aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined}
         title={expanded ? t('Hide task steps') : t('Show task steps')}
-        className={`flex h-7 w-full cursor-pointer items-center gap-2 px-3 text-left text-[11px] select-none transition-colors ${shapeClass} ${toneClass}`}
+        className={`flex h-7 w-full cursor-pointer items-center gap-2 px-3 text-left text-[0.6875rem] select-none transition-colors ${shapeClass} ${toneClass}`}
       >
         {isAllCompleted ? (
           <LuCircleCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -186,7 +186,7 @@ export function TurnTodoStrip({
         </span>
         {progressLabel ? (
           <span
-            className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums leading-none ${
+            className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[0.625rem] font-medium tabular-nums leading-none ${
               isAllCompleted
                 ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                 : hasActive

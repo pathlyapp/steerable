@@ -108,11 +108,11 @@ export function ModelPicker({
   const status = catalog?.catalogStatus ?? 'offline';
   const statusBadge =
     status === 'offline' ? (
-      <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-400/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-400/10 px-1.5 py-0.5 text-[0.625rem] text-amber-700 dark:text-amber-300">
         {t('Catalog unavailable')}
       </span>
     ) : status === 'stale' ? (
-      <span className="inline-flex items-center gap-1 rounded-full border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[10px] text-agent-muted-foreground">
+      <span className="inline-flex items-center gap-1 rounded-full border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground">
         {t('Cached')}
       </span>
     ) : null;
@@ -134,7 +134,7 @@ export function ModelPicker({
           }}
           disabled={disabled}
           className={[
-            'inline-flex h-6 min-w-0 max-w-[160px] items-center gap-1 rounded-full border border-transparent bg-transparent px-2 text-[12px] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]',
+            'inline-flex h-6 min-w-0 max-w-[160px] items-center gap-1 rounded-full border border-transparent bg-transparent px-2 text-[0.75rem] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70 @sm:max-w-[220px]',
             model != null ? 'font-medium text-agent-foreground' : 'text-agent-muted-foreground',
           ].join(' ')}
           title={
@@ -162,7 +162,7 @@ export function ModelPicker({
           )}
           <span className="min-w-0 truncate">{effectiveModel || t('Choose a model')}</span>
           {model != null && (
-            <span className="inline-flex shrink-0 items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[9px] font-medium text-agent-foreground @max-[440px]:hidden">
+            <span className="inline-flex shrink-0 items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[0.5625rem] font-medium text-agent-foreground @max-[440px]:hidden">
               {t('This chat')}
             </span>
           )}
@@ -175,7 +175,7 @@ export function ModelPicker({
             className="absolute bottom-full right-0 z-50 mb-1 max-h-72 w-80 max-w-[calc(100cqw-1rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
           >
             <div className="flex items-center justify-between gap-2 px-2 py-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-agent-muted-foreground">
+              <span className="text-[0.625rem] font-semibold uppercase tracking-wider text-agent-muted-foreground">
                 {t('Models (gateway catalog)')}
               </span>
               <span className="flex items-center gap-1">
@@ -217,7 +217,7 @@ export function ModelPicker({
                   setModelMenuOpen(false);
                   setEffortMenuOpen(false);
                 }}
-                className="mb-1 flex w-full items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-left text-[12px] font-medium leading-[1.45] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+                className="mb-1 flex w-full items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-left text-[0.75rem] font-medium leading-[1.45] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
               >
                 <LuKeyRound className="h-3.5 w-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{t('Set up API key…')}</span>
@@ -231,7 +231,7 @@ export function ModelPicker({
                 setModelMenuOpen(false);
               }}
               className={[
-                'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] leading-[1.45] transition-colors',
+                'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[0.75rem] leading-[1.45] transition-colors',
                 model == null
                   ? 'bg-agent-foreground/10 text-agent-foreground'
                   : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
@@ -260,7 +260,7 @@ export function ModelPicker({
                     setModelMenuOpen(false);
                   }}
                   className={[
-                    'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] leading-[1.45] transition-colors',
+                    'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[0.75rem] leading-[1.45] transition-colors',
                     isActive
                       ? 'bg-agent-foreground/10 text-agent-foreground'
                       : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
@@ -271,7 +271,7 @@ export function ModelPicker({
                     {(displayName || entry.capabilities) && (
                       <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1">
                         {displayName ? (
-                          <span className="truncate text-[10px] text-agent-muted-foreground">
+                          <span className="truncate text-[0.625rem] text-agent-muted-foreground">
                             {displayName}
                           </span>
                         ) : null}
@@ -283,7 +283,7 @@ export function ModelPicker({
               );
             })}
             {catalog != null && catalog.models.length === 0 && (
-              <div className="px-2 py-2 text-[11px] text-agent-muted-foreground">
+              <div className="px-2 py-2 text-[0.6875rem] text-agent-muted-foreground">
                 {status === 'offline'
                   ? t('The catalog is empty. The gateway is unreachable, so messages still use the model in Settings.')
                   : t('The catalog is empty. The gateway reported no models.')}
@@ -302,7 +302,7 @@ export function ModelPicker({
               setModelMenuOpen(false);
             }}
             disabled={disabled}
-            className="inline-flex h-6 items-center gap-1 rounded-full border border-transparent bg-transparent px-1.5 text-[12px] leading-[1.45] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70"
+            className="inline-flex h-6 items-center gap-1 rounded-full border border-transparent bg-transparent px-1.5 text-[0.75rem] leading-[1.45] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70"
             title={t('Reasoning level (sent with every request; an error appears if the model does not support it)')}
             aria-haspopup="menu"
             aria-expanded={effortMenuOpen}
@@ -323,7 +323,7 @@ export function ModelPicker({
                   setEffortMenuOpen(false);
                 }}
                 className={[
-                  'flex w-full rounded px-2 py-1.5 text-left text-[12px] leading-[1.45] transition-colors',
+                  'flex w-full rounded px-2 py-1.5 text-left text-[0.75rem] leading-[1.45] transition-colors',
                   reasoningEffort == null
                     ? 'bg-agent-foreground/10 text-agent-foreground'
                     : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
@@ -341,7 +341,7 @@ export function ModelPicker({
                     setEffortMenuOpen(false);
                   }}
                   className={[
-                    'flex w-full rounded px-2 py-1.5 text-left text-[12px] leading-[1.45] transition-colors',
+                    'flex w-full rounded px-2 py-1.5 text-left text-[0.75rem] leading-[1.45] transition-colors',
                     reasoningEffort === level
                       ? 'bg-agent-foreground/10 text-agent-foreground'
                       : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',

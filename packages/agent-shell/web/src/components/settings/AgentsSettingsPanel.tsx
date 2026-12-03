@@ -245,7 +245,7 @@ export function AgentsSettingsPanel({
             data-testid="agent-form-description"
           />
           <div>
-            <p className="mb-1.5 text-[10px] font-medium text-agent-muted-foreground">{t('Color')}</p>
+            <p className="mb-1.5 text-[0.625rem] font-medium text-agent-muted-foreground">{t('Color')}</p>
             <div className="flex flex-wrap gap-1.5" data-testid="agent-form-colors">
               {AGENT_COLORS.map((item) => (
                 <button
@@ -275,7 +275,7 @@ export function AgentsSettingsPanel({
           <AgentCapabilityFields value={capability} onChange={setCapability} />
           <div className="flex gap-2">
             <label className="flex-1">
-              <span className="mb-1.5 block text-[10px] font-medium text-agent-muted-foreground">
+              <span className="mb-1.5 block text-[0.625rem] font-medium text-agent-muted-foreground">
                 {t('Model')}
               </span>
               <input
@@ -288,7 +288,7 @@ export function AgentsSettingsPanel({
               />
             </label>
             <label className="flex-1">
-              <span className="mb-1.5 block text-[10px] font-medium text-agent-muted-foreground">
+              <span className="mb-1.5 block text-[0.625rem] font-medium text-agent-muted-foreground">
                 {t('Reasoning effort')}
               </span>
               <input
@@ -301,7 +301,7 @@ export function AgentsSettingsPanel({
               />
             </label>
           </div>
-          <p className="text-[10px] text-agent-muted-foreground">
+          <p className="text-[0.625rem] text-agent-muted-foreground">
             {t(
               'Used when the main agent delegates to this one. Leave either blank to follow the conversation. A model this endpoint cannot serve fails the delegation instead of silently running the parent model.',
             )}
@@ -371,7 +371,7 @@ export function AgentsSettingsPanel({
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
-                      className="inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
+                      className="inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-[0.5625rem] font-semibold text-white"
                       style={{ backgroundColor: agent.color || DEFAULT_COLOR }}
                     >
                       {agentInitial(agent)}
@@ -380,13 +380,13 @@ export function AgentsSettingsPanel({
                       {agent.name}
                     </span>
                     {agent.isBuiltin && (
-                      <span className="flex-shrink-0 rounded bg-agent-muted px-1 py-0.5 text-[9px] font-medium text-agent-muted-foreground">
+                      <span className="flex-shrink-0 rounded bg-agent-muted px-1 py-0.5 text-[0.5625rem] font-medium text-agent-muted-foreground">
                         {t('Built-in')}
                       </span>
                     )}
                   </div>
                   {agent.description && (
-                    <p className="line-clamp-2 text-[11px] text-agent-muted-foreground">
+                    <p className="line-clamp-2 text-[0.6875rem] text-agent-muted-foreground">
                       {agent.description}
                     </p>
                   )}
@@ -398,7 +398,7 @@ export function AgentsSettingsPanel({
                       {capabilitySummary(agent).map((label) => (
                         <span
                           key={label}
-                          className="rounded bg-agent-muted/70 px-1 py-0.5 text-[9px] text-agent-muted-foreground"
+                          className="rounded bg-agent-muted/70 px-1 py-0.5 text-[0.5625rem] text-agent-muted-foreground"
                         >
                           {label}
                         </span>

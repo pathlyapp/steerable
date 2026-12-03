@@ -33,7 +33,7 @@ export function LlmOnboardingCard({
           type="button"
           data-testid="llm-onboarding-setup"
           onClick={onOpenSetup}
-          className="shrink-0 rounded-agent-sm bg-agent-foreground px-2.5 py-1 text-[11px] font-medium text-agent-canvas transition-opacity hover:opacity-90"
+          className="shrink-0 rounded-agent-sm bg-agent-foreground px-2.5 py-1 text-[0.6875rem] font-medium text-agent-canvas transition-opacity hover:opacity-90"
         >
           {t('Set up API key')}
         </button>
@@ -57,7 +57,7 @@ export function LlmOnboardingCard({
           <p className="text-xs font-medium text-agent-foreground">
             {t('Connect a model API key to get started')}
           </p>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-agent-muted-foreground">
+          <p className="mt-0.5 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
             {t('Paste a DeepSeek, OpenAI, or Claude key, or switch to local Ollama. Stored on this device only.')}
           </p>
         </div>

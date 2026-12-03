@@ -71,7 +71,7 @@ export function StreamingStatus({
       <Dots />
       <span>{label}</span>
       {round > 1 && (
-        <span className="rounded-full border border-agent-border bg-agent-muted/40 px-1.5 py-[1px] font-mono text-[10px] text-agent-muted-foreground">
+        <span className="rounded-full border border-agent-border bg-agent-muted/40 px-1.5 py-[1px] font-mono text-[0.625rem] text-agent-muted-foreground">
           round {round}
         </span>
       )}

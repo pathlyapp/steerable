@@ -191,14 +191,14 @@ export function ModelSelector(props: ModelSelectorProps) {
 
       {offline ? (
         <span
-          className="inline-flex items-center rounded-agent-md border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[10px] text-agent-muted-foreground"
+          className="inline-flex items-center rounded-agent-md border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground"
           title={catalog?.error ?? 'Model catalog unavailable'}
         >
           catalog offline
         </span>
       ) : catalog?.catalogStatus === 'stale' ? (
         <span
-          className="inline-flex items-center rounded-agent-md border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[10px] text-agent-muted-foreground"
+          className="inline-flex items-center rounded-agent-md border border-agent-border bg-agent-muted px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground"
           title="Refresh failed; showing the previous listing"
         >
           stale
