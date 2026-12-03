@@ -39,7 +39,11 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkabl
 from steerable_agent_harness.policy import ToolMode, decide_tool_mode
 from steerable_agent_protocol.generated import ToolCall, ToolResult
 
-from .dangerous_commands import classify_dangerous_prompt
+from .dangerous_commands import (
+    FULL_ACCESS_FORBIDDEN_REASONS,
+    classify_dangerous_prompt,
+    format_full_access_rejection,
+)
 from .errors import ApprovalAborted, PolicyDeniedError
 from .llm.tool_call_args import format_invalid_tool_arguments_error
 from .sandboxed import DEFAULT_SHELL_TOOLS
@@ -404,8 +408,11 @@ class WorkspaceAutoApprover:
 
     Embedders may also name host-owned control tools whose effects are limited
     to internal session state and therefore need no interactive consent.
-    Outward checkpoints and lexically classified dangerous commands always fall
-    through to the inner approver.
+    Outward checkpoints always fall through to the inner approver. In default
+    (``workspace``) mode, lexically classified dangerous commands also fall
+    through for fresh human confirmation. In ``full`` mode (mirroring Codex
+    Full Access), forced-delete and privilege-escalation commands are denied
+    directly to the model with a safer-approach hint instead of prompting.
     """
 
     def __init__(
@@ -460,11 +467,20 @@ class WorkspaceAutoApprover:
     async def approve(self, request: ApprovalRequest) -> ApprovalDecision:
         if request.checkpoint == "outward":
             return await self._inner.approve(request)
-        if classify_dangerous_prompt(request.tool_name, request.arguments) is not None:
-            return await self._inner.approve(request)
-        if request.tool_name in self._auto_allow_tools:
-            return ApprovalDecision("allow_once", "trusted host control tool")
+        dangerous_reason = classify_dangerous_prompt(
+            request.tool_name, request.arguments
+        )
         if self._exec_policy == "full":
+            if dangerous_reason in FULL_ACCESS_FORBIDDEN_REASONS:
+                # Mirror Codex Full Access (AskForApproval::Never): do not
+                # interrupt the user with a modal; return an actionable denial
+                # so the model retries with a safer non-forced approach.
+                return ApprovalDecision(
+                    "deny_once",
+                    format_full_access_rejection(dangerous_reason),
+                )
+            if request.tool_name in self._auto_allow_tools:
+                return ApprovalDecision("allow_once", "trusted host control tool")
             if request.tool_name in FULL_ACCESS_AUTO_TOOLS or request.mode in (
                 "read",
                 "safe_write",
@@ -472,6 +488,10 @@ class WorkspaceAutoApprover:
             ):
                 return ApprovalDecision("allow_once", "full access policy")
             return await self._inner.approve(request)
+        if dangerous_reason is not None:
+            return await self._inner.approve(request)
+        if request.tool_name in self._auto_allow_tools:
+            return ApprovalDecision("allow_once", "trusted host control tool")
         paths = declared_target_paths(request)
         if (
             self._roots

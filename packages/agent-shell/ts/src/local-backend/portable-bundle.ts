@@ -158,6 +158,9 @@ export interface PortableTelemetrySection {
 
 export interface PortableAppearanceSection {
   thinkingDisplay?: string;
+  colorScheme?: string;
+  /** Browser document scale, 0.8–2. Desktop zoom stays in the host window state. */
+  uiScale?: number;
 }
 
 export interface PortableExecPolicySection {

@@ -64,9 +64,11 @@ from .approval_policy import (
 from .dangerous_commands import (
     DANGEROUS_INSPECTED_SHELL_TOOLS,
     DANGEROUS_INSPECTED_SNIPPET_TOOLS,
+    FULL_ACCESS_FORBIDDEN_REASONS,
     MAX_DANGEROUS_WRAPPER_DEPTH,
     classify_dangerous_command_text,
     classify_dangerous_prompt,
+    format_full_access_rejection,
 )
 from .ask_user import (
     ASK_USER_SCHEMA,
@@ -379,6 +381,7 @@ __all__ = [
     "DEFAULT_SHELL_TOOLS",
     "DEFAULT_SNIPPET_TOOLS",
     "FULL_ACCESS_AUTO_TOOLS",
+    "FULL_ACCESS_FORBIDDEN_REASONS",
     "MAX_DANGEROUS_WRAPPER_DEPTH",
     "EAGER_PRIORITY_THRESHOLD",
     "MODEL_INFOS",
@@ -563,6 +566,7 @@ __all__ = [
     "clamp_reasoning_effort",
     "classify_dangerous_command_text",
     "classify_dangerous_prompt",
+    "format_full_access_rejection",
     "clear_gateway_models",
     "close_dangling_tool_calls",
     "detect_claimed_execution",

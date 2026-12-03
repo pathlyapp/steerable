@@ -10,6 +10,7 @@ import { SetupPage } from './pages/SetupPage';
 import { getPackRoutes } from './packs/registry';
 import { BRAND_FIRST_RUN, getBrandMarkUrl, BRAND_NAME } from './brand';
 import { getAppShellGate } from './auth/gate';
+import { installAppearancePreferences } from './lib/appearance-preferences';
 import { installHostPaste } from './lib/host-paste';
 import './styles/index.css';
 
@@ -94,6 +95,7 @@ function renderApplication(root: Root): void {
 }
 
 export async function bootstrap(): Promise<void> {
+  installAppearancePreferences();
   if (import.meta.env.DEV) {
     // 动态 import：prod 构建里 Rollup 把 DEV 分支连同 mock（含其 fixtures）
     // 整体树摇掉，浏览器 dev mock 数据不进产物。

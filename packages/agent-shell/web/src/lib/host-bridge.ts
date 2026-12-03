@@ -278,8 +278,9 @@ export interface HostBridge {
   /** Plain text from the OS pasteboard. Empty when the clipboard has no text. */
   readClipboardText?: () => Promise<string>;
   /**
-   * Desktop webview zoom, 0.8–2 in steps of 0.1. Absent in the browser,
-   * where the page must not register zoom shortcuts or show the setting.
+   * Desktop webview zoom, 0.8–2 in steps of 0.1. Absent in the browser.
+   * The page then stores the same range and scales the document with
+   * `--agent-ui-scale`. Do not also register the desktop zoom shortcuts.
    */
   getZoom?: () => Promise<number>;
   setZoom?: (scale: number) => Promise<number>;

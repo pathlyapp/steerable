@@ -4,6 +4,16 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.11](https://github.com/pathlyapp/steerable/compare/v0.14.10...v0.14.11) - 2026-12-03
+
+### Added
+
+- **shell:** Theme and interface size. Settings can follow light, dark, or the system appearance. The browser scales text, spacing, and controls together. The desktop client keeps using webview zoom. A portable bundle can carry the color scheme and the scale.
+
+### Changed
+
+- **runtime:** Full access rejects forced deletes outside temp directories instead of asking. `rm -f` and the Windows and PowerShell equivalents are denied so the agent retries without the force flag, or runs them inside `/tmp`. Privilege-escalation commands are denied the same way. Outward submissions still ask. The local-exec skill says not to add `-f` by habit.
+
 ## [0.14.10](https://github.com/pathlyapp/steerable/compare/v0.14.9...v0.14.10) - 2026-12-02
 
 ### Added

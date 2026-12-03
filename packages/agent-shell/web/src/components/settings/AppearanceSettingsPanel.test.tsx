@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { COLOR_SCHEME_STORAGE_KEY } from '@/lib/color-scheme';
 import { SHOW_THINKING_CONTENT_STORAGE_KEY } from '@/lib/show-thinking-content';
+import { UI_SCALE_STORAGE_KEY } from '@/lib/ui-scale';
 import * as hostBridge from '@/lib/host-bridge';
 import type { HostBridge } from '@/lib/host-bridge';
 import { I18nProvider } from '@/i18n';
@@ -10,9 +12,15 @@ import { AppearanceSettingsPanel } from './AppearanceSettingsPanel';
 afterEach(() => {
   cleanup();
   localStorage.removeItem(SHOW_THINKING_CONTENT_STORAGE_KEY);
+  localStorage.removeItem(COLOR_SCHEME_STORAGE_KEY);
+  localStorage.removeItem(UI_SCALE_STORAGE_KEY);
   localStorage.removeItem('agent-shell.locale');
+  document.documentElement.classList.remove('dark');
+  document.documentElement.style.colorScheme = '';
+  document.documentElement.style.removeProperty('--agent-ui-scale');
   resetI18nForTests();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('AppearanceSettingsPanel', () => {
@@ -73,9 +81,60 @@ describe('AppearanceSettingsPanel', () => {
     expect(setHostLocale).toHaveBeenCalledWith('zh');
   });
 
-  it('hides interface zoom when the host has no zoom controls', () => {
+  it('defaults to light and applies dark or the system appearance immediately', () => {
     render(<AppearanceSettingsPanel />);
-    expect(screen.queryByTestId('interface-zoom')).toBeNull();
+    expect(screen.getByTestId('color-scheme-light').getAttribute('aria-checked')).toBe('true');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    fireEvent.click(screen.getByTestId('color-scheme-dark'));
+    expect(screen.getByTestId('color-scheme-dark').getAttribute('aria-checked')).toBe('true');
+    expect(localStorage.getItem(COLOR_SCHEME_STORAGE_KEY)).toBe('dark');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.style.colorScheme).toBe('dark');
+
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
+        matches: true,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      })),
+    );
+    fireEvent.click(screen.getByTestId('color-scheme-system'));
+    expect(localStorage.getItem(COLOR_SCHEME_STORAGE_KEY)).toBe('system');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    fireEvent.click(screen.getByTestId('color-scheme-light'));
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe('light');
+  });
+
+  it('scales the document from the settings row when the host has no zoom controls', () => {
+    render(<AppearanceSettingsPanel />);
+    expect(screen.getByTestId('interface-zoom-level').textContent).toBe('100%');
+    fireEvent.click(screen.getByTestId('interface-zoom-in'));
+    fireEvent.click(screen.getByTestId('interface-zoom-in'));
+    expect(screen.getByTestId('interface-zoom-level').textContent).toBe('120%');
+    expect(localStorage.getItem(UI_SCALE_STORAGE_KEY)).toBe('1.2');
+    expect(document.documentElement.style.getPropertyValue('--agent-ui-scale')).toBe('1.2');
+    fireEvent.click(screen.getByTestId('interface-zoom-reset'));
+    expect(screen.getByTestId('interface-zoom-level').textContent).toBe('100%');
+    expect(localStorage.getItem(UI_SCALE_STORAGE_KEY)).toBeNull();
+    expect(document.documentElement.style.getPropertyValue('--agent-ui-scale')).toBe('');
+  });
+
+  it('disables the ends of the document scale', () => {
+    localStorage.setItem(UI_SCALE_STORAGE_KEY, '2');
+    render(<AppearanceSettingsPanel />);
+    expect(screen.getByTestId('interface-zoom-level').textContent).toBe('200%');
+    expect(screen.getByTestId('interface-zoom-in')).toHaveProperty('disabled', true);
+    cleanup();
+    localStorage.setItem(UI_SCALE_STORAGE_KEY, '0.8');
+    render(<AppearanceSettingsPanel />);
+    expect(screen.getByTestId('interface-zoom-level').textContent).toBe('80%');
+    expect(screen.getByTestId('interface-zoom-out')).toHaveProperty('disabled', true);
   });
 
   it('steps desktop zoom and disables the ends', async () => {
@@ -114,5 +173,6 @@ describe('AppearanceSettingsPanel', () => {
     expect(screen.getByTestId('interface-zoom-level').textContent).toBe('80%');
     expect(screen.getByTestId('interface-zoom-out')).toHaveProperty('disabled', true);
     expect(screen.getByTestId('interface-zoom-in')).toHaveProperty('disabled', false);
+    expect(document.documentElement.style.getPropertyValue('--agent-ui-scale')).toBe('');
   });
 });

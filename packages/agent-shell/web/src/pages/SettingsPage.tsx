@@ -365,7 +365,7 @@ export function SettingsPage() {
         <SettingPageShell
           title={t('General')}
           description={t(
-            'Manage language, zoom level, thinking display, and multi-agent collaboration.',
+            'Manage language, appearance, interface size, thinking display, and multi-agent collaboration.',
           )}
           banner={previewBanner}
           testId="settings-page-general"
