@@ -252,7 +252,8 @@ OpenAI-compatible vendor divergences are data, not provider branches
 path; keys are camelCase (`supportsUsageInStreaming`, `maxTokensField`,
 `supportsReasoningEffort`, `supportsTemperature`, `reasoningDeltaFields`,
 `reasoningEchoField`, `supportsForcedToolChoice`,
-`echoEmptyReasoningForToolCalls`, `cachedTokensFields`) and unknown keys
+`supportsPromptCacheKey`, `echoEmptyReasoningForToolCalls`,
+`cachedTokensFields`) and unknown keys
 are rejected; `compat.describe` serves the live vocabulary to host
 settings UIs. Without `compat`,
 the sidecar auto-detects known vendors from the `baseUrl` host

@@ -44,6 +44,7 @@
 | `--timeout` | string | Per-turn timeout duration |
 | `--data-dir` | string | Host user-data directory override |
 | `--agent` | string | Agent profile ID or slug for `run` |
+| `--connection` | string | LLM connection id or label for `run` |
 | `--file` | string (repeatable) | Attach one or more input files |
 | `--format` | string | Export format (`md` or `json`) |
 | `--no-preflight` | boolean | Skip API-key preflight check before `run` |
