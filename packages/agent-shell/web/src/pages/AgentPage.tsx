@@ -64,6 +64,7 @@ import {
   ProjectPickerButton,
 } from "@/components/chat/ChatProjectBadge";
 import { ProjectTrustBanner } from "@/components/chat/ProjectTrustBanner";
+import { notifyActiveLlmConnection } from "@/lib/active-llm-connection";
 import {
   compactChat,
   getChatContextStatus,
@@ -1232,6 +1233,10 @@ function AgentChatView({
   const chatModel = useChatModelSelection(canConfigureLlm, chatId);
   const modelOverride = chatModel.selection?.model ?? null;
   const connectionId = chatModel.selection?.connectionId ?? null;
+  useEffect(() => {
+    notifyActiveLlmConnection(connectionId);
+    return () => notifyActiveLlmConnection(null);
+  }, [connectionId]);
   const effortOverride = chatModel.effort;
   const setEffortOverride = chatModel.setEffort;
   composerSettingsRef.current = {
@@ -2330,6 +2335,10 @@ function EmptyChatGate() {
   const homeModel = useChatModelSelection(canConfigureLlm);
   const modelOverride = homeModel.selection?.model ?? null;
   const connectionId = homeModel.selection?.connectionId ?? null;
+  useEffect(() => {
+    notifyActiveLlmConnection(connectionId);
+    return () => notifyActiveLlmConnection(null);
+  }, [connectionId]);
   const effortOverride = homeModel.effort;
   const setEffortOverride = homeModel.setEffort;
   const {

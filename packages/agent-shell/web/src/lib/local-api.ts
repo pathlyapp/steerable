@@ -730,7 +730,10 @@ export interface OpenAICompatOverrides {
   supportsTemperature?: boolean;
   reasoningDeltaFields?: string[];
   cachedTokensFields?: string[];
+  supportsPromptCacheKey?: boolean;
 }
+
+export type PreTurnRoutingMode = 'off' | 'auto' | 'on';
 
 /** sidecar `compat.describe` 返回的旗标描述符——设置页按它渲染，键名不硬编码。 */
 export interface CompatFlagDescriptor {
@@ -785,6 +788,10 @@ export interface LlmSettings {
   compat?: OpenAICompatOverrides;
   /** 厂商参数预制选择；缺省 = 框架按 baseUrl+model 自动匹配。 */
   presets?: ProviderPresetsChoice;
+  /** 回合前工具路由分类器开关：off（默认）/ auto（仅本地小模型）/ on。 */
+  preTurnRouting?: PreTurnRoutingMode;
+  /** 可选：辅助任务副连接 id。 */
+  helperConnectionId?: string;
 }
 
 export async function getCompatFlags() {
@@ -926,6 +933,8 @@ export interface LlmAccount {
   status: 'ready' | 'unsupported' | 'missing_key' | 'failed';
   provider: 'deepseek' | 'moonshot' | null;
   label: string;
+  connectionId?: string | null;
+  connectionLabel?: string | null;
   available: boolean | null;
   currency: string | null;
   total: string | null;
@@ -933,10 +942,14 @@ export interface LlmAccount {
   toppedUp: string | null;
 }
 
-export async function getLlmAccount(refresh = false) {
+export async function getLlmAccount(refresh = false, connectionId?: string) {
+  const params = new URLSearchParams();
+  if (refresh) params.set('refresh', '1');
+  if (connectionId) params.set('connectionId', connectionId);
+  const qs = params.toString();
   return bridge().localBackend.request<LlmAccount>({
     method: 'GET',
-    path: refresh ? '/api/v2/llm/account?refresh=1' : '/api/v2/llm/account',
+    path: qs ? `/api/v2/llm/account?${qs}` : '/api/v2/llm/account',
   });
 }
 
@@ -973,6 +986,11 @@ export async function getLlmSettings() {
 
 /** 模型设置保存后通知侧栏重新读取供应商余额。 */
 export const LLM_SETTINGS_CHANGED_EVENT = 'steerable:llm-settings-changed';
+
+export {
+  ACTIVE_LLM_CONNECTION_CHANGED_EVENT,
+  notifyActiveLlmConnection,
+} from './active-llm-connection';
 
 export interface LlmConnection extends Omit<LlmSettings, 'systemPrompt' | 'execTimeoutSeconds'> {
   id: string;

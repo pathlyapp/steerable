@@ -305,6 +305,15 @@ export interface SidecarSkillModule {
  * Wire shape for ``agent.chat.stream`` requests, mirrored from
  * ``packages/sidecar/py/src/steerable_sidecar/sidecar.py``.
  */
+export interface SidecarAntiHallucinationOptions {
+  maxRetries?: number;
+  enableRouting?: boolean;
+  enableDeferred?: boolean;
+  enableGrounding?: boolean;
+  enableNarration?: boolean;
+  groundingMode?: 'always' | 'heuristic' | 'off';
+}
+
 export interface SidecarChatStreamRequest {
   provider: string;
   model: string;
@@ -407,7 +416,7 @@ export interface SidecarChatStreamRequest {
   toolContext?: Record<string, unknown>;
   /** Enable the anti-hallucination hook layer (routing / deferred-claimed
    * retry / grounding judge / narration). `true` or an options object. */
-  antiHallucination?: boolean | { maxRetries?: number };
+  antiHallucination?: boolean | SidecarAntiHallucinationOptions;
   /** P3.1 multi-agent orchestration: OPT-IN advanced mode (off by default
    * since the delegate-on-pool unification). Only `enabled: true` wraps the
    * executor with the six-tool orchestration family (agent_spawn /

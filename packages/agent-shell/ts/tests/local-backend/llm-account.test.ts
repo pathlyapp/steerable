@@ -179,4 +179,32 @@ describe('readLlmAccount', () => {
     await readLlmAccount(settings, { fetchImpl, now: () => 50_000 });
     expect(calls).toBe(3);
   });
+
+  it('多连接各自独立缓存，互不冲刷并透传 connectionId/connectionLabel', async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      calls += 1;
+      return String(input).includes('moonshot')
+        ? jsonResponse(MOONSHOT_BODY)
+        : jsonResponse(DEEPSEEK_BODY);
+    };
+    const ds = await readLlmAccount(
+      { vendorId: 'deepseek', apiKey: 'sk-ds', connectionId: 'c1', connectionLabel: '主 DeepSeek' },
+      { fetchImpl, now: () => 1_000 },
+    );
+    const kimi = await readLlmAccount(
+      { vendorId: 'moonshotai-cn', apiKey: 'sk-kimi', connectionId: 'c2', connectionLabel: '备用 Kimi' },
+      { fetchImpl, now: () => 2_000 },
+    );
+    const dsAgain = await readLlmAccount(
+      { vendorId: 'deepseek', apiKey: 'sk-ds', connectionId: 'c1', connectionLabel: '主 DeepSeek' },
+      { fetchImpl, now: () => 3_000 },
+    );
+    expect(calls).toBe(2);
+    expect(ds.connectionId).toBe('c1');
+    expect(ds.connectionLabel).toBe('主 DeepSeek');
+    expect(kimi.connectionId).toBe('c2');
+    expect(kimi.connectionLabel).toBe('备用 Kimi');
+    expect(dsAgain.total).toBe('110.00');
+  });
 });

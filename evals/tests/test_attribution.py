@@ -256,3 +256,30 @@ def test_efficiency_refuses_partial_data(tmp_path: Path) -> None:
     eff = attribute([load_job(job_dir, harness="default")]).efficiency["default"]
     assert eff.mean_tokens is None
     assert eff.mean_rounds == pytest.approx(2.5)
+
+
+def test_attribute_input_tokens_splits_four_buckets() -> None:
+    from evals.attribution import attribute_input_tokens
+
+    events = [
+        {"kind": "prefix_estimate", "tokens": 2000},
+        {"kind": "tool_result", "name": "local_exec_shell", "tokens": 1500},
+        {"kind": "tool_result", "name": "local_read_file", "tokens": 500},
+        {
+            "kind": "stage_complete",
+            "usage": {"prompt_tokens": 6000, "cached_prompt_tokens": 1000},
+        },
+        {
+            "kind": "stage_complete",
+            "reason": "deferred_execution",
+            "usage": {"prompt_tokens": 500, "cached_prompt_tokens": 0},
+        },
+    ]
+    breakdown = attribute_input_tokens(events)
+    assert breakdown.total_prompt_tokens == 6500
+    assert breakdown.cached_prompt_tokens == 1000
+    assert breakdown.system_and_tools_tokens == 2000
+    assert breakdown.tool_output_tokens == 2000
+    assert breakdown.retry_and_guard_tokens == 500
+    assert breakdown.cache_miss_and_compaction_tokens == 1000
+    assert breakdown.top_tool_output_sources[0] == ("local_exec_shell", 1500)

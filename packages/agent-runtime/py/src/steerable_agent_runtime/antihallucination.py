@@ -420,6 +420,34 @@ _MAX_NARRATIONS = 2
 # ---------------------------------------------------------------------------
 
 
+_USER_DATA_QUERY_INTENT = re.compile(
+    r"(多少|几个|几条|统计|汇总|平均|总计|总额|余额|日志|报错|文件|目录|列表|表里|数据库|查一?下|核实|验证|最新|当前|状态|结果|读取|看看|"
+    r"\b(?:count|total|sum|average|stats|status|check|verify|query|list|read|log|file|metric|balance)\b)",
+    re.IGNORECASE,
+)
+
+
+def user_has_data_query_intent(user_question: str) -> bool:
+    """Whether the user's question asks to inspect, query, or verify concrete data."""
+    q = (user_question or "").strip()
+    return bool(q and _USER_DATA_QUERY_INTENT.search(q))
+
+
+def should_run_grounding_judge_for_turn(
+    user_question: str,
+    text: str,
+    mode: str = "always",
+) -> bool:
+    """Apply the configured grounding trigger policy (`always` | `heuristic` | `off`)."""
+    if mode == "off":
+        return False
+    if mode == "heuristic":
+        return should_run_grounding_judge(text) and user_has_data_query_intent(
+            user_question
+        )
+    return should_run_grounding_judge(text)
+
+
 @dataclass(slots=True)
 class AntiHallucinationConfig:
     """Tunables for ``AntiHallucinationHooks``.
@@ -442,6 +470,7 @@ class AntiHallucinationConfig:
     enable_deferred: bool = True
     enable_grounding: bool = True
     enable_narration: bool = True
+    grounding_mode: Literal["always", "heuristic", "off"] = "always"
 
 
 class AntiHallucinationHooks(NoopHooks):
@@ -473,8 +502,11 @@ class AntiHallucinationHooks(NoopHooks):
     async def pre_step(
         self, transcript: "list[LLMMessage]", ctx: "LoopContext"
     ) -> PreStepAction:
+        honors_fn = getattr(self._provider, "honors_forced_tool_choice", None)
+        honors_forced = bool(honors_fn()) if callable(honors_fn) else True
         if (
             not self._config.enable_routing
+            or not honors_forced
             or self._config.mode == "plan"
             or self._route is not None
             or ctx.round_index != 0
@@ -511,7 +543,9 @@ class AntiHallucinationHooks(NoopHooks):
                     self._config.user_question, self._config.last_assistant_tail
                 )
             ]
-            reply, _usage = await self._provider.complete(messages, temperature=0)
+            reply, _usage = await self._provider.complete(
+                messages, temperature=0, cache_retention="none"
+            )
             parsed = parse_turn_route(reply.content_text)
             if parsed:
                 return parsed["route"]  # type: ignore[return-value]
@@ -598,7 +632,9 @@ class AntiHallucinationHooks(NoopHooks):
             and draft.tool_successes == 0
             and cfg.tools_available
             and self._route != "allow_no_tool"
-            and should_run_grounding_judge(content)
+            and should_run_grounding_judge_for_turn(
+                cfg.user_question, content, cfg.grounding_mode
+            )
         ):
             verdict = await self._judge_grounding(cfg.user_question, content)
             if verdict and verdict.get("fabricated"):
@@ -622,7 +658,9 @@ class AntiHallucinationHooks(NoopHooks):
                 LLMMessage.text_of(m["role"], m["content"])
                 for m in build_grounding_messages(user_question, assistant_reply)
             ]
-            reply, _usage = await self._provider.complete(messages, temperature=0)
+            reply, _usage = await self._provider.complete(
+                messages, temperature=0, cache_retention="none"
+            )
             return parse_grounding_verdict(reply.content_text)
         except Exception:
             return None
@@ -641,4 +679,6 @@ __all__ = [
     "parse_grounding_verdict",
     "parse_turn_route",
     "should_run_grounding_judge",
+    "should_run_grounding_judge_for_turn",
+    "user_has_data_query_intent",
 ]

@@ -11,6 +11,10 @@ export interface LlmAccount {
   status: 'ready' | 'unsupported' | 'missing_key' | 'failed';
   provider: 'deepseek' | 'moonshot' | null;
   label: string;
+  /** 命中的多连接 id（可选，便于多连接区分余额来源）。 */
+  connectionId?: string | null;
+  /** 命中的多连接自定义显示名（可选）。 */
+  connectionLabel?: string | null;
   available: boolean | null;
   currency: string | null;
   total: string | null;
@@ -57,17 +61,17 @@ const MOONSHOT_AI: AccountEndpoint = {
 
 const READY_TTL_MS = 30_000;
 const FAILED_TTL_MS = 15_000;
+const MAX_CACHE_ENTRIES = 16;
 
 interface CacheEntry {
-  fingerprint: string;
   at: number;
   value: LlmAccount;
 }
 
-let cache: CacheEntry | null = null;
+const cache = new Map<string, CacheEntry>();
 
 export function resetLlmAccountCache(): void {
-  cache = null;
+  cache.clear();
 }
 
 function empty(status: 'unsupported' | 'missing_key', endpoint: AccountEndpoint | null): LlmAccount {
@@ -238,24 +242,53 @@ async function fetchBalance(
   };
 }
 
+function withConnectionMeta(
+  account: LlmAccount,
+  meta: { connectionId?: string | null; connectionLabel?: string | null },
+): LlmAccount {
+  if (meta.connectionId === undefined && meta.connectionLabel === undefined) {
+    return account;
+  }
+  return {
+    ...account,
+    ...(meta.connectionId !== undefined ? { connectionId: meta.connectionId } : {}),
+    ...(meta.connectionLabel !== undefined ? { connectionLabel: meta.connectionLabel } : {}),
+  };
+}
+
 export async function readLlmAccount(
-  settings: { vendorId?: string; baseUrl?: string; apiKey?: string },
+  settings: {
+    vendorId?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    connectionId?: string | null;
+    connectionLabel?: string | null;
+  },
   options: ReadLlmAccountOptions = {},
 ): Promise<LlmAccount> {
+  const meta = {
+    connectionId: settings.connectionId,
+    connectionLabel: settings.connectionLabel,
+  };
   const endpoint = accountEndpointFor(settings);
-  if (!endpoint) return empty('unsupported', null);
+  if (!endpoint) return withConnectionMeta(empty('unsupported', null), meta);
   const apiKey = settings.apiKey?.trim() ?? '';
-  if (!apiKey) return empty('missing_key', endpoint);
+  if (!apiKey) return withConnectionMeta(empty('missing_key', endpoint), meta);
 
   const now = options.now ?? Date.now;
   const id = fingerprint(endpoint, apiKey);
-  const cached = cache;
-  if (!options.refresh && cached && cached.fingerprint === id) {
+  const cached = cache.get(id);
+  if (!options.refresh && cached) {
     const ttl = cached.value.status === 'ready' ? READY_TTL_MS : FAILED_TTL_MS;
-    if (now() - cached.at < ttl) return cached.value;
+    if (now() - cached.at < ttl) return withConnectionMeta(cached.value, meta);
   }
 
   const account = await fetchBalance(endpoint, apiKey, options.fetchImpl ?? fetch);
-  cache = { fingerprint: id, at: now(), value: account };
-  return account;
+  if (cache.has(id)) cache.delete(id);
+  else if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(id, { at: now(), value: account });
+  return withConnectionMeta(account, meta);
 }

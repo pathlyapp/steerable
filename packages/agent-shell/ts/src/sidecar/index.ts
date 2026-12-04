@@ -17,6 +17,7 @@ export {
   SidecarSandboxUnavailableError,
 } from './errors.js';
 export type {
+  SidecarAntiHallucinationOptions,
   SidecarChatStreamHandlers,
   SidecarChatStreamRequest,
   SidecarChildEvent,

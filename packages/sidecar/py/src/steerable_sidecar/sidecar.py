@@ -2461,6 +2461,12 @@ class Sidecar:
         if ah:
             ah_opts = ah if isinstance(ah, dict) else {}
             tool_context = params.get("toolContext") or {}
+            grounding_mode_raw = ah_opts.get("groundingMode")
+            grounding_mode = (
+                grounding_mode_raw
+                if grounding_mode_raw in ("always", "heuristic", "off")
+                else "always"
+            )
             hooks = ChainHooks(
                 AntiHallucinationHooks(
                     provider,
@@ -2472,6 +2478,11 @@ class Sidecar:
                         ),
                         max_retries=int(ah_opts.get("maxRetries") or 2),
                         tools_available=bool(params.get("tools")),
+                        enable_routing=bool(ah_opts.get("enableRouting", True)),
+                        enable_deferred=bool(ah_opts.get("enableDeferred", True)),
+                        enable_grounding=bool(ah_opts.get("enableGrounding", True)),
+                        enable_narration=bool(ah_opts.get("enableNarration", True)),
+                        grounding_mode=grounding_mode,
                     ),
                 ),
                 hooks,
@@ -4757,6 +4768,21 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
     # may send one model service direct and leave the rest proxied.
     direct_connection = bool(params.get("directConnection"))
 
+    explicit_cache_key = params.get("promptCacheKey") or params.get("prompt_cache_key")
+    if isinstance(explicit_cache_key, str) and explicit_cache_key.strip():
+        prompt_cache_key: str | None = explicit_cache_key.strip()
+    else:
+        session_seed = params.get("recordId") or params.get("chatId")
+        if isinstance(session_seed, str) and session_seed.strip():
+            import hashlib
+
+            digest = hashlib.sha256(
+                f"{session_seed.strip()}\0{model}".encode("utf-8")
+            ).hexdigest()[:24]
+            prompt_cache_key = f"steerable:{digest}"
+        else:
+            prompt_cache_key = None
+
     if provider_kind in {"openai", "openai_compat", "openai-compatible", "ollama"}:
         from steerable_agent_runtime.llm import (
             OpenAICompatFlags,
@@ -4799,6 +4825,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
                     reasoning_effort=(
                         str(reasoning_effort) if reasoning_effort else None
                     ),
+                    prompt_cache_key=prompt_cache_key,
                     force_direct=direct_connection,
                 )
             )
@@ -4837,6 +4864,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
                     reasoning_effort=(
                         str(reasoning_effort) if reasoning_effort else None
                     ),
+                    prompt_cache_key=prompt_cache_key,
                     force_direct=direct_connection,
                 )
             )

@@ -267,8 +267,11 @@ def test_registry_covers_documented_vendors() -> None:
     assert entry is not None
     assert "reasoning_content" in entry.reasoning_delta_fields
     assert "prompt_cache_hit_tokens" in entry.cached_tokens_fields
-    # The reference API itself needs no entry.
-    assert compat_for_base_url("https://api.openai.com/v1") is None
+    # OpenAI official API opts into prompt_cache_key while keeping reference defaults elsewhere.
+    openai_entry = compat_for_base_url("https://api.openai.com/v1")
+    assert openai_entry is not None
+    assert openai_entry.supports_prompt_cache_key is True
+    assert compat_for_base_url("https://unknown.example.com/v1") is None
     openrouter = compat_for_base_url("https://openrouter.ai/api/v1")
     assert openrouter is not None
     # include_usage stays ON: the 404 came from pairing it with
@@ -385,3 +388,74 @@ def test_explicit_extra_kwargs_still_win_over_flags() -> None:
     assert json.dumps(body)  # serializable
     assert body["max_tokens"] == 11
     assert "max_completion_tokens" not in body
+
+
+def test_prompt_cache_key_and_anthropic_thinking_tool_choice_guards() -> None:
+    from steerable_agent_runtime.llm import (
+        AnthropicProvider,
+        LLMMessage,
+        OpenAIResponsesProvider,
+    )
+
+    msg = [LLMMessage.text_of("user", "hi")]
+
+    # Third-party default omits prompt_cache_key.
+    third_party = _provider(base_url="https://proxy.example.com/v1")
+    third_party.prompt_cache_key = "steerable:abc123"
+    body_third_party = third_party._build_body(
+        messages=msg, tools=None, temperature=None, max_tokens=None, stream=True, extra={}
+    )
+    assert "prompt_cache_key" not in body_third_party
+
+    # Official OpenAI emits prompt_cache_key unless cache_retention="none".
+    openai = _provider(
+        base_url="https://api.openai.com/v1",
+        compat=compat_for_base_url("https://api.openai.com/v1"),
+    )
+    openai.prompt_cache_key = "steerable:abc123"
+    body_openai = openai._build_body(
+        messages=msg, tools=None, temperature=None, max_tokens=None, stream=True, extra={}
+    )
+    assert body_openai["prompt_cache_key"] == "steerable:abc123"
+    body_suppressed = openai._build_body(
+        messages=msg,
+        tools=None,
+        temperature=None,
+        max_tokens=None,
+        stream=False,
+        extra={"cache_retention": "none"},
+    )
+    assert "prompt_cache_key" not in body_suppressed
+    assert "cache_retention" not in body_suppressed
+
+    # Responses API emits prompt_cache_key unless cache_retention="none".
+    resp = OpenAIResponsesProvider(
+        name="openai-responses",
+        model="gpt-5",
+        base_url="https://api.openai.com/v1",
+        prompt_cache_key="steerable:resp123",
+    )
+    resp_body = resp._build_body(
+        messages=msg, tools=None, temperature=None, max_tokens=None, stream=True, extra={}
+    )
+    assert resp_body["prompt_cache_key"] == "steerable:resp123"
+    resp_suppressed = resp._build_body(
+        messages=msg,
+        tools=None,
+        temperature=None,
+        max_tokens=None,
+        stream=False,
+        extra={"cache_retention": "none"},
+    )
+    assert "prompt_cache_key" not in resp_suppressed
+
+    # Anthropic downgrades forced tool_choice when thinking is enabled.
+    anth = AnthropicProvider(name="anthropic", model="claude-sonnet-4-5")
+    anth_body = anth._build_body(
+        messages=msg,
+        tools=None,
+        temperature=None,
+        max_tokens=None,
+        extra={"thinking": {"type": "enabled", "budget_tokens": 1024}, "tool_choice": {"type": "any"}},
+    )
+    assert anth_body["tool_choice"] == {"type": "auto"}

@@ -10,6 +10,9 @@ import {
   llmSettingsCarryRetiredDeepSeekModel,
   llmSettingsMatchOllamaDefaults,
   mergeLlmSettings,
+  normalizeLlmSettingsDocument,
+  resolveAntiHallucinationPolicy,
+  resolveConnectionSettings,
   sanitizeCompatOverrides,
   sanitizeLlmProvider,
   sanitizePresetsChoice,
@@ -332,5 +335,88 @@ describe('resolveLockedLlmSettings', () => {
   it('缺 llm.model 时 fail loud', () => {
     expect(() => resolveLockedLlmSettings({})).toThrow(/llm.model/);
     expect(() => resolveLockedLlmSettings(undefined)).toThrow(/must declare llm/);
+  });
+});
+
+describe('resolveAntiHallucinationPolicy & preTurnRouting', () => {
+  it('defaults to routing off and heuristic grounding', () => {
+    expect(
+      resolveAntiHallucinationPolicy({
+        provider: 'openai-compat',
+        baseUrl: 'https://api.deepseek.com',
+      }),
+    ).toEqual({
+      enableRouting: false,
+      enableDeferred: true,
+      enableGrounding: true,
+      enableNarration: true,
+      groundingMode: 'heuristic',
+    });
+  });
+
+  it('auto mode enables routing only for ollama / loopback endpoints', () => {
+    expect(
+      resolveAntiHallucinationPolicy({
+        provider: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        preTurnRouting: 'auto',
+      }).enableRouting,
+    ).toBe(true);
+    expect(
+      resolveAntiHallucinationPolicy({
+        provider: 'openai-compat',
+        baseUrl: 'http://localhost:8000/v1',
+        preTurnRouting: 'auto',
+      }).enableRouting,
+    ).toBe(true);
+    expect(
+      resolveAntiHallucinationPolicy({
+        provider: 'openai-compat',
+        baseUrl: 'https://api.openai.com/v1',
+        preTurnRouting: 'auto',
+      }).enableRouting,
+    ).toBe(false);
+    expect(
+      resolveAntiHallucinationPolicy({
+        provider: 'openai-compat',
+        baseUrl: 'https://api.openai.com/v1',
+        preTurnRouting: 'on',
+      }).enableRouting,
+    ).toBe(true);
+    expect(
+      resolveAntiHallucinationPolicy({
+        provider: 'openai-compat',
+        baseUrl: 'https://api.openai.com/v1',
+        preTurnRouting: 'on',
+        compat: { supportsForcedToolChoice: false },
+      }).enableRouting,
+    ).toBe(false);
+    expect(
+      resolveAntiHallucinationPolicy({
+        provider: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        preTurnRouting: 'auto',
+        compat: { supportsForcedToolChoice: false },
+      }).enableRouting,
+    ).toBe(false);
+  });
+
+  it('preserves preTurnRouting and supportsPromptCacheKey through document normalization', () => {
+    const doc = normalizeLlmSettingsDocument({
+      defaultConnectionId: 'c1',
+      connections: [
+        {
+          id: 'c1',
+          provider: 'openai-compat',
+          model: 'gpt-5',
+          preTurnRouting: 'auto',
+          compat: { supportsPromptCacheKey: true },
+          enabled: true,
+        },
+      ],
+    });
+    const resolved = resolveConnectionSettings(doc, 'c1');
+    expect(resolved.preTurnRouting).toBe('auto');
+    expect(resolved.compat?.supportsPromptCacheKey).toBe(true);
   });
 });

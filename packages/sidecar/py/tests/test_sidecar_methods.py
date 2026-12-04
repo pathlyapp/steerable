@@ -152,6 +152,7 @@ async def test_compat_describe_serves_the_framework_flag_vocabulary(
         "reasoningDeltaFields",
         "reasoningEchoField",
         "supportsForcedToolChoice",
+        "supportsPromptCacheKey",
         "echoEmptyReasoningForToolCalls",
         "cachedTokensFields",
     }

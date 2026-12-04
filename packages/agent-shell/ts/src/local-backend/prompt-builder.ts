@@ -125,6 +125,10 @@ export function conditionsFromTools(
  */
 export async function buildSystemPrompt(options: BuildPromptOptions = {}): Promise<BuiltPrompt> {
   const conditions = new Set<string>(options.conditions ?? []);
+  const hasExplicitOsCondition = Array.from(conditions).some((c) => c.startsWith('os:'));
+  if (!hasExplicitOsCondition) {
+    conditions.add(process.platform === 'win32' ? 'os:win32' : 'os:posix');
+  }
   if (options.toolNames) {
     for (const c of conditionsFromTools(options.toolNames, options.autoHasTools ?? true)) {
       conditions.add(c);
@@ -194,7 +198,9 @@ export async function buildSystemPrompt(options: BuildPromptOptions = {}): Promi
 
   // `{agentName}` 优先用本轮智能体显示名，没有绑定智能体时才用产品品牌。
   const body = modules
-    .map((m) => renderSkillContent(m, brandSkillVars({ identityName: options.identityName })))
+    .map((m) =>
+      renderSkillContent(m, brandSkillVars({ identityName: options.identityName }), conditions),
+    )
     .join('\n\n');
 
   return {
@@ -261,14 +267,26 @@ export function brandSkillVars(options: { identityName?: string | null } = {}): 
   };
 }
 
-/** 技能正文渲染:把 `{scripts}` 及额外占位符解析为绝对路径。 */
+/**
+ * 技能正文渲染：
+ * 1. 按 `<!-- @if <cond> -->...<!-- @endif -->` 裁剪条件块（如 `os:win32` / `os:posix`）；
+ * 2. 把 `{scripts}` 及额外占位符解析为绝对路径。
+ */
 export function renderSkillContent(
   m: SkillModule,
   vars?: Record<string, string>,
+  conditions?: ReadonlySet<string>,
 ): string {
   const scriptsPath = path.join(m.skillsDir, m.dirName, 'scripts');
   // Replace {scripts}/ or {scripts}\ with the correct path to ensure uniform slashes
   let content = m.content;
+  if (conditions) {
+    content = content.replace(
+      /<!--\s*@if\s+([A-Za-z0-9:_-]+)\s*-->([\s\S]*?)<!--\s*@endif\s*-->/g,
+      (_match, cond: string, inner: string) => (conditions.has(cond) ? inner.trim() : ''),
+    );
+    content = content.replace(/\n{3,}/g, '\n\n').trim();
+  }
   content = content.replace(/\{scripts\}[\/\\]/g, scriptsPath + path.sep);
   content = content.replace(/\{scripts\}/g, scriptsPath);
   if (vars) {

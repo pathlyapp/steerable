@@ -346,7 +346,7 @@ describe('local-api LLM 设置与目录', () => {
     expect(request).toHaveBeenCalledWith({ method: 'GET', path: '/api/v2/sidecar/sandbox-posture' });
   });
 
-  it('getLlmAccount 读取供应商余额，refresh 带查询参数', async () => {
+  it('getLlmAccount 读取供应商余额，支持 refresh 与 connectionId 查询参数', async () => {
     const request = installBridge();
     request.mockResolvedValue({ status: 'unsupported' });
     await api.getLlmAccount();
@@ -355,6 +355,16 @@ describe('local-api LLM 设置与目录', () => {
     expect(request).toHaveBeenLastCalledWith({
       method: 'GET',
       path: '/api/v2/llm/account?refresh=1',
+    });
+    await api.getLlmAccount(false, 'conn_b');
+    expect(request).toHaveBeenLastCalledWith({
+      method: 'GET',
+      path: '/api/v2/llm/account?connectionId=conn_b',
+    });
+    await api.getLlmAccount(true, 'conn_b');
+    expect(request).toHaveBeenLastCalledWith({
+      method: 'GET',
+      path: '/api/v2/llm/account?refresh=1&connectionId=conn_b',
     });
   });
 

@@ -3481,3 +3481,53 @@ async def test_metrics_export_rejects_an_empty_or_invalid_batch() -> None:
         )
     )
     assert "error" in not_an_object
+
+
+def test_default_llm_provider_factory_derives_deterministic_prompt_cache_key() -> None:
+    """R3: sidecar derives a deterministic, opaque prompt_cache_key from (recordId|chatId, model)."""
+    from steerable_sidecar.sidecar import default_llm_provider_factory
+
+    p1 = default_llm_provider_factory(
+        {
+            "provider": "openai_compat",
+            "model": "gpt-5",
+            "baseUrl": "https://api.openai.com/v1",
+            "apiKey": "sk-test",
+            "chatId": "chat-42",
+        }
+    )
+    p2 = default_llm_provider_factory(
+        {
+            "provider": "openai_compat",
+            "model": "gpt-5",
+            "baseUrl": "https://api.openai.com/v1",
+            "apiKey": "sk-test",
+            "chatId": "chat-42",
+        }
+    )
+    p_other_model = default_llm_provider_factory(
+        {
+            "provider": "openai_compat",
+            "model": "gpt-5-mini",
+            "baseUrl": "https://api.openai.com/v1",
+            "apiKey": "sk-test",
+            "chatId": "chat-42",
+        }
+    )
+    p_resp = default_llm_provider_factory(
+        {
+            "provider": "openai-responses",
+            "model": "gpt-5",
+            "baseUrl": "https://api.openai.com/v1",
+            "apiKey": "sk-test",
+            "recordId": "rec-99",
+        }
+    )
+    assert p1.prompt_cache_key is not None
+    assert p1.prompt_cache_key.startswith("steerable:")
+    assert p1.prompt_cache_key == p2.prompt_cache_key
+    assert p1.prompt_cache_key != p_other_model.prompt_cache_key
+    assert "chat-42" not in p1.prompt_cache_key
+    assert p_resp.prompt_cache_key is not None
+    assert p_resp.prompt_cache_key.startswith("steerable:")
+    assert "rec-99" not in p_resp.prompt_cache_key

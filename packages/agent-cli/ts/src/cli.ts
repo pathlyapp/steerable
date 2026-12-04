@@ -123,6 +123,7 @@ async function runCli(options: CliOptions): Promise<number> {
         'no-redact-content': { type: 'boolean', default: false },
         suite: { type: 'string' },
         model: { type: 'string' },
+        connection: { type: 'string' },
         'base-url': { type: 'string' },
       },
     });
@@ -319,6 +320,9 @@ async function runCommand(
     task: task.trim(),
     ...(typeof parsed.values.chat === 'string' ? { chatId: parsed.values.chat } : {}),
     ...(typeof parsed.values.agent === 'string' ? { agentId: parsed.values.agent } : {}),
+    ...(typeof parsed.values.model === 'string' && parsed.values.model.trim()
+      ? { model: parsed.values.model.trim() }
+      : {}),
     files: (parsed.values.file as string[] | undefined) ?? [],
     policy,
     json: parsed.values.json === true,
@@ -326,6 +330,8 @@ async function runCommand(
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     verbose: parsed.values.verbose === true,
   };
+  const requestedConnection =
+    typeof parsed.values.connection === 'string' ? parsed.values.connection.trim() : '';
   const spec = projectSpec(parsed);
   if (spec.kind === 'error') {
     stderr.write(`${present(options, spec.message)}\n`);
@@ -334,17 +340,104 @@ async function runCommand(
   return withClient(parsed, options, async (client, signal) => {
     const bound = await bindAndTrust(client, parsed, spec, stderr);
     if (typeof bound === 'number') return bound;
+    let resolvedConnection: ResolvedCliConnection | null = null;
+    if (requestedConnection) {
+      const outcome = await resolveCliConnection(client, requestedConnection, stderr);
+      if (typeof outcome === 'number') return outcome;
+      resolvedConnection = outcome;
+    }
+    const turnRequest: RunRequest = {
+      ...request,
+      ...(bound ? { projectId: bound.id } : {}),
+      ...(resolvedConnection
+        ? {
+            connectionId: resolvedConnection.id,
+            model: request.model ?? resolvedConnection.model,
+          }
+        : {}),
+    };
     // After binding, before the chat exists: a usage error must win over the
     // credential check, and a missing key must not leave an empty chat behind.
     if (parsed.values['no-preflight'] !== true) {
-      const blocked = await preflightGate(client, request, stdout, stderr, options);
+      const blocked = await preflightGate(
+        client,
+        turnRequest,
+        stdout,
+        stderr,
+        options,
+        resolvedConnection?.settings,
+      );
       if (blocked !== null) return blocked;
     }
-    return runTurn(client, {
-      ...request,
-      ...(bound ? { projectId: bound.id } : {}),
-    }, stdout, stderr, signal);
+    return runTurn(client, turnRequest, stdout, stderr, signal);
   });
+}
+
+interface ResolvedCliConnection {
+  id: string;
+  model: string;
+  settings: Record<string, unknown>;
+}
+
+interface StoredConnectionEntry {
+  id?: string;
+  label?: string;
+  model?: string;
+  enabled?: boolean;
+  [key: string]: unknown;
+}
+
+async function resolveCliConnection(
+  client: AgentClient,
+  query: string,
+  stderr: NodeJS.WritableStream,
+): Promise<ResolvedCliConnection | number> {
+  const response = await client.request('GET', '/api/v2/local-settings/llm/connections', undefined);
+  if (response.status !== 200) {
+    stderr.write(`failed to read LLM connections (${response.status})\n`);
+    return EXIT_CONFIG;
+  }
+  const doc = (response.data ?? {}) as { connections?: StoredConnectionEntry[] };
+  const connections = Array.isArray(doc.connections) ? doc.connections : [];
+  const exact = connections.find((c) => c.id === query);
+  const lower = query.toLowerCase();
+  const matches = exact
+    ? [exact]
+    : connections.filter(
+        (c) => typeof c.label === 'string' && c.label.trim().toLowerCase() === lower,
+      );
+
+  if (matches.length === 0) {
+    const enabled = connections
+      .filter((c) => c.enabled !== false && c.id)
+      .map((c) => (c.label ? `${c.id} (${c.label})` : String(c.id)));
+    const hint = enabled.length > 0 ? ` Available: ${enabled.join(', ')}` : '';
+    stderr.write(`unknown --connection "${query}".${hint}\n`);
+    return EXIT_USAGE;
+  }
+  if (matches.length > 1) {
+    const ids = matches.map((c) => c.id).filter(Boolean).join(', ');
+    stderr.write(
+      `ambiguous --connection "${query}" matches multiple connections (${ids}); pass an explicit connection id.\n`,
+    );
+    return EXIT_USAGE;
+  }
+  const chosen = matches[0];
+  if (chosen.enabled === false) {
+    stderr.write(
+      `connection "${chosen.label || chosen.id}" (${chosen.id}) is disabled; enable it in Settings first.\n`,
+    );
+    return EXIT_USAGE;
+  }
+  if (!chosen.id || !chosen.model) {
+    stderr.write(`connection "${query}" is missing id or model\n`);
+    return EXIT_CONFIG;
+  }
+  return {
+    id: chosen.id,
+    model: chosen.model,
+    settings: chosen as Record<string, unknown>,
+  };
 }
 
 /**
@@ -362,10 +455,16 @@ async function preflightGate(
   stdout: NodeJS.WritableStream,
   stderr: NodeJS.WritableStream,
   options: CliOptions,
+  overrideSettings?: Record<string, unknown>,
 ): Promise<number | null> {
-  const response = await client.request('GET', '/api/v2/local-settings/llm', undefined);
-  if (response.status !== 200) return null;
-  const settings = (response.data ?? {}) as Record<string, unknown>;
+  let settings: Record<string, unknown>;
+  if (overrideSettings) {
+    settings = overrideSettings;
+  } else {
+    const response = await client.request('GET', '/api/v2/local-settings/llm', undefined);
+    if (response.status !== 200) return null;
+    settings = (response.data ?? {}) as Record<string, unknown>;
+  }
   const result = preflightApiKey(settings, process.env);
   if (result.ok) return null;
   const fixes = preflightFixes(result.envNames, options.commandName ?? 'steerable-cli');

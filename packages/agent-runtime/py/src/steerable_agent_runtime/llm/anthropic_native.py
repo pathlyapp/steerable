@@ -205,7 +205,16 @@ class AnthropicProvider:
             anth_tools = [_openai_tool_to_anthropic(t) for t in tools if isinstance(t, dict)]
             if anth_tools:
                 body["tools"] = anth_tools
+        extra.pop("cache_retention", None)
         body.update(extra)
+        thinking = body.get("thinking")
+        thinking_enabled = isinstance(thinking, dict) and thinking.get("type") != "disabled"
+        if thinking_enabled and "tool_choice" in body:
+            tc = body["tool_choice"]
+            if tc in ("required", "any"):
+                body["tool_choice"] = "auto"
+            elif isinstance(tc, dict) and tc.get("type") in ("any", "tool"):
+                body["tool_choice"] = {"type": "auto"}
         return body
 
 

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LLM_SETTINGS_CHANGED_EVENT, type LlmAccount } from '@/lib/local-api';
 
 let bridgeOn = true;
-const getLlmAccount = vi.fn<(refresh?: boolean) => Promise<LlmAccount>>();
+const getLlmAccount = vi.fn<(refresh?: boolean, connectionId?: string) => Promise<LlmAccount>>();
 
 vi.mock('@/lib/host-bridge', () => ({
   hasHostBridge: () => bridgeOn,
@@ -11,7 +11,9 @@ vi.mock('@/lib/host-bridge', () => ({
 
 vi.mock('@/lib/local-api', () => ({
   LLM_SETTINGS_CHANGED_EVENT: 'steerable:llm-settings-changed',
-  getLlmAccount: (refresh?: boolean) => getLlmAccount(refresh),
+  ACTIVE_LLM_CONNECTION_CHANGED_EVENT: 'steerable:active-llm-connection-changed',
+  getLlmAccount: (refresh?: boolean, connectionId?: string) =>
+    connectionId !== undefined ? getLlmAccount(refresh, connectionId) : getLlmAccount(refresh),
 }));
 
 const { SidebarAccount } = await import('./SidebarAccount');
@@ -119,5 +121,66 @@ describe('SidebarAccount', () => {
     render(<SidebarAccount />);
     await waitFor(() => expect(getLlmAccount).toHaveBeenCalled());
     expect(screen.queryByTestId('sidebar-account')).toBeNull();
+  });
+
+  it('unsupported 或后台隐藏时不继续空轮询，并跟随活跃连接切换刷新', async () => {
+    vi.useFakeTimers();
+    try {
+      getLlmAccount.mockResolvedValue({
+        status: 'unsupported',
+        provider: null,
+        label: '',
+        available: null,
+        currency: null,
+        total: null,
+        granted: null,
+        toppedUp: null,
+      });
+      render(<SidebarAccount />);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(getLlmAccount).toHaveBeenCalledTimes(1);
+
+      // 推进 3 个轮询周期，unsupported 不再触发轮询。
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(getLlmAccount).toHaveBeenCalledTimes(1);
+
+      // 触发设置保存事件后重新探测一次，若已切到支持余额的服务商则恢复展示。
+      getLlmAccount.mockResolvedValue(READY);
+      fireEvent(window, new Event(LLM_SETTINGS_CHANGED_EVENT));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(getLlmAccount).toHaveBeenCalledTimes(2);
+      expect(getLlmAccount).toHaveBeenLastCalledWith(true);
+
+      // 切换活跃连接后立即带 connectionId 重新拉取。
+      getLlmAccount.mockResolvedValue({
+        ...READY,
+        connectionId: 'conn_kimi',
+        connectionLabel: '备用 DeepSeek',
+      });
+      fireEvent(
+        window,
+        new CustomEvent('steerable:active-llm-connection-changed', {
+          detail: { connectionId: 'conn_kimi' },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(10);
+      expect(getLlmAccount).toHaveBeenLastCalledWith(false, 'conn_kimi');
+
+      // 切入后台后暂停轮询。
+      const callsBeforeHidden = getLlmAccount.mock.calls.length;
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      fireEvent(document, new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(getLlmAccount).toHaveBeenCalledTimes(callsBeforeHidden);
+
+      // 恢复前台且超过周期时补拉一次。
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      fireEvent(document, new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(getLlmAccount).toHaveBeenCalledTimes(callsBeforeHidden + 1);
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      vi.useRealTimers();
+    }
   });
 });

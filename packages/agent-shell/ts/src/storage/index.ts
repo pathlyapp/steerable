@@ -67,6 +67,9 @@ import type { UiSurfaceSpec, VerifierIssue } from '../scenario/pack.js';
 import type { AgentSeed } from '../scenario/pack.js';
 import {
   buildUsageSummary,
+  type UsageConnectionBucket,
+  type UsageConnectionMeta,
+  type UsageConnectionRow,
   type UsageSummary,
   type UsageSummaryRow,
 } from './usage-summary.js';
@@ -74,7 +77,7 @@ import type { ReliabilitySummary } from './reliability-summary.js';
 import type { TenantScope } from './driver.js';
 import type { ScopedStore } from './scoped-store.js';
 
-export type { UsageModelBucket, UsageSummary } from './usage-summary.js';
+export type { UsageConnectionBucket, UsageModelBucket, UsageSummary } from './usage-summary.js';
 
 export interface ChatSessionRecord {
   id: string;
@@ -734,6 +737,8 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
     // R5 子代理用量：partial 表示这一行不含全部花费（外部引擎子代理不报
     // token）。NULL 表示数字就是全部账单——「缺一块」和「完整」必须能区分。
     this.ensureColumn('usage_events', 'usage_note', 'TEXT');
+    // 23期 R4 多连接归因：记录该条用量事件命中的 LLM 连接 id；历史行为 NULL。
+    this.ensureColumn('usage_events', 'connection_id', 'TEXT');
 
     // R6 角色级模型：委派画像可以钉模型与推理强度。NULL = 跟随父级，
     // 所以旧行（与未配置的智能体）行为与改前一致。
@@ -1790,6 +1795,7 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
     kind: string;
     provider?: string | null;
     model?: string | null;
+    connectionId?: string | null;
     promptTokens: number;
     completionTokens: number;
     totalTokens: number;
@@ -1814,8 +1820,8 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
   }): Promise<void> {
     this.db.prepare(`
       INSERT INTO usage_events
-        (tenant_id, user_id, id, chat_id, kind, provider, model, prompt_tokens, completion_tokens, total_tokens, cached_prompt_tokens, cost_usd, created_at, outcome, failure_kind, attempts, retried, used_direct, usage_note)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (tenant_id, user_id, id, chat_id, kind, provider, model, connection_id, prompt_tokens, completion_tokens, total_tokens, cached_prompt_tokens, cost_usd, created_at, outcome, failure_kind, attempts, retried, used_direct, usage_note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       this.scope.tenantId,
       this.scope.userId,
@@ -1824,6 +1830,7 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
       input.kind,
       input.provider ?? null,
       input.model ?? null,
+      input.connectionId ?? null,
       Math.max(0, Math.floor(input.promptTokens)),
       Math.max(0, Math.floor(input.completionTokens)),
       Math.max(0, Math.floor(input.totalTokens)),
@@ -1925,7 +1932,33 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
       GROUP BY model, provider
       ORDER BY total_tokens DESC
     `).all(this.scope.tenantId, this.scope.userId, since) as UsageSummaryRow[];
-    return buildUsageSummary(rows, sinceDays);
+    const connectionRows = this.db.prepare(`
+      SELECT
+        connection_id,
+        COALESCE(MAX(provider), '') AS provider,
+        COUNT(*) AS turns,
+        SUM(prompt_tokens) AS prompt_tokens,
+        SUM(completion_tokens) AS completion_tokens,
+        SUM(total_tokens) AS total_tokens,
+        SUM(cached_prompt_tokens) AS cached_prompt_tokens,
+        SUM(cost_usd) AS cost_usd
+      FROM usage_events
+      WHERE tenant_id = ? AND user_id = ? AND created_at >= ?
+      GROUP BY connection_id
+      ORDER BY total_tokens DESC
+    `).all(this.scope.tenantId, this.scope.userId, since) as UsageConnectionRow[];
+    const doc = await this.getLlmSettingsDocument();
+    const connectionMeta = new Map<string, UsageConnectionMeta>();
+    if (doc) {
+      for (const conn of doc.connections) {
+        connectionMeta.set(conn.id, {
+          label: conn.label,
+          provider: conn.provider,
+          model: conn.model,
+        });
+      }
+    }
+    return buildUsageSummary(rows, sinceDays, connectionRows, connectionMeta);
   }
 
   private readLlmSettingsValue(): unknown {

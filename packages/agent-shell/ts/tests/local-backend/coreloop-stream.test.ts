@@ -882,4 +882,33 @@ describe('streamCoreLoopTurn / delegate-on-pool subagent wiring', () => {
     expect(outcome.status).toBe('completed');
     expect(outcome.sidecarLost).toBeUndefined();
   });
+
+  it('defaults antiHallucination to routing off + heuristic grounding and forwards overrides (T-UNIT-R1-01)', async () => {
+    const { supervisor, sent } = makeSupervisor([
+      { method: 'done', payload: { streamId: 'stream-1', ok: true, status: 'completed' } },
+    ]);
+    await streamCoreLoopTurn({
+      ...BASE_OPTIONS,
+      supervisor,
+      onText: () => {},
+    });
+    expect(sent[0].antiHallucination).toEqual({
+      enableRouting: false,
+      enableDeferred: true,
+      enableGrounding: true,
+      enableNarration: true,
+      groundingMode: 'heuristic',
+    });
+
+    const { supervisor: sup2, sent: sent2 } = makeSupervisor([
+      { method: 'done', payload: { streamId: 'stream-2', ok: true, status: 'completed' } },
+    ]);
+    await streamCoreLoopTurn({
+      ...BASE_OPTIONS,
+      supervisor: sup2,
+      antiHallucination: { enableRouting: true, groundingMode: 'always' },
+      onText: () => {},
+    });
+    expect(sent2[0].antiHallucination).toEqual({ enableRouting: true, groundingMode: 'always' });
+  });
 });

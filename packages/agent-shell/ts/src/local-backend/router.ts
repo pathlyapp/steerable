@@ -33,7 +33,6 @@ import {
   resolveAutoContinueMax,
 } from './auto-continue-helper.js';
 import {
-  buildActiveGoalContext,
   buildGoalContinuationPrompt,
   shouldContinueGoal,
 } from './goal-continuation-helper.js';
@@ -77,7 +76,7 @@ import {
 import { getBrand } from '../brand.js';
 import { recordInsightEvent, recordInsightTurn, recordInsightProfile } from '../insights/record.js';
 import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle } from '../insights/flush.js';
-import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, factoryLlmSettingsDocument, normalizeLlmSettingsDocument, resolveConnectionSettings } from '../storage/llm-settings.js';
+import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, normalizeLlmSettingsDocument, resolveConnectionSettings } from '../storage/llm-settings.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
 import { ensureCodeScratchDir } from '../code-scratch.js';
@@ -2998,10 +2997,29 @@ export class LocalBackendRouter {
     }
 
     if (method === 'GET' && pathname === '/api/v2/llm/account') {
-      const settings = resolveRuntimeLlmSettings(await this.store.getLlmSettings());
-      const account = await readLlmAccount(settings, {
-        refresh: url.searchParams.get('refresh') === '1',
-      });
+      const requestedId = url.searchParams.get('connectionId') || undefined;
+      const settings = await this.settingsForConnection(requestedId);
+      let connectionId: string | null | undefined;
+      let connectionLabel: string | null | undefined;
+      if (!isProductLlmLocked()) {
+        const doc = await this.store.getLlmSettingsDocument?.();
+        if (doc) {
+          const matched =
+            (requestedId
+              ? doc.connections.find((c) => c.id === requestedId && c.enabled)
+              : undefined) ??
+            doc.connections.find((c) => c.id === doc.defaultConnectionId) ??
+            doc.connections[0];
+          if (matched) {
+            connectionId = matched.id;
+            connectionLabel = matched.label ?? null;
+          }
+        }
+      }
+      const account = await readLlmAccount(
+        { ...settings, connectionId, connectionLabel },
+        { refresh: url.searchParams.get('refresh') === '1' },
+      );
       return { status: 200, data: account };
     }
 
@@ -3058,6 +3076,7 @@ export class LocalBackendRouter {
             : undefined,
           compat: sanitizeCompatOverrides(payload.compat),
           presets: sanitizePresetsChoice(payload.presets),
+          preTurnRouting: sanitizePreTurnRouting(payload.preTurnRouting),
         }, this.store);
         // 立即让新默认超时对后续 local_exec_shell 生效（重启后由 main.ts 启动时恢复）。
         setDefaultExecTimeoutMs(
@@ -4007,7 +4026,7 @@ export class LocalBackendRouter {
       ],
     });
 
-    const { systemPrompt, messages, skillContext } =
+    const { systemPrompt, messages, skillContext, activeGoalObjective, polluted } =
       await this.buildConversationMessages(
         chatId,
         cleanUserMessageText,
@@ -4034,6 +4053,8 @@ export class LocalBackendRouter {
       // systemPrompt / skillContext ride along).
       messages: isResume ? [] : messages,
       skillContext,
+      activeGoalObjective,
+      polluted,
       turnTools,
       toolPolicy: turnAgents.capability.toolPolicy,
       chatMode,
@@ -4400,6 +4421,8 @@ export class LocalBackendRouter {
     systemPrompt: string;
     messages: LlmMessage[];
     skillContext: SkillTurnContext | null;
+    activeGoalObjective?: string;
+    polluted?: boolean;
   }> {
     // 跨轮压缩由框架 CoreLoop 拥有：token 压力触发 CompactionHooks（已接真实
     // summarizer），压缩边界持久化到 durable record，W6-10 透视 reconcile 保证
@@ -4486,15 +4509,14 @@ export class LocalBackendRouter {
     const runtimeEnvironment = this.buildRuntimeEnvironmentContext(chatMode, workspaceRoot);
     // 名录进 realityCheck：两条系统提示拼装路径（技能拼装 / 用户整段覆盖）
     // 都会带上它，且位置在末尾——不动技能正文那段 prompt cache 前缀。
+    // 动态目标状态（activeGoal）与历史污染告警（polluted）走 worldState 增量补丁，
+    // 不拼进静态 systemPrompt，确保同会话内 Goal 变化不破坏 KV-Cache 前缀。
     const activeGoal = (await this.toolRouter.goals().get(chatId)).goal;
-    const goalContext = activeGoal?.phase === 'active'
-      ? buildActiveGoalContext(activeGoal.objective)
-      : '';
+    const osCondition = process.platform === 'win32' ? 'os:win32' : 'os:posix';
     const realityCheck =
       runtimeEnvironment +
-      this.buildToolRealityCheck(turnTools, polluted, chatMode) +
-      buildDelegateRosterHint([...delegates.mention, ...delegates.ambient]) +
-      goalContext;
+      this.buildToolRealityCheck(turnTools, chatMode) +
+      buildDelegateRosterHint([...delegates.mention, ...delegates.ambient]);
 
     // 用户显式覆盖（payload.systemPrompt 优先 / settings.systemPrompt 自定义了且非默认值次之）走
     // "整段替换"路径，保持旧行为可被外部完全控制；否则交给 skill-based
@@ -4553,7 +4575,7 @@ export class LocalBackendRouter {
       forcedSkillExcludes = excludeSkillNames;
       const built = await buildSystemPrompt({
         toolNames,
-        conditions: chatMode === 'plan' ? ['plan-mode'] : [],
+        conditions: chatMode === 'plan' ? ['plan-mode', osCondition] : [osCondition],
         excludeSkillNames,
         pinnedSkillNames: capability.pinnedSkills,
         personaPreamble: effectivePersonaPreamble,
@@ -4567,6 +4589,7 @@ export class LocalBackendRouter {
       skillContext = {
         conditions: [
           ...conditionsFromTools(toolNames),
+          osCondition,
           ...(chatMode === 'plan' ? ['plan-mode'] : []),
         ],
         // 硬排除只放模式级/白名单排除。pinned 技能单独走 `pinned`：
@@ -4723,6 +4746,8 @@ export class LocalBackendRouter {
         },
       ],
       skillContext,
+      ...(activeGoal?.phase === 'active' ? { activeGoalObjective: activeGoal.objective } : {}),
+      ...(polluted ? { polluted: true } : {}),
     };
   }
 
@@ -4961,75 +4986,25 @@ export class LocalBackendRouter {
 
   private buildToolRealityCheck(
     turnTools: TurnToolWire[],
-    polluted: boolean,
     chatMode: 'agent' | 'plan' = 'agent',
   ): string {
-    const names = turnTools.map((t) => t.name).filter(Boolean);
-    if (names.length === 0) return '';
-    const bullets = names
-      .slice(0, 40)
-      .map((name) => `- \`${name}\``)
-      .join('\n');
-    // plan 模式：只保留"工具真实存在、别模拟调用"的部分。"说了就要做 /
-    // 必须立刻 tool_call"整段与 plan-mode 技能的"禁止执行"直接冲突——
-    // 计划文本必然包含"我会按计划执行"这类意图句式，不能再催它执行。
+    if (turnTools.length === 0) return '';
     if (chatMode === 'plan') {
       return [
         '',
         '',
-        '## 本轮可用工具（仅只读调研）',
+        '## 本轮模式约束（仅只读调研）',
         '',
-        '以下只读工具在本轮真实可用，但只能用于收集制定计划所需的上下文，不能用于完成用户目标任务本身：',
-        '',
-        bullets,
-        '',
-        '禁止输出 `[Tool call: ...]` 或 `🔧 ` 开头的 markdown 来"模拟调用"。',
-        '调用工具就真实调用；不调用就直接写计划，不要虚构工具返回。',
+        '本轮仅提供只读工具用于收集制定计划所需的上下文，不能用于完成用户目标任务本身。禁止模拟调用或虚构工具返回。',
       ].join('\n');
     }
-    let suffix = [
+    return [
       '',
       '',
-      '## 本轮可用工具（必须真实调用）',
+      '## 工具调用锚点',
       '',
-      '以下工具在本轮真实可用；请直接发起工具调用，不要复述历史中的工具结果：',
-      '',
-      bullets,
-      '',
-      '禁止输出 `[Tool call: ...]` 或 `🔧 ` 开头的 markdown 来"模拟调用"。',
-      '只有实际触发工具后，才能根据真实返回给用户结论。',
-      '',
-      '## 禁止 deferred-execution（说了就要做）',
-      '',
-      '- 凡是出现"现在执行 / 接下来 / 我将 / 准备 / 正在 + 执行|调用|运行|搜索|查询|查找|..."这种**进行式或意图陈述**句式，**必须**在同一轮的同一个回答里立刻紧跟一个真实 tool_call。',
-      '- "正在搜索..." ≠ 已经搜索；用户看不到任何工具被调用，等同于你什么都没做。',
-      '- 句子结尾用 `...` / `…` / `:` 表示"话没说完"是禁止行为；要么立刻发 tool_call，要么用句号收尾给出完整结论。',
-      '- 不要先写一张漂亮的参数表然后停手——直接发起真实工具调用；用户不需要你的参数预告，需要的是真实执行结果。',
-      '',
-      '## 禁止复用历史结果冒充本轮执行',
-      '',
-      '- 历史对话里出现过的工具返回值是**过去**的结果。用户这一轮要求"执行 / 运行 / 再跑一次"时，哪怕任务看起来一模一样，也**必须重新发起真实 tool_call**，基于本轮的真实返回汇报。',
-      '- 严禁把上文的输出复述一遍就宣称"已执行成功 / 结果如下"。没有本轮 tool_call 的"已执行"都是撒谎，会被系统检测并强制重试。',
-      '',
-      '## 数据保真（零容忍：不撒谎、不用缓存数据）',
-      '',
-      '- 回答中的**每一个数字和事实都必须来自本轮真实 tool_call 的返回**。禁止用历史数值、领域常识或"合理推算"编出结果。',
-      '- 零 tool_call 却写"我来查…系统返回了…以下是查询结果："= 编造数据，会被系统检测并强制重试。',
-      '- 工具拿不到的数据就明确说"当前工具无法获取"，绝不编一个数值代替。',
-      '- 重复任务 / 重复问到的数据必须重新调用工具获取最新值，禁止复述历史结果或用历史中间值继续计算。',
-      '- 被用户质疑数据来源时，立即重新调用工具查证并以最新返回为准；发现之前说错就直接承认纠正，禁止编造依据为旧结论辩护。',
+      '本轮已通过工具 schema 提供真实可用工具；需要读取或执行时直接发起 tool_call，禁止输出 `[Tool call: ...]` / `🔧` 模拟调用或复用过时历史结果。',
     ].join('\n');
-    if (polluted) {
-      suffix += [
-        '',
-        '',
-        '## ⚠️ 历史污染告警',
-        '',
-        '历史对话里检测到你之前出现过下列**失败模式**：伪工具调用样式（`🔧 xxx` markdown）、或写完"现在执行..."就停手不发 tool_call 的 deferred-execution。',
-        '**绝对不要复制这些历史样式**。这一轮如果你只用文字描述意图、不发起 tool_call，会被视为执行失败。',
-      ].join('\n');
-    }
-    return suffix;
   }
 
   /**
@@ -5236,6 +5211,8 @@ export class LocalBackendRouter {
     systemPrompt: string;
     messages: LlmMessage[];
     skillContext: SkillTurnContext | null;
+    activeGoalObjective?: string;
+    polluted?: boolean;
     turnTools: TurnToolWire[];
     /** 本轮智能体的工具准入策略；随 toolContext 下发供分发层复检。 */
     toolPolicy: AgentToolPolicy;
@@ -5253,7 +5230,7 @@ export class LocalBackendRouter {
     parentAgentId: string | null;
   }): Promise<StreamResult> {
     const {
-      chatId, systemPrompt, messages, skillContext, turnTools, toolPolicy, chatMode, payload,
+      chatId, systemPrompt, messages, skillContext, activeGoalObjective, polluted, turnTools, toolPolicy, chatMode, payload,
       emit, signal, shouldGenerateTitle, firstUserMessageForTitle, resume, subagent, parentAgentId,
     } = args;
     const supervisor = getSidecarSupervisor();
@@ -5420,8 +5397,25 @@ export class LocalBackendRouter {
           skills: skillContext
             ? { conditions: skillContext.conditions, exclude: skillContext.exclude }
             : undefined,
-          // 场景包的 world-state 附加节（如包工作区路径）。
-          extra: collectPackWorldState(chatId),
+          // 场景包的 world-state 附加节（如包工作区路径）+ 动态目标/历史告警
+          // （走 worldState 增量补丁，不改写静态 systemPrompt 前缀）。
+          extra: {
+            ...collectPackWorldState(chatId),
+            ...(activeGoalObjective
+              ? {
+                  activeGoal: {
+                    objective: activeGoalObjective,
+                    hint: 'Continue advancing toward this objective until achieved; update via goal_set when complete.',
+                  },
+                }
+              : {}),
+            ...(polluted
+              ? {
+                  historyWarning:
+                    'Prior assistant turns contained simulated tool calls or deferred-execution prose; issue real tool_calls instead of imitating them.',
+                }
+              : {}),
+          },
         }),
         skills: skillContext
           ? {
@@ -5465,6 +5459,7 @@ export class LocalBackendRouter {
           !usesOpenAiCompatExtras(settings.provider) || !settings.presets
             ? undefined
             : (settings.presets as Record<string, unknown>),
+        antiHallucination: resolveAntiHallucinationPolicy(settings),
         // chatId rides along so the reverse-channel tool handler can resolve
         // the project-mode fence (W4-2 wiring fix — the CoreLoop path used
         // to drop projectRoot entirely).
@@ -5693,11 +5688,17 @@ export class LocalBackendRouter {
             // 不出 token，此时 usage_note='partial'，不把缺失当零。
             if (outcome.usage) {
               try {
+                const usageConnectionId =
+                  turnConnectionId ??
+                  (isProductLlmLocked()
+                    ? null
+                    : (await this.store.getLlmSettingsDocument?.())?.defaultConnectionId ?? null);
                 await this.store.recordUsageEvent({
                   chatId,
                   kind: 'chat',
                   provider: settings.provider,
                   model: overrideModel || settings.model,
+                  connectionId: usageConnectionId,
                   promptTokens: outcome.usage.promptTokens + (outcome.usage.childPromptTokens ?? 0),
                   completionTokens:
                     outcome.usage.completionTokens + (outcome.usage.childCompletionTokens ?? 0),
@@ -5788,11 +5789,17 @@ export class LocalBackendRouter {
     // 是每趟各一条（自动续跑的花费是真实发生的），终态只有一个。
     // `usedDirect` 取产品当前配置：直连是产品级开关，不是每回合的决定。
     try {
+      const usageConnectionId =
+        turnConnectionId ??
+        (isProductLlmLocked()
+          ? null
+          : (await this.store.getLlmSettingsDocument?.())?.defaultConnectionId ?? null);
       await this.store.recordUsageEvent({
         chatId,
         kind: 'turn',
         provider: settings.provider,
         model: overrideModel || settings.model,
+        connectionId: usageConnectionId,
         promptTokens: 0,
         completionTokens: 0,
         totalTokens: 0,

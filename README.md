@@ -282,7 +282,7 @@ flowchart TB
 - **LLMProvider** interface across **four wire protocols**: **OpenAI-compatible** chat/completions (Ollama, vLLM, llama.cpp server, DeepSeek, Groq, Together, …), **OpenAI Responses** (with `store: false` + encrypted-reasoning round-trips), **Anthropic-native**, **Gemini-native** — vendor divergences are data (`PROVIDER_COMPAT_HOSTS` + per-model sampling presets)
 - **Gateway model catalog** — live `GET /models` discovery (`models.list`, refreshable), bundled serving-provider catalog (`catalog.describe`), strict `reasoning_effort` handling
 - **ToolRouter** + `@tool` decorator with JSON Schema auto-derived from Python type hints (explicit `schema=` always overrides); exposure tiers (`direct` / `deferred` / `hidden`) with `tool_search`
-- **MCP client** — stdio servers, deterministic `mcp__<server>__<tool>` naming, per-server catalog caps, deferred-by-default exposure
+- **MCP client** — stdio and Streamable HTTP / SSE servers, deterministic `mcp__<server>__<tool>` naming, per-server catalog caps, deferred-by-default exposure
 - **Plugin lifecycle** — entry-point + local-directory sources; `plugin.list` / `enable` / `disable` / `reload` without a sidecar restart
 - **Subagents** — named profiles with per-profile tool domains (fail-closed), models, and system prompts; opt-in orchestration pool (`agent_spawn` / `agent_send` / `agent_wait` / …)
 - **Approval + sandbox executors** — 8-variant approval algebra across request/session/durable scopes; per-exec Seatbelt confinement with enforcement returned as a value; bundled per-host egress allow-list proxy with ask-the-user widening

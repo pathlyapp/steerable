@@ -289,6 +289,78 @@ describe('createCli', () => {
     expect(rows.map((row) => row.id)).toContain('sidecar_python');
     for (const row of rows) expect(['ok', 'warn', 'fail', 'skip']).toContain(row.status);
   });
+
+  it('run --connection resolves by exact id or case-insensitive label and fails loud on disabled/missing/ambiguous', async () => {
+    const connections = [
+      { id: 'c1', label: 'Primary DeepSeek', provider: 'openai-compat', model: 'deepseek-chat', apiKey: 'sk-1', enabled: true },
+      { id: 'c2', label: 'Local Ollama', provider: 'ollama', model: 'qwen3:8b', enabled: true },
+      { id: 'c3', label: 'Disabled Conn', provider: 'openai-compat', model: 'gpt-5', apiKey: 'sk-3', enabled: false },
+      { id: 'c4', label: 'Dup', provider: 'ollama', model: 'm1', enabled: true },
+      { id: 'c5', label: 'dup', provider: 'ollama', model: 'm2', enabled: true },
+    ];
+    const sentBodies: Array<Record<string, unknown>> = [];
+    const makeClient = () =>
+      client({
+        request: async (method, reqPath) => {
+          if (method === 'GET' && reqPath === '/api/v2/local-settings/llm/connections') {
+            return { status: 200, data: { defaultConnectionId: 'c1', connections } };
+          }
+          if (method === 'POST' && reqPath === '/api/v2/chats/new') {
+            return { status: 200, data: { chatId: 'chat-conn' } };
+          }
+          return { status: 200, data: {} };
+        },
+        stream: async function* (_path, body) {
+          sentBodies.push((body ?? {}) as Record<string, unknown>);
+          yield { type: 'content', content: 'ok' } as SSEEvent;
+          yield { type: 'done' } as SSEEvent;
+        },
+      });
+
+    // Case-insensitive label match
+    const okOut = capture();
+    const okCode = await createCli({
+      argv: ['run', 'hi', '--no-project', '--connection', 'local ollama'],
+      stdout: okOut.stream,
+      stderr: capture().stream,
+      createClient: async () => makeClient(),
+    });
+    expect(okCode).toBe(0);
+    expect(sentBodies[0]).toMatchObject({ llmConnectionId: 'c2', model: 'qwen3:8b' });
+
+    // Disabled connection fails loud with exit code 2
+    const disErr = capture();
+    const disCode = await createCli({
+      argv: ['run', 'hi', '--no-project', '--connection', 'c3'],
+      stdout: capture().stream,
+      stderr: disErr.stream,
+      createClient: async () => makeClient(),
+    });
+    expect(disCode).toBe(2);
+    expect(disErr.text()).toContain('disabled');
+
+    // Ambiguous label fails loud with exit code 2
+    const ambErr = capture();
+    const ambCode = await createCli({
+      argv: ['run', 'hi', '--no-project', '--connection', 'dup'],
+      stdout: capture().stream,
+      stderr: ambErr.stream,
+      createClient: async () => makeClient(),
+    });
+    expect(ambCode).toBe(2);
+    expect(ambErr.text()).toContain('ambiguous');
+
+    // Missing connection fails loud with exit code 2
+    const missErr = capture();
+    const missCode = await createCli({
+      argv: ['run', 'hi', '--no-project', '--connection', 'nope'],
+      stdout: capture().stream,
+      stderr: missErr.stream,
+      createClient: async () => makeClient(),
+    });
+    expect(missCode).toBe(2);
+    expect(missErr.text()).toContain('unknown --connection');
+  });
 });
 
 describe('decisionFor', () => {

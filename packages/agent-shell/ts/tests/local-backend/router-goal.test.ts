@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -180,9 +181,11 @@ describe('goal continuation', () => {
     const created = await goals.create(chat.id, 'Finish both passes');
     let passes = 0;
     const systemPrompts: string[] = [];
+    const worldStates: Array<Record<string, unknown> | undefined> = [];
     h.streamImpl = async (options) => {
       passes += 1;
       systemPrompts.push(options.systemPrompt);
+      worldStates.push(options.worldState as Record<string, unknown> | undefined);
       options.onText?.(`pass-${passes}`);
       if (passes === 2) {
         const current = (await goals.get(chat.id)).goal!;
@@ -205,7 +208,17 @@ describe('goal continuation', () => {
     }, capture.emit)).status).toBe(200);
 
     expect(passes).toBe(2);
-    expect(systemPrompts[0]).toContain('<active_goal>\nFinish both passes\n</active_goal>');
+    // R2 KV-cache stability: activeGoal rides in dynamic worldState, not static systemPrompt.
+    expect(systemPrompts[0]).not.toContain('<active_goal>');
+    expect(worldStates[0]).toMatchObject({
+      input: {
+        extra: {
+          activeGoal: {
+            objective: 'Finish both passes',
+          },
+        },
+      },
+    });
     expect((await goals.get(chat.id)).goal).toMatchObject({ phase: 'complete', turns: 2 });
     expect(events.calls).toEqual(expect.arrayContaining([
       expect.objectContaining({ event: 'chat-turn-started' }),
@@ -242,5 +255,105 @@ describe('goal continuation', () => {
       body: { message: 'start' },
     }, capture.emit);
     expect(passes).toBe(1);
+  });
+
+  it('keeps systemPrompt SHA-256 invariant across goal mutations and history pollution (T-UNIT-R2-03)', async () => {
+    const { goals, router } = setup();
+    const chat = await h.store.createChat('KV cache stability', 'agent-a', null);
+    const captured: Array<{ prompt: string; worldState: Record<string, unknown> | undefined }> = [];
+    h.streamImpl = async (options) => {
+      captured.push({
+        prompt: options.systemPrompt,
+        worldState: options.worldState as Record<string, unknown> | undefined,
+      });
+      // Empty text stops goal continuation after a single pass so each sendOne records one turn.
+      return { status: 'completed' };
+    };
+
+    const sendOne = async (message: string) => {
+      const capture = makeEmitCapture();
+      const res = await router.handleStream(
+        { method: 'POST', path: `/api/v2/chats/${chat.id}/send`, body: { message } },
+        capture.emit,
+      );
+      expect(res.status).toBe(200);
+    };
+
+    // 1. No active goal
+    await sendOne('turn 1');
+
+    // 2. Active Goal A
+    const goalA = (await goals.create(chat.id, 'Objective Alpha')).goal!;
+    await sendOne('turn 2');
+
+    // 3. Updated Goal B (complete A, start B)
+    await goals.update({ chatId: chat.id, id: goalA.id, revision: goalA.revision, action: 'complete', actor: 'model' });
+    await goals.create(chat.id, 'Objective Beta');
+    await sendOne('turn 3');
+
+    // 4. Polluted assistant history (simulated tool call / deferred prose)
+    await h.store.addMessage(chat.id, 'assistant', '🔧 `local_exec_shell`\n正在执行命令...');
+    await sendOne('turn 4');
+
+    expect(captured).toHaveLength(4);
+    const hashes = captured.map((entry) =>
+      createHash('sha256').update(entry.prompt).digest('hex'),
+    );
+    expect(new Set(hashes).size).toBe(1);
+
+    // Dynamic context rides in worldState.extra without mutating static systemPrompt.
+    const extraOf = (idx: number) =>
+      ((captured[idx].worldState as { input?: { extra?: Record<string, unknown> } })?.input?.extra ?? {});
+    expect(extraOf(0).activeGoal).toBeUndefined();
+    expect(extraOf(1).activeGoal).toMatchObject({ objective: 'Objective Alpha' });
+    expect(extraOf(2).activeGoal).toMatchObject({ objective: 'Objective Beta' });
+    expect(extraOf(3).historyWarning).toBeTypeOf('string');
+  });
+
+  it('does not repeat 30 tool name bullets in systemPrompt and keeps Plan mode read-only (T-UNIT-R2-02)', async () => {
+    const thirtyTools = Array.from({ length: 30 }, (_, i) => ({
+      name: `custom_tool_${i + 1}`,
+      description: `Tool ${i + 1}`,
+      inputSchema: { type: 'object' },
+    }));
+    const { router } = setup({
+      getToolDefinitions: () => thirtyTools,
+    });
+    const agentChat = await h.store.createChat('No tool bullet list', 'agent-a', null);
+    let agentPrompt = '';
+    h.streamImpl = async (options) => {
+      agentPrompt = options.systemPrompt;
+      options.onText?.('ok');
+      return { status: 'completed' };
+    };
+    const capture = makeEmitCapture();
+    await router.handleStream(
+      { method: 'POST', path: `/api/v2/chats/${agentChat.id}/send`, body: { message: 'hi' } },
+      capture.emit,
+    );
+    expect(agentPrompt).not.toContain('## 本轮可用工具（必须真实调用）');
+    expect(agentPrompt).not.toContain('## 禁止 deferred-execution（说了就要做）');
+    expect(agentPrompt).not.toContain('## 数据保真（零容忍：不撒谎、不用缓存数据）');
+    for (let i = 1; i <= 30; i += 1) {
+      expect(agentPrompt).not.toContain(`- \`custom_tool_${i}\``);
+    }
+
+    // Plan mode retains explicit read-only constraints and excludes exec skills.
+    const planChat = await h.store.createChat('Plan mode check', 'agent-a', null);
+    let planPrompt = '';
+    let planSkillExclude: string[] = [];
+    h.streamImpl = async (options) => {
+      planPrompt = options.systemPrompt;
+      planSkillExclude = (options.skills?.exclude as string[] | undefined) ?? [];
+      options.onText?.('plan ready');
+      return { status: 'completed' };
+    };
+    const planCapture = makeEmitCapture();
+    await router.handleStream(
+      { method: 'POST', path: `/api/v2/chats/${planChat.id}/send`, body: { message: 'draft a plan', mode: 'plan' } },
+      planCapture.emit,
+    );
+    expect(planPrompt).toContain('## 本轮模式约束（仅只读调研）');
+    expect(planSkillExclude).toEqual(expect.arrayContaining(['local-exec', 'proactive-coding']));
   });
 });
