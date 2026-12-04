@@ -31,6 +31,12 @@ import {
   type WebSearchSettings,
 } from './web-search-settings.js';
 import {
+  mergeAppearanceSettings,
+  normalizeAppearanceSettings,
+  type AppearanceSettings,
+  type AppearanceSettingsPatch,
+} from './appearance-settings.js';
+import {
   mergeInsightsProfile,
   mergeInsightsSettings,
   type InsightKind,
@@ -217,6 +223,12 @@ export {
   normalizeTelemetryEndpoint,
 } from './telemetry-settings.js';
 export type { WebSearchSettings, WebSearchProviderId } from './web-search-settings.js';
+export type { AppearanceSettings, AppearanceSettingsPatch, AppearanceColorScheme } from './appearance-settings.js';
+export {
+  mergeAppearanceSettings,
+  normalizeAppearanceSettings,
+  appearanceBootstrapScript,
+} from './appearance-settings.js';
 export {
   DEFAULT_WEB_SEARCH_SETTINGS,
   mergeWebSearchSettings,
@@ -1981,6 +1993,23 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
   async setWebSearchSettings(settings: Partial<WebSearchSettings>): Promise<WebSearchSettings> {
     const merged = mergeWebSearchSettings(settings);
     this.setSetting('web_search_settings', JSON.stringify(merged));
+    return merged;
+  }
+
+  /** 从未保存过时返回 null。空对象表示保存过、但三项都回到了缺省。 */
+  async getAppearanceSettings(): Promise<AppearanceSettings | null> {
+    const value = this.getSetting('appearance_settings');
+    if (!value) return null;
+    try {
+      return normalizeAppearanceSettings(JSON.parse(value) as unknown);
+    } catch {
+      return null;
+    }
+  }
+
+  async setAppearanceSettings(patch: AppearanceSettingsPatch): Promise<AppearanceSettings> {
+    const merged = mergeAppearanceSettings(await this.getAppearanceSettings(), patch);
+    this.setSetting('appearance_settings', JSON.stringify(merged));
     return merged;
   }
 

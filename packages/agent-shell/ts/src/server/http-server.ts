@@ -40,6 +40,7 @@ import type { TerminalManager, TerminalSpawnOptions } from '../terminal-manager.
 import { matchPackHttpRoute } from '../host/http-routes.js';
 import type { createApprovalBridge } from '../sidecar/reverse-approval.js';
 import type { createAskUserBridge } from '../sidecar/reverse-ask-user.js';
+import { appearanceBootstrapScript } from '../storage/appearance-settings.js';
 import { getBrand } from '../brand.js';
 import { saveAttachmentFiles } from '../attachments.js';
 import { selectNativeDirectory } from '../native-folder-dialog.js';
@@ -607,6 +608,7 @@ export function createBsServer(deps: BsServerDeps): Server {
       if (ext === '.html') {
         // 注入 BS 引导信息：platform 是 preload 里的同步字段，http-bridge
         // 需要同步可见；brand 让 <title>/favicon 在 bridge 就绪前就正确。
+        // 界面选择紧跟这段引导，页面自己的脚本才能在首屏读到。
         const brand = getBrand();
         const bootstrap = `<script>window.__DEEPPATH_BS__=${JSON.stringify({
           platform: process.platform,
@@ -614,7 +616,13 @@ export function createBsServer(deps: BsServerDeps): Server {
           brandName: brand.displayName,
           token: authToken,
         })};</script>`;
-        content = content.toString('utf8').replace('<head>', `<head>${bootstrap}`);
+        let appearanceScript = '';
+        try {
+          appearanceScript = appearanceBootstrapScript(await deps.store.getAppearanceSettings());
+        } catch (error) {
+          log.warn('[bs] appearance bootstrap skipped', { error });
+        }
+        content = content.toString('utf8').replace('<head>', `<head>${bootstrap}${appearanceScript}`);
       }
       res.writeHead(200, {
         'Content-Type': MIME[ext] ?? 'application/octet-stream',

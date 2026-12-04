@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { t } from '@/i18n';
 import { getHostBridge } from '@/lib/host-bridge';
+import { persistUiScale } from '@/lib/ui-scale';
 
 const TOAST_MS = 1500;
 
@@ -41,6 +42,7 @@ export function ZoomToast() {
           type="button"
           className="text-agent-muted-foreground hover:text-agent-foreground"
           onClick={() => {
+            persistUiScale(1);
             void getHostBridge()?.setZoom?.(1);
           }}
         >

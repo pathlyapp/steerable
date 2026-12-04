@@ -70,12 +70,10 @@ function InterfaceScaleRow() {
   if (scale == null) return null;
   const percent = Math.round(scale * 100);
   const apply = (next: number) => {
-    if (hostOwned) {
-      setHostScale(next);
-      void getHostBridge()?.setZoom?.(next);
-      return;
-    }
-    persistUiScale(next);
+    const saved = persistUiScale(next);
+    if (!hostOwned) return;
+    setHostScale(saved);
+    void getHostBridge()?.setZoom?.(saved);
   };
   return (
     <SettingRow
@@ -130,6 +128,7 @@ function InterfaceScaleRow() {
  *   - 外观（浅色 / 深色 / 跟随系统）；
  *   - 界面大小：文字、间距和控件一起缩放；
  *   - 思考过程正文展示档位（隐藏 / 显示5行 / 完整显示），立即写入 localStorage。
+ * 语言、外观和界面大小同时写入用户数据目录，重启后读回。
  */
 export function AppearanceSettingsPanel() {
   const { t, locale, setLocale } = useI18n();

@@ -2009,6 +2009,28 @@ describe('LLM 设置与 sidecar 服务化路由', () => {
     expect((got.data as Record<string, any>).privacyMode).toBe('full');
   });
 
+  it('GET/POST /api/v2/local-settings/appearance：单项更新保留其余字段，非法值和空大小不覆盖', async () => {
+    const router = makeRouter();
+    expect((await router.handle({ method: 'GET', path: '/api/v2/local-settings/appearance' })).data).toBeNull();
+
+    const saved = await router.handle({
+      method: 'POST',
+      path: '/api/v2/local-settings/appearance',
+      body: { locale: 'zh', colorScheme: 'dark', uiScale: 1.25 },
+    });
+    expect(saved.data).toEqual({ locale: 'zh', colorScheme: 'dark', uiScale: 1.3 });
+
+    const patched = await router.handle({
+      method: 'POST',
+      path: '/api/v2/local-settings/appearance',
+      body: { colorScheme: 'sepia', uiScale: null },
+    });
+    expect(patched.data).toEqual({ locale: 'zh', colorScheme: 'dark' });
+
+    const got = await router.handle({ method: 'GET', path: '/api/v2/local-settings/appearance' });
+    expect(got.data).toEqual({ locale: 'zh', colorScheme: 'dark' });
+  });
+
   it('GET/POST /api/v2/local-settings/web-search：provider 只认 ddg，其余归一 tavily', async () => {
     const router = makeRouter();
     const ddg = await router.handle({

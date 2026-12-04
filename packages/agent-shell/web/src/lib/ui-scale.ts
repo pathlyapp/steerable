@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { rememberAppearance } from '@/lib/appearance-remote';
 import { getHostBridge } from '@/lib/host-bridge';
 
 export const UI_SCALE_STORAGE_KEY = 'agent-ui-scale';
@@ -59,7 +60,7 @@ export function syncDocumentUiScale(): void {
   applyUiScale(readUiScale());
 }
 
-export function persistUiScale(scale: number): number {
+export function writeUiScale(scale: number): number {
   const next = snapUiScale(scale);
   if (typeof localStorage !== 'undefined') {
     if (next === UI_SCALE_DEFAULT) localStorage.removeItem(UI_SCALE_STORAGE_KEY);
@@ -69,6 +70,12 @@ export function persistUiScale(scale: number): number {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<number>(UI_SCALE_EVENT, { detail: next }));
   }
+  return next;
+}
+
+export function persistUiScale(scale: number): number {
+  const next = writeUiScale(scale);
+  rememberAppearance({ uiScale: next === UI_SCALE_DEFAULT ? null : next });
   return next;
 }
 

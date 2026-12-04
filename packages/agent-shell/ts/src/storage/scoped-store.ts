@@ -15,6 +15,7 @@ import type { LlmSettings, LlmSettingsDocument } from './llm-settings.js';
 import type { TelemetrySettings } from './telemetry-settings.js';
 import type { UsageSummary } from './usage-summary.js';
 import type { ReliabilitySummary } from './reliability-summary.js';
+import type { AppearanceSettings, AppearanceSettingsPatch } from './appearance-settings.js';
 import type { WebSearchSettings } from './web-search-settings.js';
 import type { TenantScope } from './driver.js';
 import type { Phase9ScopedStore } from './fde-types.js';
@@ -104,6 +105,8 @@ export interface ScopedStore extends Partial<Phase9ScopedStore> {
   setTelemetrySettings(settings: Partial<TelemetrySettings>): Promise<TelemetrySettings>;
   getWebSearchSettings(): Promise<WebSearchSettings | null>;
   setWebSearchSettings(settings: Partial<WebSearchSettings>): Promise<WebSearchSettings>;
+  getAppearanceSettings(): Promise<AppearanceSettings | null>;
+  setAppearanceSettings(patch: AppearanceSettingsPatch): Promise<AppearanceSettings>;
   getInsightsSettings(): Promise<InsightsSettings | null>;
   ensureInsightsSettings(): Promise<InsightsSettings>;
   setInsightsSettings(settings: InsightsSettingsPatch): Promise<InsightsSettings>;

@@ -59,6 +59,11 @@ const mocks = vi.hoisted(() => ({
   askUserPending: vi.fn(),
   maybeExecInTerminal: vi.fn(),
   busAttach: vi.fn(),
+  getAppearanceSettings: vi.fn(async () => null as {
+    locale?: string;
+    colorScheme?: 'light' | 'dark' | 'system';
+    uiScale?: number;
+  } | null),
   scriptList: vi.fn(),
   scriptCreate: vi.fn(),
   scriptUpdate: vi.fn(),
@@ -68,7 +73,10 @@ const mocks = vi.hoisted(() => ({
 
 function makeDeps(webDistDir: string): BsServerDeps {
   return {
-    store: { addMessage: vi.fn(async () => ({})) } as unknown as BsServerDeps['store'],
+    store: {
+      addMessage: vi.fn(async () => ({})),
+      getAppearanceSettings: mocks.getAppearanceSettings,
+    } as unknown as BsServerDeps['store'],
     localBackendRouter: {
       handle: mocks.routerHandle,
       handleStream: mocks.routerHandleStream,
@@ -121,6 +129,7 @@ describe('BS HTTP server', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.getAppearanceSettings.mockResolvedValue(null);
     webDistDir = mkdtempSync(path.join(tmpdir(), 'bs-web-dist-'));
     writeFileSync(path.join(webDistDir, 'index.html'), '<html><head></head><body>app</body></html>');
     writeFileSync(path.join(webDistDir, 'app.js'), 'console.log(1)');
@@ -529,6 +538,25 @@ describe('BS HTTP server', () => {
   });
 
   describe('静态托管', () => {
+    it('GET / 把已保存的界面选择写进 head，页面脚本读得到', async () => {
+      mocks.getAppearanceSettings.mockResolvedValue({
+        locale: 'en',
+        colorScheme: 'dark',
+        uiScale: 1.2,
+      });
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      server = createBsServer(makeDeps(webDistDir));
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+      const html = await (await fetch(`${base}/`)).text();
+      expect(html.indexOf('agent-color-scheme')).toBeGreaterThan(-1);
+      expect(html.indexOf('agent-color-scheme')).toBeLessThan(html.indexOf('<body>'));
+      expect(html).toContain('localStorage.setItem("agent-color-scheme","dark")');
+      expect(html).toContain('localStorage.setItem("agent-shell.locale","en")');
+      expect(html).toContain('localStorage.setItem("agent-ui-scale","1.2")');
+    });
+
     it('GET / 返回 index.html 并注入 BS 引导标记（含 token）', async () => {
       const res = await fetch(`${base}/`);
       expect(res.status).toBe(200);
