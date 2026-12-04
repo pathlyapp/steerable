@@ -275,6 +275,7 @@ export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProp
         apiKey: settings.apiKey?.trim() || undefined,
         temperature: settings.temperature,
         maxTotalTokens: settings.maxTotalTokens,
+        preTurnRouting: settings.preTurnRouting,
         compat:
           settings.provider === 'openai-compat'
             ? (compatFlags.length ? overridesFromFormState(compatForm, compatFlags) : settings.compat)
@@ -709,6 +710,47 @@ export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProp
                     )}
                   </div>
                 )}
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-medium text-agent-muted-foreground">
+                      {t('Pre-turn tool routing')}
+                    </label>
+                    <div className="flex gap-1">
+                      {(
+                        [
+                          { value: 'off', label: 'Off' },
+                          { value: 'auto', label: 'Auto' },
+                          { value: 'on', label: 'Always on' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-pre-turn-routing={opt.value}
+                          onClick={() =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              preTurnRouting: opt.value === 'off' ? undefined : opt.value,
+                            }))
+                          }
+                          className={`h-6 rounded-agent-md px-2.5 text-[0.6875rem] transition-all ${
+                            (settings.preTurnRouting ?? 'off') === opt.value
+                              ? 'bg-agent-foreground text-agent-canvas'
+                              : 'bg-agent-muted text-agent-muted-foreground hover:text-agent-foreground'
+                          }`}
+                        >
+                          {t(opt.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-[0.6875rem] text-agent-muted-foreground">
+                    {t(
+                      'Off (default): frontier models choose tools directly without an extra pre-turn classification call. Auto: enables routing only for local Ollama / loopback models. Always on: forces a pre-turn classifier on every turn.',
+                    )}
+                  </p>
+                </div>
 
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">

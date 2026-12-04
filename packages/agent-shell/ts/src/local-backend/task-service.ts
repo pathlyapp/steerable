@@ -28,7 +28,7 @@ import path from 'node:path';
 
 import { llmService, getSidecarSupervisor } from '../llm/index.js';
 import { productConfigDirectConnection } from '../product-config.js';
-import { sidecarWireProvider } from '../storage/llm-settings.js';
+import { resolveAntiHallucinationPolicy, sidecarWireProvider } from '../storage/llm-settings.js';
 import type { TaskRecord } from '../storage/index.js';
 import type { ToolRouter } from '../tool-router.js';
 import type { SidecarChatStreamRequest } from '../sidecar/index.js';
@@ -494,6 +494,7 @@ export class TaskService {
         // 后台任务没有盯着屏幕的用户——不挂 ask_user（问题卡片无人应答），
         // 任务提示词里也声明了"不要提问"。
         askUser: false,
+        antiHallucination: resolveAntiHallucinationPolicy(settings),
         onStreamId: (streamId) => {
           entry.streamId = streamId;
           if (entry.killed) void supervisor.cancelChat(streamId);

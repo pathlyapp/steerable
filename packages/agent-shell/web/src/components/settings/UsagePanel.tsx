@@ -28,9 +28,23 @@ interface UsageModelBucketWire {
   costUsd: number | null;
 }
 
+interface UsageConnectionBucketWire {
+  connectionId: string | null;
+  label: string;
+  provider: string;
+  deleted: boolean;
+  turns: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedPromptTokens: number;
+  costUsd: number | null;
+}
+
 interface UsageSummaryWire {
   sinceDays: number;
   byModel: UsageModelBucketWire[];
+  byConnection?: UsageConnectionBucketWire[];
   totals: {
     turns: number;
     promptTokens: number;
@@ -63,6 +77,7 @@ function formatCost(usd: number | null): string {
 
 export function UsagePanel() {
   const [days, setDays] = useState<number>(30);
+  const [groupBy, setGroupBy] = useState<'model' | 'connection'>('model');
   const [summary, setSummary] = useState<UsageSummaryWire | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +105,32 @@ export function UsagePanel() {
 
   return (
     <div className="space-y-3 border-t border-agent-border/60 pt-3">
-      <div className="flex items-center justify-end gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1" role="tablist" aria-label={t('Group usage by')}>
+          {(
+            [
+              { value: 'model', label: 'By model' },
+              { value: 'connection', label: 'By connection' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={groupBy === tab.value}
+              data-testid={`usage-group-${tab.value}`}
+              onClick={() => setGroupBy(tab.value)}
+              className={`h-6 rounded-md px-2.5 text-xs font-medium transition-colors ${
+                groupBy === tab.value
+                  ? 'bg-agent-foreground text-agent-canvas'
+                  : 'border border-agent-border bg-agent-canvas text-agent-muted-foreground hover:bg-agent-muted/40'
+              }`}
+            >
+              {t(tab.label)}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1.5">
         {WINDOW_OPTIONS.map((opt) => (
           <button
             key={opt.days}
@@ -114,6 +154,7 @@ export function UsagePanel() {
         >
           <LuRefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
         </button>
+        </div>
       </div>
 
         {loading && !summary ? (
@@ -147,12 +188,14 @@ export function UsagePanel() {
               </div>
             </div>
 
-            {/* 按模型分桶 */}
+            {/* 按模型 / 按连接分桶 */}
             <div className="rounded-agent-md border border-agent-border overflow-hidden">
               <table className="w-full text-[0.6875rem]">
                 <thead>
                   <tr className="bg-agent-muted/40 text-agent-muted-foreground">
-                    <th className="text-left font-medium px-2.5 py-1.5">{t('Model')}</th>
+                    <th className="text-left font-medium px-2.5 py-1.5">
+                      {groupBy === 'connection' ? t('Provider connection') : t('Model')}
+                    </th>
                     <th className="text-right font-medium px-2.5 py-1.5">{t('Turns')}</th>
                     <th className="text-right font-medium px-2.5 py-1.5">{t('Input')}</th>
                     <th className="text-right font-medium px-2.5 py-1.5">{t('Output')}</th>
@@ -160,17 +203,39 @@ export function UsagePanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {summary.byModel.map((b) => (
-                    <tr key={`${b.provider}/${b.model}`} className="border-t border-agent-border/50">
-                      <td className="px-2.5 py-1.5 font-mono text-agent-foreground truncate max-w-[140px]" title={b.model}>
-                        {b.model}
-                      </td>
-                      <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{b.turns}</td>
-                      <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{formatTokens(b.promptTokens)}</td>
-                      <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{formatTokens(b.completionTokens)}</td>
-                      <td className="px-2.5 py-1.5 text-right text-agent-foreground">{formatCost(b.costUsd)}</td>
-                    </tr>
-                  ))}
+                  {groupBy === 'connection'
+                    ? (summary.byConnection ?? []).map((b) => {
+                        const display = b.connectionId === null
+                          ? t('Legacy / Unattributed')
+                          : b.label || b.connectionId;
+                        return (
+                          <tr key={b.connectionId ?? '__legacy__'} className="border-t border-agent-border/50">
+                            <td className="px-2.5 py-1.5 text-agent-foreground truncate max-w-[160px]" title={display}>
+                              <span>{display}</span>
+                              {b.deleted ? (
+                                <span className="ml-1.5 rounded bg-agent-muted px-1 py-0.5 text-[0.625rem] text-agent-muted-foreground">
+                                  {t('Deleted')}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{b.turns}</td>
+                            <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{formatTokens(b.promptTokens)}</td>
+                            <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{formatTokens(b.completionTokens)}</td>
+                            <td className="px-2.5 py-1.5 text-right text-agent-foreground">{formatCost(b.costUsd)}</td>
+                          </tr>
+                        );
+                      })
+                    : summary.byModel.map((b) => (
+                        <tr key={`${b.provider}/${b.model}`} className="border-t border-agent-border/50">
+                          <td className="px-2.5 py-1.5 font-mono text-agent-foreground truncate max-w-[140px]" title={b.model}>
+                            {b.model}
+                          </td>
+                          <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{b.turns}</td>
+                          <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{formatTokens(b.promptTokens)}</td>
+                          <td className="px-2.5 py-1.5 text-right text-agent-muted-foreground">{formatTokens(b.completionTokens)}</td>
+                          <td className="px-2.5 py-1.5 text-right text-agent-foreground">{formatCost(b.costUsd)}</td>
+                        </tr>
+                      ))}
                 </tbody>
               </table>
             </div>

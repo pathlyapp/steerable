@@ -2147,6 +2147,65 @@ describe('Insights 与用量路由', () => {
     expect(res.data).toMatchObject({ status: 'unsupported', provider: null });
   });
 
+  it('GET /api/v2/llm/account?connectionId=：按指定连接返回 connectionId/connectionLabel，Ollama 返回 unsupported（T-UNIT-R4-01）', async () => {
+    await h.store.setLlmSettingsDocument({
+      defaultConnectionId: 'conn_ds',
+      connections: [
+        {
+          id: 'conn_ds',
+          label: '主 DeepSeek',
+          vendorId: 'deepseek',
+          provider: 'openai-compat',
+          model: 'deepseek-flash',
+          baseUrl: 'https://api.deepseek.com',
+          enabled: true,
+        },
+        {
+          id: 'conn_kimi',
+          label: '备用 Kimi',
+          vendorId: 'moonshotai-cn',
+          provider: 'openai-compat',
+          model: 'kimi-k2',
+          baseUrl: 'https://api.moonshot.cn/v1',
+          enabled: true,
+        },
+        {
+          id: 'conn_ollama',
+          label: '本地 Ollama',
+          vendorId: 'ollama',
+          provider: 'ollama',
+          model: 'qwen3:8b',
+          baseUrl: 'http://127.0.0.1:11434',
+          enabled: true,
+        },
+      ],
+    });
+    const router = makeRouter();
+    const kimi = await router.handle({
+      method: 'GET',
+      path: '/api/v2/llm/account?connectionId=conn_kimi',
+    });
+    expect(kimi.status).toBe(200);
+    expect(kimi.data).toMatchObject({
+      status: 'missing_key',
+      provider: 'moonshot',
+      connectionId: 'conn_kimi',
+      connectionLabel: '备用 Kimi',
+    });
+
+    const ollama = await router.handle({
+      method: 'GET',
+      path: '/api/v2/llm/account?connectionId=conn_ollama',
+    });
+    expect(ollama.status).toBe(200);
+    expect(ollama.data).toMatchObject({
+      status: 'unsupported',
+      provider: null,
+      connectionId: 'conn_ollama',
+      connectionLabel: '本地 Ollama',
+    });
+  });
+
   it('GET /api/v2/usage/summary：days 参数透传，非法值回落 30', async () => {
     const router = makeRouter();
     const res = await router.handle({ method: 'GET', path: '/api/v2/usage/summary?days=7' });

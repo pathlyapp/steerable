@@ -372,6 +372,86 @@ def render_markdown(report: AttributionReport) -> str:
     return "\n".join(lines)
 
 
+@dataclass(frozen=True, slots=True)
+class InputTokenAttribution:
+    """Four-bucket input-token breakdown for a single run or trace (Phase 23 R3)."""
+
+    total_prompt_tokens: int
+    system_and_tools_tokens: int
+    tool_output_tokens: int
+    retry_and_guard_tokens: int
+    cache_miss_and_compaction_tokens: int
+    cached_prompt_tokens: int
+    top_tool_output_sources: tuple[tuple[str, int], ...] = ()
+
+
+def attribute_input_tokens(events: list[dict[str, object]]) -> InputTokenAttribution:
+    """Attribute run-level input tokens across static prefix, tool outputs,
+    retries/guards, and cache misses/compaction from recorded loop events.
+    """
+    total_prompt = 0
+    cached_prompt = 0
+    system_and_tools = 0
+    tool_output = 0
+    retry_and_guard = 0
+    tool_totals: dict[str, int] = {}
+
+    for ev in events:
+        kind = str(ev.get("kind") or ev.get("type") or "")
+        if kind == "stage_complete":
+            usage = ev.get("usage")
+            if isinstance(usage, dict):
+                pt = int(usage.get("prompt_tokens") or usage.get("promptTokens") or 0)
+                ct = int(
+                    usage.get("cached_prompt_tokens")
+                    or usage.get("cachedPromptTokens")
+                    or 0
+                )
+                total_prompt += max(0, pt)
+                cached_prompt += max(0, min(pt, ct))
+            if ev.get("retry") or ev.get("reason") in {
+                "deferred_execution",
+                "claimed_execution",
+                "fabricated_data",
+                "narration",
+            }:
+                usage_d = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+                retry_and_guard += max(
+                    0,
+                    int(
+                        usage_d.get("prompt_tokens")
+                        or usage_d.get("promptTokens")
+                        or 0
+                    ),
+                )
+        elif kind == "prefix_estimate":
+            system_and_tools += max(0, int(ev.get("tokens") or 0))
+        elif kind == "tool_result":
+            name = str(ev.get("name") or ev.get("tool") or "unknown")
+            est = int(ev.get("tokens") or 0)
+            if est <= 0:
+                content = ev.get("content") or ev.get("output") or ""
+                est = max(0, len(str(content)) // 4)
+            tool_output += est
+            tool_totals[name] = tool_totals.get(name, 0) + est
+
+    uncached = max(0, total_prompt - cached_prompt)
+    accounted = system_and_tools + tool_output + retry_and_guard
+    cache_miss_and_compaction = max(0, uncached - min(uncached, accounted))
+    top_sources = tuple(
+        sorted(tool_totals.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    )
+    return InputTokenAttribution(
+        total_prompt_tokens=total_prompt,
+        system_and_tools_tokens=system_and_tools,
+        tool_output_tokens=tool_output,
+        retry_and_guard_tokens=retry_and_guard,
+        cache_miss_and_compaction_tokens=cache_miss_and_compaction,
+        cached_prompt_tokens=cached_prompt,
+        top_tool_output_sources=top_sources,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(

@@ -77,6 +77,7 @@ export interface ScopedStore extends Partial<Phase9ScopedStore> {
     kind: string;
     provider?: string | null;
     model?: string | null;
+    connectionId?: string | null;
     promptTokens: number;
     completionTokens: number;
     totalTokens: number;

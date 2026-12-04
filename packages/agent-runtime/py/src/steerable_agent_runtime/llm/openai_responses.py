@@ -90,6 +90,8 @@ class OpenAIResponsesProvider:
     #: a level the model cannot honor fails the request instead of being
     #: silently dropped (EVALS 2.5.22).
     reasoning_effort: str | None = None
+    #: Optional stable session key for provider prompt-cache routing.
+    prompt_cache_key: str | None = None
 
     def __post_init__(self) -> None:
         if not self.base_url:
@@ -294,7 +296,13 @@ class OpenAIResponsesProvider:
             tools_list = [_responses_tool(t) for t in tools]
             if tools_list:
                 body["tools"] = tools_list
-        body.update(extra)
+        extra_clean = dict(extra)
+        cache_retention = extra_clean.pop("cache_retention", None)
+        body.update(extra_clean)
+        if cache_retention == "none":
+            body.pop("prompt_cache_key", None)
+        elif self.prompt_cache_key and "prompt_cache_key" not in body:
+            body["prompt_cache_key"] = self.prompt_cache_key
         if preset is not None:
             if preset.top_p is not None and "top_p" not in body:
                 body["top_p"] = preset.top_p

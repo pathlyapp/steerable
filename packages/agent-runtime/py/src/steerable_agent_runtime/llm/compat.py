@@ -70,6 +70,12 @@ _FLAG_WIRE_SPEC: tuple[tuple[str, str, str, str], ...] = (
         "Accept tool_choice=required; disable to downgrade it to auto",
     ),
     (
+        "supportsPromptCacheKey",
+        "supports_prompt_cache_key",
+        "bool",
+        "Send session prompt_cache_key to stabilize provider prompt-cache routing",
+    ),
+    (
         "echoEmptyReasoningForToolCalls",
         "echo_empty_reasoning_for_tool_calls",
         "bool",
@@ -132,6 +138,9 @@ class OpenAICompatFlags:
     #: support this tool_choice") 400 the forced value while plain ``auto``
     #: works — flagging off downgrades ``required`` → ``auto`` on the wire.
     supports_forced_tool_choice: bool = True
+    #: Whether ``prompt_cache_key`` may be sent for session-sticky prompt cache
+    #: routing. Disabled by default so strict third-party gateways do not 400.
+    supports_prompt_cache_key: bool = False
 
     # ── response shape ───────────────────────────────────────────────
     #: Delta keys read as reasoning text, in preference order. DeepSeek uses
@@ -201,6 +210,11 @@ class OpenAICompatFlags:
 #: anything not listed runs on reference defaults. New divergences land here
 #: as data — adding a vendor must not touch request-building or parsing.
 PROVIDER_COMPAT_HOSTS: list[tuple[str, OpenAICompatFlags]] = [
+    # OpenAI official chat completions supports session-sticky prompt_cache_key.
+    (
+        "api.openai.com",
+        OpenAICompatFlags(supports_prompt_cache_key=True),
+    ),
     # DeepSeek: reasoning arrives as ``reasoning_content`` and cache hits as
     # top-level ``prompt_cache_hit_tokens``. Thinking mode additionally
     # REQUIRES the reasoning round-trip under ``reasoning_content`` — the

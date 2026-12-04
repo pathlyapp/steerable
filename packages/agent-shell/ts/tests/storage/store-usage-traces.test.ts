@@ -5,7 +5,12 @@
  * getUsageSummary 的分桶聚合 / null 成本桶 / 时间窗口 / 排序，
  * 以及 saveTrace / getTrace / listTracesByChat 的往返与隔离。
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LOCAL_SCOPE } from '../../src/storage/driver.js';
 
 import {
   cleanupTestStores,
@@ -25,6 +30,7 @@ describe('LocalStore / 用量事件聚合', () => {
     expect(await store.getUsageSummary()).toEqual({
       sinceDays: 30,
       byModel: [],
+      byConnection: [],
       totals: {
         turns: 0,
         promptTokens: 0,
@@ -214,5 +220,202 @@ describe('LocalStore / harness traces', () => {
     expect((await store.listTracesByChat(b.id)).map((t) => t.id)).toEqual(['tb']);
     expect(await store.listTracesByChat('ghost')).toEqual([]);
     expect(await store.getTrace('ghost')).toBeNull();
+  });
+
+  it('按连接维度聚合 usage_events.connection_id，区分当前连接、已删连接与历史空值（T-UNIT-R4-02）', async () => {
+    const { store } = await createTestStore();
+    await store.setLlmSettingsDocument({
+      defaultConnectionId: 'conn_primary',
+      connections: [
+        {
+          id: 'conn_primary',
+          label: 'Primary DeepSeek',
+          provider: 'openai-compat',
+          model: 'deepseek-chat',
+          enabled: true,
+        },
+        {
+          id: 'conn_backup',
+          label: 'Backup Ollama',
+          provider: 'ollama',
+          model: 'qwen3:8b',
+          enabled: true,
+        },
+      ],
+    });
+    const chat = await store.createChat('usage-by-conn');
+    await store.recordUsageEvent({
+      chatId: chat.id,
+      kind: 'chat',
+      provider: 'openai-compat',
+      model: 'deepseek-chat',
+      connectionId: 'conn_primary',
+      promptTokens: 300,
+      completionTokens: 100,
+      totalTokens: 400,
+      cachedPromptTokens: 120,
+      costUsd: 0.01,
+    });
+    await store.recordUsageEvent({
+      chatId: chat.id,
+      kind: 'chat',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+      connectionId: 'conn_deleted',
+      promptTokens: 150,
+      completionTokens: 50,
+      totalTokens: 200,
+      costUsd: 0.02,
+    });
+    await store.recordUsageEvent({
+      chatId: chat.id,
+      kind: 'chat',
+      provider: 'openai-compat',
+      model: 'deepseek-chat',
+      connectionId: null,
+      promptTokens: 80,
+      completionTokens: 20,
+      totalTokens: 100,
+      costUsd: null,
+    });
+
+    const summary = await store.getUsageSummary(30);
+    expect(summary.totals.totalTokens).toBe(700);
+    expect(summary.byConnection).toEqual([
+      {
+        connectionId: 'conn_primary',
+        label: 'Primary DeepSeek',
+        provider: 'openai-compat',
+        deleted: false,
+        turns: 1,
+        promptTokens: 300,
+        completionTokens: 100,
+        totalTokens: 400,
+        cachedPromptTokens: 120,
+        costUsd: 0.01,
+      },
+      {
+        connectionId: 'conn_deleted',
+        label: 'conn_deleted',
+        provider: 'anthropic',
+        deleted: true,
+        turns: 1,
+        promptTokens: 150,
+        completionTokens: 50,
+        totalTokens: 200,
+        cachedPromptTokens: 0,
+        costUsd: 0.02,
+      },
+      {
+        connectionId: null,
+        label: '',
+        provider: 'openai-compat',
+        deleted: false,
+        turns: 1,
+        promptTokens: 80,
+        completionTokens: 20,
+        totalTokens: 100,
+        cachedPromptTokens: 0,
+        costUsd: null,
+      },
+    ]);
+  });
+
+  it('无 connection_id 列的旧 SQLite 库启动迁移后不报错，旧行可读且新行可按连接写入（T-UNIT-R4-02）', async () => {
+    const { SqliteScopedStore } = await loadStorageModule();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-usage-migration-'));
+    const dbPath = path.join(dir, 'agent-shell.db');
+    const db = new Database(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE usage_events (
+          tenant_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          id TEXT NOT NULL,
+          chat_id TEXT,
+          kind TEXT NOT NULL,
+          provider TEXT,
+          model TEXT,
+          prompt_tokens INTEGER NOT NULL DEFAULT 0,
+          completion_tokens INTEGER NOT NULL DEFAULT 0,
+          total_tokens INTEGER NOT NULL DEFAULT 0,
+          cached_prompt_tokens INTEGER NOT NULL DEFAULT 0,
+          cost_usd REAL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (tenant_id, user_id, id)
+        );
+      `);
+      db.prepare(
+        `INSERT INTO usage_events
+          (tenant_id, user_id, id, chat_id, kind, provider, model, prompt_tokens, completion_tokens, total_tokens, cached_prompt_tokens, cost_usd, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        LOCAL_SCOPE.tenantId,
+        LOCAL_SCOPE.userId,
+        'legacy-row-1',
+        null,
+        'chat',
+        'deepseek',
+        'deepseek-chat',
+        120,
+        30,
+        150,
+        0,
+        0.005,
+        new Date().toISOString(),
+      );
+
+      const store = new SqliteScopedStore(db, LOCAL_SCOPE);
+      await store.initialize();
+
+      const columns = (db.prepare('PRAGMA table_info(usage_events)').all() as Array<{ name: string }>)
+        .map((c) => c.name);
+      expect(columns).toContain('connection_id');
+
+      await store.setLlmSettingsDocument({
+        defaultConnectionId: 'conn_new',
+        connections: [
+          {
+            id: 'conn_new',
+            label: 'Migrated Conn',
+            provider: 'openai-compat',
+            model: 'deepseek-chat',
+            enabled: true,
+          },
+        ],
+      });
+      await store.recordUsageEvent({
+        chatId: null,
+        kind: 'chat',
+        provider: 'openai-compat',
+        model: 'deepseek-chat',
+        connectionId: 'conn_new',
+        promptTokens: 200,
+        completionTokens: 50,
+        totalTokens: 250,
+        costUsd: 0.01,
+      });
+
+      const summary = await store.getUsageSummary(30);
+      expect(summary.totals.totalTokens).toBe(400);
+      expect(summary.byModel).toHaveLength(2);
+      expect(summary.byConnection).toEqual([
+        expect.objectContaining({
+          connectionId: 'conn_new',
+          label: 'Migrated Conn',
+          deleted: false,
+          totalTokens: 250,
+        }),
+        expect.objectContaining({
+          connectionId: null,
+          label: '',
+          deleted: false,
+          totalTokens: 150,
+        }),
+      ]);
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

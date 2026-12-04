@@ -50,7 +50,8 @@ ${exitCodeHelp()}
 export function runHelp(): string {
   return `
 Usage:
-  <product> run "<task>" [--chat <id>] [--approve deny|allow-read|allow-all]
+  <product> run "<task>" [--chat <id>] [--connection <id|label>] [--model <id>]
+                         [--approve deny|allow-read|allow-all]
                          [--json | --stream-json] [--project <dir> | --cwd <dir> | --no-project] [--trust]
                          [--data-dir <dir>]
 

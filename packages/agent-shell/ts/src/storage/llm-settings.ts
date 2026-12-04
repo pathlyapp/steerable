@@ -32,6 +32,17 @@ export interface OpenAICompatOverrides {
    */
   echoEmptyReasoningForToolCalls?: boolean;
   cachedTokensFields?: string[];
+  supportsPromptCacheKey?: boolean;
+}
+
+export type PreTurnRoutingMode = 'off' | 'auto' | 'on';
+
+export interface AntiHallucinationPolicy {
+  enableRouting: boolean;
+  enableDeferred: boolean;
+  enableGrounding: boolean;
+  enableNarration: boolean;
+  groundingMode: 'always' | 'heuristic' | 'off';
 }
 
 /**
@@ -80,6 +91,13 @@ export interface LlmSettings {
   compat?: OpenAICompatOverrides;
   /** 见 ProviderPresetsChoice；仅 openai-compat / openai-responses 生效。 */
   presets?: ProviderPresetsChoice;
+  /**
+   * 回合前工具路由分类器开关。默认 `'off'`（前沿模型自行选工具，不烧额外首轮分类）；
+   * `'auto'` 仅对本机 Ollama/loopback 小模型开启；`'on'` 强制开启。
+   */
+  preTurnRouting?: PreTurnRoutingMode;
+  /** 可选：指定本连接用于轻量辅助任务（路由/审查）的副连接 id。 */
+  helperConnectionId?: string;
   /**
    * 本地命令（local_exec_shell）的默认超时（秒）。不设 = 用内置默认
    * （headless 30s / 可见终端 60s）。带 "gui" 的启动命令不受它限制——
@@ -456,7 +474,53 @@ const COMPAT_BOOL_KEYS = [
   'supportsTemperature',
   'supportsForcedToolChoice',
   'echoEmptyReasoningForToolCalls',
+  'supportsPromptCacheKey',
 ] as const;
+
+export function sanitizePreTurnRouting(raw: unknown): PreTurnRoutingMode | undefined {
+  if (raw === 'off' || raw === 'auto' || raw === 'on') return raw;
+  return undefined;
+}
+
+function isLoopbackBaseUrl(baseUrl?: string): boolean {
+  if (!baseUrl) return false;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 解析连接对应的反幻觉钩子策略。
+ *
+ * - `preTurnRouting` 缺省为 `'off'`：前沿模型自行选工具，避免每轮额外烧一次
+ *   无缓存分类调用；
+ * - `'auto'` 仅对本机 Ollama / loopback 小模型开启路由分类；
+ * - `'on'` 始终开启；
+ * - `groundingMode` 默认 `'heuristic'`：仅在用户提问含数据查询意图时审查。
+ */
+export function resolveAntiHallucinationPolicy(
+  settings: Pick<LlmSettings, 'provider' | 'baseUrl' | 'preTurnRouting' | 'compat'>,
+): AntiHallucinationPolicy {
+  const mode = settings.preTurnRouting ?? 'off';
+  const forcedToolChoiceDisabled = settings.compat?.supportsForcedToolChoice === false;
+  const enableRouting = forcedToolChoiceDisabled
+    ? false
+    : mode === 'on'
+      ? true
+      : mode === 'auto'
+        ? settings.provider === 'ollama' || isLoopbackBaseUrl(settings.baseUrl)
+        : false;
+  return {
+    enableRouting,
+    enableDeferred: true,
+    enableGrounding: true,
+    enableNarration: true,
+    groundingMode: 'heuristic',
+  };
+}
 const COMPAT_LIST_KEYS = ['reasoningDeltaFields', 'cachedTokensFields'] as const;
 const COMPAT_STRING_KEYS = ['reasoningEchoField'] as const;
 
@@ -541,6 +605,8 @@ export interface LlmConnection {
   maxTotalTokens?: number;
   compat?: OpenAICompatOverrides;
   presets?: ProviderPresetsChoice;
+  preTurnRouting?: PreTurnRoutingMode;
+  helperConnectionId?: string;
   /** 关闭后不出现在聊天的模型选择里，也不能当默认。 */
   enabled: boolean;
 }
@@ -618,6 +684,10 @@ function connectionFromRecord(raw: Record<string, unknown>, id: string): LlmConn
   if (compat) connection.compat = compat;
   const presets = sanitizePresetsChoice(raw.presets);
   if (presets) connection.presets = presets;
+  const preTurnRouting = sanitizePreTurnRouting(raw.preTurnRouting);
+  if (preTurnRouting) connection.preTurnRouting = preTurnRouting;
+  const helperConnectionId = optionalText(raw.helperConnectionId);
+  if (helperConnectionId) connection.helperConnectionId = helperConnectionId;
   return connection;
 }
 
@@ -706,6 +776,8 @@ export function resolveConnectionSettings(
   if (connection.maxTotalTokens !== undefined) settings.maxTotalTokens = connection.maxTotalTokens;
   if (connection.compat) settings.compat = connection.compat;
   if (connection.presets) settings.presets = connection.presets;
+  if (connection.preTurnRouting) settings.preTurnRouting = connection.preTurnRouting;
+  if (connection.helperConnectionId) settings.helperConnectionId = connection.helperConnectionId;
   if (normalized.systemPrompt) settings.systemPrompt = normalized.systemPrompt;
   if (normalized.execTimeoutSeconds) settings.execTimeoutSeconds = normalized.execTimeoutSeconds;
   return settings;
@@ -755,6 +827,12 @@ export function patchDefaultConnection(
     const presets = sanitizePresetsChoice(flat.presets);
     if (presets) next.presets = presets;
     else delete next.presets;
+    const preTurnRouting = sanitizePreTurnRouting(flat.preTurnRouting);
+    if (preTurnRouting) next.preTurnRouting = preTurnRouting;
+    else delete next.preTurnRouting;
+    const helperConnectionId = optionalText(flat.helperConnectionId);
+    if (helperConnectionId) next.helperConnectionId = helperConnectionId;
+    else delete next.helperConnectionId;
     return next;
   });
   return normalizeLlmSettingsDocument({

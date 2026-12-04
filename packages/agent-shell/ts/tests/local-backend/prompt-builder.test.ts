@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildForcedSkillMessage,
   buildSystemPrompt,
+  renderSkillContent,
 } from '../../src/local-backend/prompt-builder.js';
 import type { SkillModule } from '../../src/local-backend/skill-loader.js';
 
@@ -280,5 +283,48 @@ describe('prompt-builder / 指定 MCP 工具', () => {
     });
     expect(droppedModules.length).toBeGreaterThan(0); // 确认预算确实裁了别的
     expect(prompt).toContain('本轮指定 MCP 工具（最高优先级）');
+  });
+});
+
+describe('prompt-builder / R2 平台隔离与去重预算', () => {
+  const skillsRoot = path.resolve(__dirname, '../../src/local-backend/skills');
+  const readBody = (dir: string): string => {
+    const raw = readFileSync(path.join(skillsRoot, dir, 'SKILL.md'), 'utf8');
+    return raw.replace(/^---[\s\S]*?---\s*/, '');
+  };
+
+  it('85-local-exec 在 os:posix 下不包含 PowerShell/cmd 章节，os:win32 下包含', () => {
+    const skill = makeSkill({
+      name: 'local-exec',
+      dirName: '85-local-exec',
+      layer: 'eager',
+      content: readBody('85-local-exec'),
+    });
+    const posixRendered = renderSkillContent(skill, undefined, new Set(['os:posix']));
+    const winRendered = renderSkillContent(skill, undefined, new Set(['os:win32']));
+
+    expect(posixRendered).not.toContain('PowerShell');
+    expect(posixRendered).not.toContain('cmd.exe');
+    expect(posixRendered).toContain('local_edit_file');
+    expect(posixRendered).toContain('grep');
+    expect(posixRendered).toContain('glob');
+
+    expect(winRendered).toContain('PowerShell');
+    expect(winRendered).toContain('cmd.exe');
+    expect(winRendered).toContain('Get-ChildItem');
+  });
+
+  it('去重后 80/81/82/85 在 os:posix 下的总字节数较历史基线（~12KB 技能 + ~2.2KB realityCheck）缩减 >= 35%', () => {
+    const dirs = ['80-tool-usage', '81-anti-deferred', '82-data-grounding', '85-local-exec'];
+    const rendered = dirs.map((dir) =>
+      renderSkillContent(
+        makeSkill({ name: dir, dirName: dir, layer: 'eager', content: readBody(dir) }),
+        undefined,
+        new Set(['os:posix']),
+      ),
+    );
+    const totalBytes = Buffer.byteLength(rendered.join('\n\n'), 'utf8');
+    // 历史基线仅这 4 个技能 + realityCheck 约 14,200 字节；去重后应显著低于 9,200 字节（>=35% 缩减）。
+    expect(totalBytes).toBeLessThan(9_200);
   });
 });

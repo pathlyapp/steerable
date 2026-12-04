@@ -24,10 +24,28 @@ export interface UsageModelBucket {
   costUsd: number | null;
 }
 
-/** 用量面板数据 —— 按 model 分桶 + 总计。 */
+/** 一个 connection 分桶的用量聚合（R4 多连接归因）。 */
+export interface UsageConnectionBucket {
+  /** 历史未归因行为 null（界面展示 Legacy / Unattributed）。 */
+  connectionId: string | null;
+  /** 连接显示名；已删连接保留 id 或 fallback 标签。 */
+  label: string;
+  provider: string;
+  /** 连接已从当前设置文档中删除。 */
+  deleted: boolean;
+  turns: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedPromptTokens: number;
+  costUsd: number | null;
+}
+
+/** 用量面板数据 —— 按 model / connection 分桶 + 总计。 */
 export interface UsageSummary {
   sinceDays: number;
   byModel: UsageModelBucket[];
+  byConnection?: UsageConnectionBucket[];
   totals: {
     turns: number;
     promptTokens: number;
@@ -58,12 +76,35 @@ export interface UsageSummaryRow {
   partial_turns: number;
 }
 
+/** `getUsageSummary` 按 connection_id 分桶返回的原始行。 */
+export interface UsageConnectionRow {
+  connection_id: string | null;
+  provider: string;
+  turns: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cached_prompt_tokens: number;
+  cost_usd: number | null;
+}
+
+export interface UsageConnectionMeta {
+  label?: string;
+  provider?: string;
+  model?: string;
+}
+
 /**
  * 把 SQL 分桶行聚合成 `UsageSummary`。
  * 逐桶:`cost_usd` 为 NULL/undefined → `costUsd = null`;否则转 number。
  * 总计:token/轮次直接相加;成本只累加非 null 桶(无单价模型不摊入)。
  */
-export function buildUsageSummary(rows: UsageSummaryRow[], sinceDays: number): UsageSummary {
+export function buildUsageSummary(
+  rows: UsageSummaryRow[],
+  sinceDays: number,
+  connectionRows?: UsageConnectionRow[],
+  connectionMeta?: ReadonlyMap<string, UsageConnectionMeta>,
+): UsageSummary {
   const byModel: UsageModelBucket[] = rows.map((row) => ({
     model: String(row.model),
     provider: String(row.provider),
@@ -74,6 +115,41 @@ export function buildUsageSummary(rows: UsageSummaryRow[], sinceDays: number): U
     cachedPromptTokens: Number(row.cached_prompt_tokens),
     costUsd: row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
   }));
+
+  const byConnection: UsageConnectionBucket[] | undefined = connectionRows
+    ? connectionRows.map((row) => {
+        const rawId = typeof row.connection_id === 'string' && row.connection_id.trim()
+          ? row.connection_id.trim()
+          : null;
+        if (!rawId) {
+          return {
+            connectionId: null,
+            label: '',
+            provider: String(row.provider ?? ''),
+            deleted: false,
+            turns: Number(row.turns),
+            promptTokens: Number(row.prompt_tokens),
+            completionTokens: Number(row.completion_tokens),
+            totalTokens: Number(row.total_tokens),
+            cachedPromptTokens: Number(row.cached_prompt_tokens),
+            costUsd: row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
+          };
+        }
+        const meta = connectionMeta?.get(rawId);
+        return {
+          connectionId: rawId,
+          label: meta?.label || meta?.model || rawId,
+          provider: meta?.provider || String(row.provider ?? ''),
+          deleted: connectionMeta ? !meta : false,
+          turns: Number(row.turns),
+          promptTokens: Number(row.prompt_tokens),
+          completionTokens: Number(row.completion_tokens),
+          totalTokens: Number(row.total_tokens),
+          cachedPromptTokens: Number(row.cached_prompt_tokens),
+          costUsd: row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
+        };
+      })
+    : undefined;
 
   const totals = byModel.reduce(
     (acc, b) => ({
@@ -90,6 +166,7 @@ export function buildUsageSummary(rows: UsageSummaryRow[], sinceDays: number): U
   return {
     sinceDays,
     byModel,
+    ...(byConnection ? { byConnection } : {}),
     totals: {
       ...totals,
       // Summed over rows rather than buckets: "how many turns are missing

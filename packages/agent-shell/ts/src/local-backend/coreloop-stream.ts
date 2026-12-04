@@ -300,6 +300,8 @@ export interface StreamCoreLoopTurnOptions {
    * question card, and the task prompt tells the model not to ask.
    */
   askUser?: boolean;
+  /** Anti-hallucination hook policy forwarded to the sidecar. */
+  antiHallucination?: SidecarChatStreamRequest['antiHallucination'];
   /**
    * 分层技能披露:skills 根目录 + 本轮过滤上下文。缺省 = 技能机制整体
    * 旁路(显式自定义系统提示词的回合,与旧行为一致)。
@@ -514,10 +516,16 @@ export async function streamCoreLoopTurn(
     // 4.6a: background task streams opt out (options.askUser === false).
     askUser: options.askUser ?? true,
     toolContext: options.toolContext,
-    // Parity with the TS loop: the four anti-hallucination guards (data-need
-    // routing, deferred/claimed retry, grounding judge, narration round) run
-    // as CoreLoop hooks on the sidecar side.
-    antiHallucination: true,
+    // Anti-hallucination hooks on the sidecar: default keeps pre-turn routing
+    // off (frontier models pick tools natively) and runs grounding judge in
+    // heuristic mode so conceptual QA pays zero extra LLM calls.
+    antiHallucination: options.antiHallucination ?? {
+      enableRouting: false,
+      enableDeferred: true,
+      enableGrounding: true,
+      enableNarration: true,
+      groundingMode: 'heuristic',
+    },
     skills: options.skills,
     worldState: options.worldState,
     execSandbox: options.execSandbox,

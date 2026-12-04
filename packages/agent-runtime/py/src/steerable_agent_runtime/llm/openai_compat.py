@@ -162,6 +162,8 @@ class OpenAICompatProvider:
     #: a level the model cannot honor fails the request instead of being
     #: silently dropped (EVALS 2.5.22).
     reasoning_effort: str | None = None
+    #: Optional stable session key for provider prompt-cache routing.
+    prompt_cache_key: str | None = None
 
     def __post_init__(self) -> None:
         if not self.base_url:
@@ -406,7 +408,14 @@ class OpenAICompatProvider:
             tools_list = list(tools)
             if tools_list:
                 body["tools"] = tools_list
-        body.update(extra)
+        extra_clean = dict(extra)
+        cache_retention = extra_clean.pop("cache_retention", None)
+        body.update(extra_clean)
+        if compat.supports_prompt_cache_key and cache_retention != "none":
+            if self.prompt_cache_key and "prompt_cache_key" not in body:
+                body["prompt_cache_key"] = self.prompt_cache_key
+        else:
+            body.pop("prompt_cache_key", None)
         if preset is not None:
             # Fill-only-when-absent: anything in ``extra`` already won above.
             if preset.top_p is not None and "top_p" not in body:

@@ -15,6 +15,8 @@ export interface RunRequest {
   chatId?: string;
   agentId?: string;
   projectId?: string;
+  connectionId?: string;
+  model?: string;
   files: string[];
   policy: ApprovePolicy;
   json: boolean;
@@ -51,7 +53,7 @@ export async function runTurn(
     }
   }
   await reportRules(client, chatId, stderr);
-  const context = await runContext(client, stderr);
+  const context = await runContext(client, stderr, request.connectionId, request.model);
 
   let exitCode = 0;
   let deniedApproval = false;
@@ -66,7 +68,12 @@ export async function runTurn(
   try {
     for await (const event of client.stream(
       `/api/v2/chats/${encodeURIComponent(chatId)}/send`,
-      { message: messageText(request), ...(request.agentId ? { agentId: request.agentId } : {}) },
+      {
+        message: messageText(request),
+        ...(request.agentId ? { agentId: request.agentId } : {}),
+        ...(request.connectionId ? { llmConnectionId: request.connectionId } : {}),
+        ...(request.model ? { model: request.model } : {}),
+      },
       signal,
     )) {
       const next = observeEvent(event, request, stdout, stderr, text, streamOrder, printedTools, context);
@@ -103,18 +110,33 @@ export async function runTurn(
 async function runContext(
   client: AgentClient,
   stderr: NodeJS.WritableStream,
+  connectionId?: string,
+  modelOverride?: string,
 ): Promise<RunContext> {
-  const response = await client.request('GET', '/api/v2/local-settings/llm', undefined);
-  const settings = (response.status === 200 ? response.data : {}) as Partial<LlmSettings>;
+  let settings: Partial<LlmSettings> = {};
+  if (connectionId) {
+    const docRes = await client.request('GET', '/api/v2/local-settings/llm/connections', undefined);
+    const connections =
+      docRes.status === 200 && Array.isArray((docRes.data as { connections?: unknown[] })?.connections)
+        ? ((docRes.data as { connections: Array<Partial<LlmSettings> & { id?: string }> }).connections)
+        : [];
+    const matched = connections.find((c) => c.id === connectionId);
+    if (matched) settings = matched;
+  }
+  if (!settings.provider && !settings.model) {
+    const response = await client.request('GET', '/api/v2/local-settings/llm', undefined);
+    settings = (response.status === 200 ? response.data : {}) as Partial<LlmSettings>;
+  }
   const resolved = resolveApiKey(settings as LlmSettings, process.env);
   const posture = getEgressPosture();
   if (posture?.notice === 'egress_proxy_missing') {
     stderr.write(`${cliText('egress.missing')}\n`);
   }
+  const effectiveModel = modelOverride ?? (typeof settings.model === 'string' ? settings.model : undefined);
   return {
     providerLabel: settings.vendorId ?? settings.provider ?? '模型服务',
     host: hostOf(settings.baseUrl),
-    ...(typeof settings.model === 'string' ? { model: settings.model } : {}),
+    ...(effectiveModel ? { model: effectiveModel } : {}),
     credentialSource:
       resolved.source.kind === 'env' ? 'env' : resolved.source.kind === 'config' ? 'config' : 'none',
     ...(resolved.source.kind === 'env' ? { envName: resolved.source.name } : {}),

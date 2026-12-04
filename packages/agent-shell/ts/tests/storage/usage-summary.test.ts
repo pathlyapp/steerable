@@ -119,4 +119,85 @@ describe('buildUsageSummary (W6-9)', () => {
     const s = buildUsageSummary([row({ total_tokens: 10 })], 30);
     expect(s.totals.partialTurns).toBe(0);
   });
+
+  it('aggregates byConnection with active, deleted, and legacy null buckets (R4)', () => {
+    const meta = new Map([
+      ['c1', { label: 'Primary DeepSeek', provider: 'openai-compat', model: 'deepseek-chat' }],
+    ]);
+    const s = buildUsageSummary(
+      [row({ model: 'deepseek-chat', total_tokens: 300, cost_usd: 0.3 })],
+      30,
+      [
+        {
+          connection_id: 'c1',
+          provider: 'openai-compat',
+          turns: 2,
+          prompt_tokens: 120,
+          completion_tokens: 80,
+          total_tokens: 200,
+          cached_prompt_tokens: 50,
+          cost_usd: 0.2,
+        },
+        {
+          connection_id: 'c_removed',
+          provider: 'anthropic',
+          turns: 1,
+          prompt_tokens: 40,
+          completion_tokens: 20,
+          total_tokens: 60,
+          cached_prompt_tokens: 0,
+          cost_usd: 0.1,
+        },
+        {
+          connection_id: null,
+          provider: 'openai-compat',
+          turns: 1,
+          prompt_tokens: 30,
+          completion_tokens: 10,
+          total_tokens: 40,
+          cached_prompt_tokens: 0,
+          cost_usd: null,
+        },
+      ],
+      meta,
+    );
+    expect(s.byConnection).toEqual([
+      {
+        connectionId: 'c1',
+        label: 'Primary DeepSeek',
+        provider: 'openai-compat',
+        deleted: false,
+        turns: 2,
+        promptTokens: 120,
+        completionTokens: 80,
+        totalTokens: 200,
+        cachedPromptTokens: 50,
+        costUsd: 0.2,
+      },
+      {
+        connectionId: 'c_removed',
+        label: 'c_removed',
+        provider: 'anthropic',
+        deleted: true,
+        turns: 1,
+        promptTokens: 40,
+        completionTokens: 20,
+        totalTokens: 60,
+        cachedPromptTokens: 0,
+        costUsd: 0.1,
+      },
+      {
+        connectionId: null,
+        label: '',
+        provider: 'openai-compat',
+        deleted: false,
+        turns: 1,
+        promptTokens: 30,
+        completionTokens: 10,
+        totalTokens: 40,
+        cachedPromptTokens: 0,
+        costUsd: null,
+      },
+    ]);
+  });
 });

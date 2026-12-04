@@ -52,6 +52,7 @@ function documentFrom(settings: Partial<LlmSettings>): LlmSettingsDocument {
       maxTotalTokens: flat.maxTotalTokens,
       compat: flat.compat,
       presets: flat.presets,
+      preTurnRouting: flat.preTurnRouting,
     }],
   };
 }
@@ -73,6 +74,7 @@ vi.mock('@/lib/local-api', () => ({
       maxTotalTokens: connection.maxTotalTokens,
       compat: connection.compat,
       presets: connection.presets,
+      preTurnRouting: connection.preTurnRouting,
       systemPrompt: document.systemPrompt,
       execTimeoutSeconds: document.execTimeoutSeconds,
     });
@@ -515,5 +517,28 @@ describe('LlmSettingsPanel — 温度与预制（面板级接线）', () => {
     fireEvent.click(disclosureBtn);
     expect(disclosureBtn.getAttribute('aria-expanded')).toBe('true');
     expect(document.querySelector('[data-preset-mode="off"]')).toBeTruthy();
+  });
+
+  it('Pre-turn tool routing 默认关闭，切换 Auto / Always on 保存 preTurnRouting 且不改写其他字段 (T-UI-R1-01)', async () => {
+    await renderPanel();
+    fireEvent.click(document.querySelector('[data-pre-turn-routing="auto"]')!);
+    fireEvent.click(screen.getByTestId('llm-settings-save'));
+    await waitFor(() => expect(setLlmSettings).toHaveBeenCalled());
+    expect(setLlmSettings.mock.calls[0][0]).toMatchObject({
+      model: 'acme-chat',
+      preTurnRouting: 'auto',
+    });
+
+    setLlmSettings.mockClear();
+    fireEvent.click(document.querySelector('[data-pre-turn-routing="on"]')!);
+    fireEvent.click(screen.getByTestId('llm-settings-save'));
+    await waitFor(() => expect(setLlmSettings).toHaveBeenCalled());
+    expect(setLlmSettings.mock.calls[0][0].preTurnRouting).toBe('on');
+
+    setLlmSettings.mockClear();
+    fireEvent.click(document.querySelector('[data-pre-turn-routing="off"]')!);
+    fireEvent.click(screen.getByTestId('llm-settings-save'));
+    await waitFor(() => expect(setLlmSettings).toHaveBeenCalled());
+    expect(setLlmSettings.mock.calls[0][0].preTurnRouting).toBeUndefined();
   });
 });

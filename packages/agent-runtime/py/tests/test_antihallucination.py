@@ -53,12 +53,14 @@ def make_provider(
             self.calls: list[list[LLMMessage]] = []
             self.stream_kwargs: list[dict[str, Any]] = []
             self.complete_calls: list[list[LLMMessage]] = []
+            self.complete_kwargs: list[dict[str, Any]] = []
             self._idx = 0
             self._complete_idx = 0
             self._completes = completes or []
 
         async def complete(self, messages, *, tools=None, **kw):
             self.complete_calls.append(list(messages))
+            self.complete_kwargs.append(dict(kw))
             content = self._completes[
                 min(self._complete_idx, len(self._completes) - 1)
             ] if self._completes else ""
@@ -743,3 +745,119 @@ async def test_plan_mode_disables_enforcement() -> None:
     assert provider.complete_calls == []
     assert len(provider.calls) == 1
     assert final_completion(events)["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_heuristic_grounding_skips_conceptual_qa_and_catches_data_query() -> None:
+    # 概念问答 + heuristic 模式：零额外 complete() 调用
+    provider_qa = make_provider(
+        [{"content": "TCP 三次握手分 3 步：第 1 步 SYN，第 2 步 SYN-ACK，第 3 步 ACK，共 3 次交互。"}],
+        completes=['{"fabricated": true, "reason": "would fail if called"}'],
+    )
+    hooks_qa = AntiHallucinationHooks(
+        provider_qa,
+        AntiHallucinationConfig(
+            user_question="什么是 TCP 三次握手？",
+            enable_routing=False,
+            grounding_mode="heuristic",
+        ),
+    )
+    loop_qa = CoreLoop(
+        provider_qa, RouterToolExecutor(make_router_with_tool()), hooks=hooks_qa
+    )
+    events_qa = await collect(
+        loop_qa.run([LLMMessage.text_of("user", "什么是 TCP 三次握手？")], tools=TOOLS)
+    )
+    assert provider_qa.complete_calls == []
+    assert final_completion(events_qa)["status"] == "completed"
+
+    # 数据查询 + heuristic 模式：触发 grounding 审查并重试
+    provider_query = make_provider(
+        [
+            {"content": "今天订单总额为 128450 元，共 312 笔成交记录，平均 411.7 元。"},
+            {"tool_calls": [tc("get_data")]},
+            {"content": "经查询，实测结果为 42。"},
+        ],
+        completes=['{"fabricated": true, "reason": "no tool call"}'],
+    )
+    hooks_query = AntiHallucinationHooks(
+        provider_query,
+        AntiHallucinationConfig(
+            user_question="查一下今天的订单总额是多少",
+            enable_routing=False,
+            grounding_mode="heuristic",
+        ),
+    )
+    loop_query = CoreLoop(
+        provider_query,
+        RouterToolExecutor(make_router_with_tool()),
+        hooks=hooks_query,
+    )
+    events_query = await collect(
+        loop_query.run(
+            [LLMMessage.text_of("user", "查一下今天的订单总额是多少")], tools=TOOLS
+        )
+    )
+    assert len(provider_query.complete_calls) == 1
+    assert provider_query.complete_kwargs[0].get("cache_retention") == "none"
+    assert final_completion(events_query)["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_deferred_execution_caught_with_zero_extra_llm_calls_and_routing_uses_no_cache() -> None:
+    # T-PY-R1-01 Scenario C: deferred prose triggers regex retry with zero complete() calls.
+    provider_def = make_provider(
+        [
+            {"content": "现在我来运行测试并查看结果..."},
+            {"tool_calls": [tc("get_data")]},
+            {"content": "已完成，返回值为 42。"},
+        ]
+    )
+    hooks_def = AntiHallucinationHooks(
+        provider_def,
+        AntiHallucinationConfig(
+            user_question="帮我跑一下测试",
+            enable_routing=False,
+            grounding_mode="heuristic",
+        ),
+    )
+    loop_def = CoreLoop(
+        provider_def, RouterToolExecutor(make_router_with_tool()), hooks=hooks_def
+    )
+    events_def = await collect(
+        loop_def.run([LLMMessage.text_of("user", "帮我跑一下测试")], tools=TOOLS)
+    )
+    assert provider_def.complete_calls == []
+    assert final_completion(events_def)["status"] == "completed"
+
+    # T-PY-R3-01: when routing IS enabled, helper complete() sends cache_retention="none".
+    provider_route = make_provider(
+        [{"content": "直接回答。"}],
+        completes=['{"route": "no_tool", "reason": "conceptual"}'],
+    )
+    hooks_route = AntiHallucinationHooks(
+        provider_route,
+        AntiHallucinationConfig(user_question="什么是 HTTP?", enable_routing=True, grounding_mode="off"),
+    )
+    loop_route = CoreLoop(
+        provider_route, RouterToolExecutor(make_router_with_tool()), hooks=hooks_route
+    )
+    await collect(loop_route.run([LLMMessage.text_of("user", "什么是 HTTP?")], tools=TOOLS))
+    assert len(provider_route.complete_kwargs) == 1
+    assert provider_route.complete_kwargs[0].get("cache_retention") == "none"
+
+
+@pytest.mark.asyncio
+async def test_routing_skipped_when_provider_does_not_honor_forced_tool_choice() -> None:
+    provider = make_provider(
+        [{"content": "直接回答。"}],
+        completes=['{"route": "require_tool", "reason": "x"}'],
+    )
+    provider.honors_forced_tool_choice = lambda: False  # type: ignore[attr-defined]
+    hooks = AntiHallucinationHooks(
+        provider,
+        AntiHallucinationConfig(user_question="查一下状态", enable_routing=True),
+    )
+    loop = CoreLoop(provider, RouterToolExecutor(make_router_with_tool()), hooks=hooks)
+    await collect(loop.run([LLMMessage.text_of("user", "查一下状态")], tools=TOOLS))
+    assert provider.complete_calls == []
