@@ -195,19 +195,19 @@ export function ContextUsagePill({
   };
 
   return (
-    <div ref={containerRef} className="relative inline-flex items-center">
+    <div ref={containerRef} className="relative inline-flex shrink-0 items-center">
       <button
         type="button"
         data-testid="context-usage-pill"
         onClick={() => setOpen((prev) => !prev)}
         aria-label={`${t('Context window and payload usage')} (${dominantPct}%)`}
         title={`${t('Context window and payload usage')} (${tooltipDetail})`}
-        className={`inline-flex h-6 items-center gap-1 rounded-full border text-[0.6875rem] leading-tight tabular-nums transition-colors ${toneClass}`}
+        className={`inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border text-[0.6875rem] leading-none tabular-nums transition-colors ${toneClass}`}
       >
         <ContextRing ratio={dominantRatio} />
         {!isQuietLow && (
-          <span>
-            {isElevated && <span className="@max-[440px]:hidden">{dominantSummary} · </span>}
+          <span className="whitespace-nowrap">
+            {isElevated && <span className="@max-[540px]:hidden">{dominantSummary} · </span>}
             {dominantPct}%
           </span>
         )}

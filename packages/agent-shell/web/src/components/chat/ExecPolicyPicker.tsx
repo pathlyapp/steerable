@@ -69,7 +69,7 @@ export function ExecPolicyPicker({
         title={descriptionText}
         onClick={() => setOpen((next) => !next)}
         className={[
-          'inline-flex h-6 max-w-[150px] shrink-0 items-center gap-1 rounded-full border px-2 text-[0.75rem] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
+          'inline-flex h-6 max-w-[150px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[0.75rem] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70',
           compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : '',
           isFull
             ? 'border-amber-400/55 bg-amber-400/12 font-medium text-amber-700 dark:text-amber-300'

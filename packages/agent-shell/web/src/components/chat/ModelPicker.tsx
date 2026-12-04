@@ -221,7 +221,7 @@ export function ModelPicker({
           )}
           <span className="min-w-0 truncate">{effectiveModel || t('Choose a model')}</span>
           {model != null && (
-            <span className="inline-flex shrink-0 items-center rounded bg-agent-foreground/10 px-1 py-0.5 text-[0.5625rem] font-medium text-agent-foreground @max-[440px]:hidden">
+            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded bg-agent-foreground/10 px-1 py-0.5 text-[0.5625rem] font-medium leading-none text-agent-foreground @max-[540px]:hidden">
               {t('This chat')}
             </span>
           )}
@@ -368,7 +368,7 @@ export function ModelPicker({
       </div>
 
       {reasoningLevels.length > 0 && (
-        <div className="relative">
+        <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -376,7 +376,7 @@ export function ModelPicker({
               setModelMenuOpen(false);
             }}
             disabled={disabled}
-            className="inline-flex h-6 items-center gap-1 rounded-full border border-transparent bg-transparent px-1.5 text-[0.75rem] leading-[1.45] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70"
+            className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-transparent bg-transparent px-1.5 text-[0.75rem] leading-[1.45] text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:cursor-not-allowed disabled:opacity-70"
             title={t('Reasoning level (sent with every request; an error appears if the model does not support it)')}
             aria-haspopup="menu"
             aria-expanded={effortMenuOpen}
