@@ -4,6 +4,10 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+### Fixed
+
+- **shell, shell-web:** Language, color scheme, and interface size persist across restarts. They are stored in the user data directory and applied before the first paint, including when a desktop launch uses a new loopback port.
+
 ## [0.14.13](https://github.com/pathlyapp/steerable/compare/v0.14.12...v0.14.13) - 2026-12-03
 
 ### Added

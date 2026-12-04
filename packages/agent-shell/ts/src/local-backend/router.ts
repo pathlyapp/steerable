@@ -63,6 +63,7 @@ import {
 } from './turn-timeline.js';
 import { turnDurationMs } from './turn-duration.js';
 import { DEFAULT_SYSTEM_PROMPT, telemetryEnabled, type ChatAgentRecord, type ChatMessageRecord, type InsightsSettingsPatch } from '../storage/index.js';
+import type { AppearanceSettingsPatch } from '../storage/appearance-settings.js';
 import type { ScopedStore } from '../storage/scoped-store.js';
 import {
   isSkillPinned,
@@ -3118,6 +3119,21 @@ export class LocalBackendRouter {
           status: 200,
           data: saved,
         };
+      }
+    }
+
+    if (pathname === '/api/v2/local-settings/appearance') {
+      if (method === 'GET') {
+        return { status: 200, data: await this.store.getAppearanceSettings() };
+      }
+      if (method === 'POST') {
+        const payload = this.toRecord(request.body);
+        const patch: AppearanceSettingsPatch = {};
+        if (typeof payload.locale === 'string') patch.locale = payload.locale;
+        if (typeof payload.colorScheme === 'string') patch.colorScheme = payload.colorScheme;
+        if (payload.uiScale === null) patch.uiScale = null;
+        else if (typeof payload.uiScale === 'number') patch.uiScale = payload.uiScale;
+        return { status: 200, data: await this.store.setAppearanceSettings(patch) };
       }
     }
 

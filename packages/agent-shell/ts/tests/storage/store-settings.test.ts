@@ -152,3 +152,28 @@ describe('LocalStore / 网络搜索设置', () => {
     expect(await store.getWebSearchSettings()).toBeNull();
   });
 });
+
+describe('LocalStore / 界面选择', () => {
+  it('从未保存过时返回 null，单项更新保留其余字段', async () => {
+    const { store } = await createTestStore();
+    expect(await store.getAppearanceSettings()).toBeNull();
+    const saved = await store.setAppearanceSettings({
+      locale: 'en',
+      colorScheme: 'dark',
+      uiScale: 1.5,
+    });
+    expect(saved).toEqual({ locale: 'en', colorScheme: 'dark', uiScale: 1.5 });
+    const patched = await store.setAppearanceSettings({ uiScale: null });
+    expect(patched).toEqual({ locale: 'en', colorScheme: 'dark' });
+    expect(await store.getAppearanceSettings()).toEqual(patched);
+  });
+
+  it('坏 JSON 读为 null', async () => {
+    const { store, db } = await createTestStore();
+    db.prepare(
+      `INSERT INTO settings_kv (tenant_id, user_id, key, value)
+       VALUES ('local', 'local', 'appearance_settings', ?)`,
+    ).run('not-json');
+    expect(await store.getAppearanceSettings()).toBeNull();
+  });
+});

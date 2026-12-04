@@ -10,6 +10,7 @@ import { SetupPage } from './pages/SetupPage';
 import { getPackRoutes } from './packs/registry';
 import { BRAND_FIRST_RUN, getBrandMarkUrl, BRAND_NAME } from './brand';
 import { getAppShellGate } from './auth/gate';
+import { restoreAppearancePreferences } from './lib/appearance-restore';
 import { installAppearancePreferences } from './lib/appearance-preferences';
 import { installHostPaste } from './lib/host-paste';
 import './styles/index.css';
@@ -109,6 +110,7 @@ export async function bootstrap(): Promise<void> {
     locales: parseLocales(import.meta.env.VITE_LOCALES),
     defaultLocale: import.meta.env.VITE_DEFAULT_LOCALE || 'en',
   });
+  await restoreAppearancePreferences();
   document.documentElement.lang = getLocale() === 'zh' ? 'zh-CN' : getLocale();
   notifyHostLocale(getLocale());
   document.title = BRAND_NAME;

@@ -30,6 +30,7 @@ import type {
   TaskRecord,
 } from '../../src/storage/index.js';
 import type { LocalBackendBroadcast } from '../../src/local-backend/router.js';
+import { mergeAppearanceSettings, type AppearanceSettings, type AppearanceSettingsPatch } from '../../src/storage/appearance-settings.js';
 import { normalizeLlmSettingsDocument } from '../../src/storage/llm-settings.js';
 
 // ---------------------------------------------------------------------------
@@ -57,6 +58,7 @@ interface FakeStoreState {
     profile: { displayName: string; email: string; company: string; note: string };
   };
   llmSettings: Record<string, unknown> | null;
+  appearance: AppearanceSettings | null;
 }
 
 function initialStoreState(): FakeStoreState {
@@ -80,6 +82,7 @@ function initialStoreState(): FakeStoreState {
       profile: { displayName: '', email: '', company: '', note: '' },
     },
     llmSettings: null,
+    appearance: null,
   };
 }
 
@@ -459,6 +462,16 @@ class FakeLocalStore {
     }
     this.state.webSearch = next;
     return next;
+  }
+
+  async getAppearanceSettings(): Promise<AppearanceSettings | null> {
+    return this.state.appearance;
+  }
+
+  async setAppearanceSettings(patch: AppearanceSettingsPatch): Promise<AppearanceSettings> {
+    const merged = mergeAppearanceSettings(this.state.appearance, patch);
+    this.state.appearance = merged;
+    return merged;
   }
 
   async ensureInsightsSettings(): Promise<FakeStoreState['insights']> {

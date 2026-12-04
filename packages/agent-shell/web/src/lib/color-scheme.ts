@@ -3,9 +3,11 @@
  *
  * 默认浅色，和原先不跟系统深色的画布一致。选中结果写在 localStorage，
  * 并立刻反映到 `<html class="dark">`。真正的配色在 styles/index.css 的 `.dark`。
+ * 同时写进用户数据目录，换端口重启后还能读回来。
  */
 
 import { useEffect, useState } from 'react';
+import { rememberAppearance } from '@/lib/appearance-remote';
 
 export const COLOR_SCHEME_STORAGE_KEY = 'agent-color-scheme';
 export const COLOR_SCHEME_EVENT = 'agent-color-scheme-changed';
@@ -43,13 +45,18 @@ export function applyColorScheme(scheme: ColorScheme): void {
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
 }
 
-export function persistColorScheme(scheme: ColorScheme): void {
+export function writeColorScheme(scheme: ColorScheme): void {
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, scheme);
   }
   applyColorScheme(scheme);
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent<ColorScheme>(COLOR_SCHEME_EVENT, { detail: scheme }));
+}
+
+export function persistColorScheme(scheme: ColorScheme): void {
+  writeColorScheme(scheme);
+  rememberAppearance({ colorScheme: scheme });
 }
 
 /** 当前页与跨标签的外观变更都会刷新。 */

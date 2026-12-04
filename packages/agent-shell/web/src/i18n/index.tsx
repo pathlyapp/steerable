@@ -9,6 +9,7 @@ import {
   supportedLocales,
   t,
 } from './runtime';
+import { rememberAppearance } from '@/lib/appearance-remote';
 import { getHostBridge } from '@/lib/host-bridge';
 
 export { configureI18n, getLocale, registerLocale, setLocale, supportedLocales, t };
@@ -43,6 +44,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       setLocale: (next) => {
         if (!setLocale(next)) return;
         notifyHostLocale(next);
+        rememberAppearance({ locale: next });
       },
     }),
     [locale],
