@@ -2,6 +2,16 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.16](https://github.com/pathlyapp/steerable/compare/v0.14.15...v0.14.16) - 2026-12-04
+
+### Added
+
+- **shell:** Cut idle routing cost and attribute usage by connection.
+
+### Changed
+
+- **engine:** Adopt Rust artifacts 1.0.15.
+
 ## [0.14.15](https://github.com/pathlyapp/steerable/compare/v0.14.14...v0.14.15) - 2026-12-04
 
 ### Fixed
