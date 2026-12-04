@@ -157,7 +157,7 @@ function BadgeButton({
       aria-haspopup="menu"
       aria-expanded={open}
       data-testid="project-badge-button"
-      className={`inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2 text-[0.75rem] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
+      className={`inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[0.75rem] leading-[1.45] transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground disabled:opacity-60 ${
         compactOnNarrow ? '@max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0' : ''
       } ${
         active

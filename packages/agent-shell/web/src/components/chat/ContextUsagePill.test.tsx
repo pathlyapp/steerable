@@ -54,6 +54,10 @@ describe('ContextUsagePill (Phase 10 R3 / P2-02)', () => {
 
     const pill = await screen.findByTestId('context-usage-pill');
     await waitFor(() => expect(pill.textContent).toContain('96k · 75%'));
+    // Elevated pill must stay single-line inside h-6 and never shrink under flex pressure
+    expect(pill.className).toContain('whitespace-nowrap');
+    expect(pill.className).toContain('shrink-0');
+    expect(pill.parentElement?.className).toContain('shrink-0');
 
     fireEvent.click(pill);
     const popover = await screen.findByTestId('context-usage-popover');

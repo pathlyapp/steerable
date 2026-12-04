@@ -2679,7 +2679,7 @@ function ModePlanToggle({
       }
       data-testid="mode-plan"
       className={[
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[0.75rem] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70 @max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0',
+        'inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[0.75rem] leading-[1.45] transition-colors disabled:cursor-not-allowed disabled:opacity-70 @max-[420px]:w-6 @max-[420px]:justify-center @max-[420px]:px-0',
         isPlan
           ? 'border-amber-400/55 bg-amber-400/15 font-medium text-amber-700 dark:text-amber-300'
           : 'border-transparent bg-transparent text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
