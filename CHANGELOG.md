@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.15](https://github.com/pathlyapp/steerable/compare/v0.14.14...v0.14.15) - 2026-12-04
+
+### Fixed
+
+- **shell-web:** Keep composer toolbar pills on one line.
+
 ## [0.14.14](https://github.com/pathlyapp/steerable/compare/v0.14.13...v0.14.14) - 2026-12-04
 
 ### Fixed
