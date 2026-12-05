@@ -175,6 +175,32 @@ describe('LocalChatPanel 停止生成', () => {
   });
 });
 
+describe('LocalChatPanel 草稿', () => {
+  it('输入草稿时不读取已有消息，新增消息仍然显示', () => {
+    const readContent = vi.fn(() => '旧消息');
+    const messages = Array.from({ length: 214 }, (_, index) => ({
+      id: `history-${index}`,
+      role: 'user' as const,
+      createdAt: '2026-10-08T00:00:00Z',
+      get content() { return readContent(); },
+    }));
+    const props = { agents: [], currentAgent: null, onSubmit: vi.fn() };
+    const view = render(<LocalChatPanel {...props} messages={messages} />);
+    expect(readContent).toHaveBeenCalled();
+    readContent.mockClear();
+
+    const editor = screen.getByRole('textbox');
+    editor.textContent = '草稿';
+    fireEvent.compositionEnd(editor);
+    expect(screen.getByTestId('chat-send').hasAttribute('disabled')).toBe(false);
+    expect(readContent).not.toHaveBeenCalled();
+
+    const next = { ...messages[0], id: 'new', content: '新消息' };
+    view.rerender(<LocalChatPanel {...props} messages={[...messages, next]} />);
+    expect(screen.getByText('新消息')).toBeTruthy();
+  });
+});
+
 describe('LocalChatPanel 输入焦点', () => {
   it('打开会话时聚焦输入框', () => {
     renderPanel();

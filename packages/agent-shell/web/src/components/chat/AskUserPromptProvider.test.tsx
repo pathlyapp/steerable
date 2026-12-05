@@ -79,7 +79,12 @@ describe('AskUserPromptProvider', () => {
 
   it('answers the request and restores the normal composer', () => {
     const bridge = installBridge();
-    renderComposer();
+    const onChange = vi.fn();
+    render(
+      <AskUserPromptProvider>
+        <ChatInput value="" onChange={onChange} onSubmit={vi.fn()} />
+      </AskUserPromptProvider>,
+    );
     act(() => bridge.emit(REQUEST));
 
     fireEvent.click(screen.getByRole('radio', { name: /staging/ }));
@@ -90,6 +95,8 @@ describe('AskUserPromptProvider', () => {
     });
     expect(screen.getByTestId('chat-composer')).toBeTruthy();
     expect(screen.queryByTestId('ask-user-composer')).toBeNull();
+    fireEvent(screen.getByRole('textbox'), new CustomEvent('hostpaste', { detail: '回答后粘贴' }));
+    expect(onChange).toHaveBeenCalledWith('回答后粘贴');
   });
 
   it('binds an unscoped prompt to the open chat and hides it elsewhere', () => {

@@ -8,6 +8,7 @@
  * 验证的是 HTTP 层的请求解析、路由分发、响应形状与错误路径。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -71,6 +72,8 @@ const mocks = vi.hoisted(() => ({
   scriptGetById: vi.fn(),
 }));
 
+const terminalEvents = new EventEmitter();
+
 function makeDeps(webDistDir: string): BsServerDeps {
   return {
     store: {
@@ -96,6 +99,8 @@ function makeDeps(webDistDir: string): BsServerDeps {
       getById: mocks.scriptGetById,
     } as unknown as BsServerDeps['localScriptRegistry'],
     terminalManager: {
+      on: terminalEvents.on.bind(terminalEvents),
+      off: terminalEvents.off.bind(terminalEvents),
       list: mocks.terminalList,
       spawn: mocks.terminalSpawn,
       ensurePrimary: mocks.terminalEnsurePrimary,
@@ -280,6 +285,32 @@ describe('BS HTTP server', () => {
 
       await post('/host/terminal/kill', { id: 't2' });
       expect(mocks.terminalKill).toHaveBeenCalledWith('t2');
+    });
+
+    it('releases the panel PTY on disconnect and ends the response on shell exit', async () => {
+      const open = (signal: AbortSignal) => fetch(`${base}/host/terminal/spawn`, {
+        method: 'POST', headers: { ...AUTH, Accept: 'text/event-stream' }, signal,
+      });
+      mocks.terminalSpawn.mockReturnValueOnce({ id: 'one' }).mockReturnValueOnce({ id: 'two' });
+      const disconnected = new AbortController();
+      const exiting = new AbortController();
+      try {
+        const first = await open(disconnected.signal);
+        const second = await open(exiting.signal);
+        expect(first.headers.get('X-Terminal-Id')).toBe('one');
+        expect(second.headers.get('X-Terminal-Id')).toBe('two');
+        expect(mocks.terminalSpawn).toHaveBeenCalledWith({}, 'independent');
+        const released = new Promise<string>(resolve => mocks.terminalKill.mockImplementationOnce(resolve));
+        disconnected.abort();
+        expect(await released).toBe('one');
+        terminalEvents.emit('exit', 'two', 0, null);
+        await second.text();
+        expect(mocks.terminalKill.mock.calls).toEqual([['one']]);
+        expect(terminalEvents.listenerCount('exit')).toBe(0);
+      } finally {
+        disconnected.abort();
+        exiting.abort();
+      }
     });
 
     it('terminal/ensure：附带 replay buffer（对齐 Electron ensure）', async () => {

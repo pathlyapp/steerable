@@ -158,6 +158,29 @@ describe('host 端点形状', () => {
     );
   });
 
+  it('opens a panel-owned shell and observes the host closing its stream', async () => {
+    const stream = new Response(': connected\n\n', { headers: { 'X-Terminal-Id': 'separate' } });
+    const fetchMock = stubFetch(() => stream);
+    const signal = new AbortController().signal;
+    const session = await createHttpBridge().terminal!.openSeparate!({ cols: 80, rows: 24 }, signal);
+    expect(session.id).toBe('separate');
+    await session.closed;
+    expect(fetchMock).toHaveBeenCalledWith('/host/terminal/spawn', {
+      method: 'POST', body: JSON.stringify({ cols: 80, rows: 24 }), signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    });
+  });
+
+  it('releases a legacy JSON spawn if the host cannot attach it to the panel', async () => {
+    const fetchMock = stubFetch((path) => path.endsWith('/spawn')
+      ? new Response(JSON.stringify({ id: 'legacy' })) : jsonResponse(true));
+    await expect(createHttpBridge().terminal!.openSeparate!({}, new AbortController().signal))
+      .rejects.toThrow('does not support');
+    expect(fetchMock).toHaveBeenLastCalledWith('/host/terminal/kill', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ id: 'legacy' }),
+    }));
+  });
+
   it('attachments.save 透传到落盘端点', async () => {
     const fetchMock = stubFetch(() => jsonResponse({ files: [] }));
     const bridge = createHttpBridge();

@@ -369,6 +369,25 @@ export function createHttpBridge(): HostBridge {
 
     terminal: {
       ensure: terminalEnsure,
+      openSeparate: async (options, signal) => {
+        const response = await fetch('/host/terminal/spawn', {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+          body: JSON.stringify(options),
+          signal,
+        });
+        if (!response.ok) throw new Error(httpErrorMessage(await response.json().catch(() => null), response.status));
+        const id = response.headers.get('X-Terminal-Id');
+        if (!id) {
+          // A server predating panel-owned shells returns an ordinary spawned PTY.
+          const session = await response.json() as TerminalSession;
+          await http('POST', '/host/terminal/kill', { id: session.id });
+          throw new Error(t('This host does not support separate terminal panels.'));
+        }
+        // Terminal data uses the shared event bus. This small response ends
+        // when the PTY exits or the browser loses its connection to the host.
+        return { id, closed: response.text().then(() => undefined, () => undefined) };
+      },
       write: (id, data) => http<boolean>('POST', '/host/terminal/write', { id, data }),
       resize: (id, cols, rows) => http<boolean>('POST', '/host/terminal/resize', { id, cols, rows }),
       onData: (callback) =>
