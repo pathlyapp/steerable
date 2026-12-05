@@ -2,6 +2,13 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.17](https://github.com/pathlyapp/steerable/compare/v0.14.16...v0.14.17) - 2026-12-05
+
+### Fixed
+
+- **shell:** Keep long chats responsive, restore paste and open independent terminals.
+- **cli,sidecar:** Document connection selection and prompt cache flag.
+
 ## [0.14.16](https://github.com/pathlyapp/steerable/compare/v0.14.15...v0.14.16) - 2026-12-04
 
 ### Added
