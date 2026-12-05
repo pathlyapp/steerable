@@ -155,6 +155,22 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('LocalLlmSettingsModal — 遮罩关闭', () => {
+  it('shows Save only in connection details and lets Cancel discard key edits', async () => {
+    const onClose = vi.fn();
+    getLlmSettings.mockResolvedValue(BASE_SETTINGS);
+    render(<LocalLlmSettingsModal open onClose={onClose} />);
+    const add = await screen.findByTestId('llm-add-provider');
+    expect(screen.queryByTestId('llm-settings-save')).toBeNull();
+    fireEvent.click(add);
+    expect(screen.queryByTestId('llm-settings-save')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByTestId('llm-connection-row'));
+    fireEvent.change(await screen.findByLabelText('API Key'), { target: { value: 'unsaved-key' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(setLlmSettings).not.toHaveBeenCalled();
+  });
+
   it('点在遮罩上关闭；面板内按下后在遮罩弹起不关', async () => {
     const onClose = vi.fn();
     getLlmSettings.mockResolvedValue(BASE_SETTINGS);

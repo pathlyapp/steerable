@@ -65,7 +65,8 @@ export interface UseChatListReturn<TChat, TAgent> {
    */
   setSelectedAgentId: Dispatch<SetStateAction<string | null>>;
   refreshChats: () => Promise<void>;
-  refreshAgents: () => Promise<void>;
+  /** Start a catalog read. A throwing refresh invalidates earlier reads. */
+  refreshAgents: (options?: { throwOnError?: boolean }) => Promise<void>;
   loadMoreChats: () => Promise<void>;
   createChat: (input?: { agentId?: string; projectId?: string }) => Promise<string | null>;
   deleteChat: (chatId: string) => Promise<boolean>;
@@ -118,12 +119,18 @@ export function useChatList<TChat, TAgent>(
     }
   }, [pageSize]);
 
-  const refreshAgents = useCallback(async () => {
+  const agentGeneration = useRef(0);
+  const refreshAgents = useCallback(async (options?: { throwOnError?: boolean }) => {
+    if (options?.throwOnError) agentGeneration.current++;
+    const generation = agentGeneration.current;
     try {
       const list = await transportRef.current.listAgents();
-      if (mountedRef.current) setAgents(list);
+      if (mountedRef.current && generation === agentGeneration.current) setAgents(list);
     } catch (err) {
-      if (mountedRef.current) setError(err instanceof Error ? err : new Error(String(err)));
+      if (mountedRef.current && generation === agentGeneration.current) {
+        setError(err instanceof Error ? err : new Error(String(err)));
+      }
+      if (options?.throwOnError) throw err;
     }
   }, []);
 

@@ -78,6 +78,18 @@ describe('llm settings document', () => {
     expect(resolveConnectionSettings(document, 'b').baseUrl).toBe('https://a.example');
   });
 
+  it('启动时只移除出厂身份，保留自定义身份', () => {
+    const defaults = factoryLlmSettingsDocument();
+    expect(defaults).not.toHaveProperty('systemPrompt');
+    const factoryPrompt = '你是 Agent，A local desktop AI partner，优先给出可执行建议并在需要时调用本地工具。';
+    expect(startupLlmSettingsDocument({ ...defaults, systemPrompt: factoryPrompt })).toEqual({
+      document: defaults, changed: true,
+    });
+    const custom = { ...defaults, systemPrompt: factoryPrompt.replace('Agent', '编辑') };
+    expect(startupLlmSettingsDocument(custom)).toEqual({ document: custom, changed: false });
+    expect(startupLlmSettingsDocument(defaults).changed).toBe(false);
+  });
+
   it('启动时把单条没改过的 Ollama 换成出厂 DeepSeek', () => {
     const current = normalizeLlmSettingsDocument({
       provider: 'ollama',

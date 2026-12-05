@@ -43,7 +43,7 @@ import { attachmentFromPath, type AttachmentFile } from '@/lib/attachments';
 import { dropPointHitsRect, hostFileDropAvailable, listenHostFileDrop } from '@/lib/host-file-drop';
 import type { SteerOutcome } from '@steerable/agent-ui';
 import { t } from '@/i18n';
-import { agentLabel } from '@/i18n/agent-label';
+import { agentDescription, agentLabel } from '@/i18n/agent-label';
 import {
   isHiddenSlashSkill,
   resolveSlashTool,
@@ -111,6 +111,10 @@ const MOD_KEY_LABEL = IS_MAC ? '⌘' : 'Ctrl';
 export interface ChatInputHandle {
   focus: () => void;
   focusAtEnd: () => void;
+  /** Commit a pending browser edit before an outside control changes the draft. */
+  flushPendingInput: () => void;
+  /** Focus the last bracketed slot in the appended template, or the end of the editor. */
+  focusTemplateSlot?: (template?: string) => void;
 }
 
 export interface ChatInputProps {
@@ -661,9 +665,8 @@ function getSelectionOffsets(root: HTMLDivElement): { start: number; end: number
   };
 }
 
-function setCaretOffset(root: HTMLDivElement, offset: number) {
+function caretRangeAtOffset(root: HTMLDivElement, offset: number): Range {
   const range = document.createRange();
-  const selection = window.getSelection();
   let remaining = offset;
   let placed = false;
 
@@ -734,6 +737,16 @@ function setCaretOffset(root: HTMLDivElement, offset: number) {
     range.collapse(false);
   }
 
+  return range;
+}
+
+function setCaretOffset(root: HTMLDivElement, start: number, end = start) {
+  const range = caretRangeAtOffset(root, start);
+  if (start !== end) {
+    const endpoint = caretRangeAtOffset(root, end);
+    range.setEnd(endpoint.startContainer, endpoint.startOffset);
+  }
+  const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
 }
@@ -1388,8 +1401,19 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           editor.focus();
           setCaretOffset(editor, value.length);
         },
+        flushPendingInput: flushPendingInputSync,
+        focusTemplateSlot: (template) => {
+          const editor = editorRef.current;
+          if (!editor) return;
+          const text = getEditableText(editor);
+          const suffix = template ?? text;
+          if (!text.endsWith(suffix)) return;
+          const slot = /\[[^\[\]\n]{2,60}\](?=[^\[\]]*$)/.exec(suffix);
+          const start = slot ? text.length - suffix.length + slot.index : text.length;
+          editor.focus();
+          setCaretOffset(editor, start, start + (slot?.[0].length ?? 0));
+        },
       }),
-      [value.length],
     );
 
     // Keep the browser-owned contentEditable DOM as plain text. React renders
@@ -2768,6 +2792,7 @@ function AgentSelect({
             {t('Choose an expert')}
           </div>
           {agents.map((item) => {
+            const description = agentDescription(item);
             const isPrimary = item.id === agent.id;
             const isMentioned = mentionReferences.some(
               (ref) => ref.type === 'agent' && ref.id === item.id,
@@ -2805,9 +2830,9 @@ function AgentSelect({
                       </span>
                     )}
                   </span>
-                  {item.description && (
+                  {description && (
                     <span className="mt-0.5 line-clamp-2 block text-[0.625rem] text-agent-muted-foreground/80">
-                      {item.description}
+                      {description}
                     </span>
                   )}
                 </span>

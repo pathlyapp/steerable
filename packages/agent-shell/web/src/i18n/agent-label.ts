@@ -13,3 +13,15 @@ export function agentLabel(agent: { id: string; name: string }): string {
   const source = BUILTIN_AGENT_LABELS[agent.id];
   return source ? t(source) : agent.name;
 }
+
+/** Localize stock descriptions while preserving descriptions edited in the agent catalog. */
+export function agentDescription(agent: { id: string; description?: string | null }): string | undefined {
+  const description = agent.description?.trim();
+  if (agent.id === 'local-assistant' && (!description || description === '默认本地助手，可调用 shell、文件与 MCP 工具。')) {
+    return t('Loads skills on demand; focused on local files, terminal commands, and desktop actions.');
+  }
+  if (agent.id === 'all-round-assistant' && (!description || description === '全能智能体，自动加载全部已安装本地技能和工具，无需限定条件。')) {
+    return t('Enables all installed skills at once; suited for multi-skill workflows, research, and writing.');
+  }
+  return agent.description ?? undefined;
+}

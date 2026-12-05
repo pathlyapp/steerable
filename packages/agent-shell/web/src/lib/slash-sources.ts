@@ -124,9 +124,14 @@ let cached: SlashSources = EMPTY;
 let inflight: Promise<SlashSources> | null = null;
 const listeners = new Set<(sources: SlashSources) => void>();
 
-async function load(): Promise<SlashSources> {
+let generation = 0;
+
+async function load(requestGeneration: number, requireSkills: boolean): Promise<SlashSources> {
   const bridge = getHostBridge();
-  if (!bridge) return cached;
+  if (!bridge) {
+    if (requireSkills) throw new Error('not connected to the host');
+    return cached;
+  }
 
   let skills = cached.skills;
   let mcpTools = cached.mcpTools;
@@ -138,6 +143,7 @@ async function load(): Promise<SlashSources> {
     });
     skills = (res.skills || []).filter((s) => !isHiddenSlashSkill(s));
   } catch (err) {
+    if (requireSkills) throw err;
     console.error('slash-sources failed to fetch skills:', err);
   }
 
@@ -152,20 +158,26 @@ async function load(): Promise<SlashSources> {
     console.error('slash-sources failed to fetch MCP tools:', err);
   }
 
+  if (generation !== requestGeneration) return cached;
   cached = { skills, mcpTools };
   for (const listener of listeners) listener(cached);
   return cached;
 }
 
-/** Re-read the catalog. Concurrent callers share one in-flight request. */
-export function refreshSlashSources(): Promise<SlashSources> {
-  if (!hasHostBridge()) return Promise.resolve(cached);
-  if (!inflight) {
-    inflight = load().finally(() => {
-      inflight = null;
-    });
+/** Background reads coalesce. After import, start a new read and report skill failures. */
+export function refreshSlashSources(options?: { afterImport?: boolean }): Promise<SlashSources> {
+  const afterImport = options?.afterImport === true;
+  if (!afterImport) {
+    if (!hasHostBridge()) return Promise.resolve(cached);
+    if (inflight) return inflight;
   }
-  return inflight;
+  const requestGeneration = ++generation;
+  const request = load(requestGeneration, afterImport).finally(() => {
+    if (generation === requestGeneration) inflight = null;
+  });
+  // Background subscribers can join the import read and retain their cached fallback.
+  inflight = afterImport ? request.catch(() => cached) : request;
+  return request;
 }
 
 /**

@@ -48,7 +48,7 @@ export interface UseChatsAndAgentsResult {
   selectedAgentId: string | null;
   setSelectedAgentId: (id: string | null) => void;
   refreshChats: () => Promise<void>;
-  refreshAgents: () => Promise<void>;
+  refreshAgents: (options?: { throwOnError?: boolean }) => Promise<void>;
   createChat: (input?: { agentId?: string; projectId?: string }) => Promise<string | null>;
   deleteChat: (chatId: string) => Promise<boolean>;
   /**

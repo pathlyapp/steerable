@@ -158,4 +158,32 @@ describe('refreshSlashSources', () => {
     expect(sources.mcpTools).toEqual([{ token: 'mcp__fs__read' }]);
     expect(errorSpy).toHaveBeenCalled();
   });
+
+  it('starts a fresh skills request after import and discards a late pre-import list', async () => {
+    let finish!: (value: { skills: SkillItem[] }) => void;
+    const old = new Promise<{ skills: SkillItem[] }>((resolve) => { finish = resolve; });
+    const skills = [{ name: 'imported', description: '' }];
+    const request = vi.fn().mockReturnValueOnce(old).mockResolvedValueOnce({ skills })
+      .mockRejectedValueOnce(new Error('optional MCP unavailable')).mockResolvedValue({ mcpTools: [] });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    (window as { steerableHost?: unknown }).steerableHost = { localBackend: { request } };
+    const background = refreshSlashSources();
+    expect(refreshSlashSources()).toBe(background);
+    expect((await refreshSlashSources({ afterImport: true })).skills).toEqual(skills);
+    finish({ skills: [] });
+    expect((await background).skills).toEqual(skills);
+    delete (window as { steerableHost?: unknown }).steerableHost;
+    expect((await refreshSlashSources()).skills).toEqual(skills);
+  });
+
+  it('rejects a failed import read while background subscribers can use their cache', async () => {
+    const error = new Error('skills unavailable');
+    const request = vi.fn().mockRejectedValue(error);
+    (window as { steerableHost?: unknown }).steerableHost = { localBackend: { request } };
+    const imported = refreshSlashSources({ afterImport: true });
+    const background = refreshSlashSources();
+    await expect(imported).rejects.toBe(error);
+    await expect(background).resolves.toHaveProperty('skills');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
 });

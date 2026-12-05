@@ -12,6 +12,7 @@ import {
 } from './ChatInput';
 import { EmptyChat } from './EmptyChat';
 import { EmptyChatHero } from './EmptyChatHero';
+import { HomeStarterGrid } from './HomeStarterGrid';
 import { MessageList } from './MessageList';
 import type { ExecutedAction } from './ExecutedActionsCard';
 import type { InspectTaskInput } from './executed-actions-model';
@@ -144,6 +145,8 @@ export interface LocalChatPanelProps {
   /** Slot in the composer meta row above the input box, before the agent
    * picker (AgentPage mounts the project badge here). */
   inputLeadingChrome?: ReactNode;
+  /** Offer native directory selection when the empty chat has no project. */
+  onPickStarterFolder?: () => Promise<void>;
 
   /** Current chat mode (Agent / Plan). When unset, the toggle is hidden. */
   mode?: ChatMode;
@@ -229,6 +232,7 @@ export function LocalChatPanel({
   onOpenSettings,
   inputToolbarExtras,
   inputLeadingChrome,
+  onPickStarterFolder,
   mode,
   onModeChange,
   execPolicy,
@@ -301,12 +305,12 @@ export function LocalChatPanel({
     [emptyState, handleSelectPrompt],
   );
 
-  const handleSubmit = useCallback(async () => {
-    let trimmed = inputValue.trim();
+  const handleSubmit = useCallback(async (text = inputValue, overrideMode?: ChatMode) => {
+    let trimmed = text.trim();
     if (!trimmed && files.length === 0) return;
 
     const slashCmd = trimmed ? parseModeSlashCommand(trimmed) : null;
-    let effectiveMode = mode;
+    let effectiveMode = overrideMode ?? mode;
     if (slashCmd) {
       effectiveMode = slashCmd.targetMode;
       onModeChange?.(slashCmd.targetMode);
@@ -539,13 +543,23 @@ export function LocalChatPanel({
     >
       <ChatPanel.Root className="flex h-full flex-col overflow-hidden" unstyled>
         {showEmptyHero ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center p-3 sm:p-5">
-            <div className="flex w-full max-w-3xl flex-col items-center gap-4">
+          <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto p-3 sm:p-5">
+            <div className="my-auto flex w-full max-w-3xl flex-col items-center gap-4">
               <EmptyChatHero />
               <div className="w-full">
                 {inputBanner}
                 {chatInputNode}
               </div>
+              <HomeStarterGrid
+                inputRef={inputRef}
+                setInputValue={setInputValue}
+                agents={agents}
+                onSelectAgent={onSelectAgent}
+                onModeChange={onModeChange}
+                onPickProjectFolder={onPickStarterFolder}
+                onDemoSubmit={handleSubmit}
+                disabled={disabled}
+              />
             </div>
           </div>
         ) : (

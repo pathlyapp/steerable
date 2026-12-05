@@ -1243,6 +1243,25 @@ describe('流式回合的提示词与工具面', () => {
     expect(seen[0].messages.at(-1).content).toContain('delegate_subagent');
   });
 
+  it('旧出厂身份让位于绑定智能体；用户显式身份仍可覆盖', async () => {
+    const agent = await h.store.createChatAgent({ name: '电脑操作员' });
+    const chat = await h.store.createChat('对话', agent.id, null);
+    const { seen } = installStream(() => {});
+    const router = makeRouter();
+    const send = () => router.handleStream(
+      { method: 'POST', path: `/api/v2/chats/${chat.id}/send`, body: { message: '你是谁' } },
+      makeEmitCapture().emit,
+    );
+    h.llmSettings.systemPrompt = '你是 Agent，A local desktop AI partner，优先给出可执行建议并在需要时调用本地工具。';
+    await send();
+    expect(seen[0].systemPrompt).toContain('你是 电脑操作员');
+    expect(seen[0].skills).toBeDefined();
+    h.llmSettings.systemPrompt = '你是我的翻译助手。';
+    await send();
+    expect(seen[1].systemPrompt).toContain('你是我的翻译助手。');
+    expect(seen[1].skills).toBeUndefined();
+  });
+
   it('绑定智能体即使没有 rolePrompt，系统提示词自称也用智能体显示名', async () => {
     const agent = await h.store.createChatAgent({ name: '电脑操作员' });
     const chat = await h.store.createChat('对话', agent.id, null);

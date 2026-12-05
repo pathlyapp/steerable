@@ -218,7 +218,7 @@ export type {
   LlmConnection,
   LlmProvider,
 } from './llm-settings.js';
-export { DEFAULT_SYSTEM_PROMPT } from './llm-settings.js';
+export { DEFAULT_SYSTEM_PROMPT, isLegacyFactorySystemPrompt } from './llm-settings.js';
 export type { TelemetrySettings, TelemetryPrivacyMode } from './telemetry-settings.js';
 export {
   DEFAULT_TELEMETRY_SETTINGS,
@@ -1212,6 +1212,12 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
         .run(this.scope.tenantId, this.scope.userId, chatId);
     }
     return info.changes > 0;
+  }
+
+  async hasChatReply(): Promise<boolean> {
+    return Boolean(this.db.prepare(`SELECT 1 FROM chat_messages
+      WHERE tenant_id = ? AND user_id = ? AND role = 'assistant' LIMIT 1`)
+      .get(this.scope.tenantId, this.scope.userId));
   }
 
   async chatHasMessages(chatId: string): Promise<boolean> {

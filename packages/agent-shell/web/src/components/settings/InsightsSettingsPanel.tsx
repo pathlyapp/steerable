@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BRAND_NAME } from '@/brand';
+import { useLlmCredentialStatus } from '@/hooks/useLlmCredentialStatus';
 import { t } from '@/i18n';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
+import { PORTABLE_CHATS_CHANGED_EVENT } from '@/lib/portable';
 
 type InsightsWire = {
   installId: string;
@@ -19,6 +21,8 @@ type InsightsWire = {
   stats?: { events: number; turns: number; profile: number; pending: number };
 };
 
+const CONSENT_SAVED_EVENT = 'steerable:insights-consent-saved';
+
 const empty: InsightsWire = {
   installId: '',
   shareBehavior: false,
@@ -29,22 +33,54 @@ const empty: InsightsWire = {
 };
 
 export function InsightsConsentBanner() {
-  const [open, setOpen] = useState(false);
+  const [eligible, setEligible] = useState(false);
+  const [answered, setAnswered] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const credential = useLlmCredentialStatus(eligible && !answered);
 
   useEffect(() => {
-    if (!hasHostBridge()) return;
-    void getHostBridge()!
-      .localBackend.request<InsightsWire>({ method: 'GET', path: '/api/v2/local-settings/insights' })
-      .then((data) => {
-        if (!data.promptedAt) setOpen(true);
-      })
-      .catch(() => {});
-  }, []);
+    const bridge = getHostBridge();
+    if (!bridge || answered) return;
+    let revision = 0;
+    let waitingForHistory = true;
+    const refresh = async () => {
+      const current = ++revision;
+      try {
+        const data = await bridge.localBackend.request<{ canPrompt: boolean; promptedAt?: string }>({
+          method: 'GET', path: '/api/v2/local-settings/insights',
+        });
+        if (current !== revision) return;
+        waitingForHistory = !data.canPrompt && !data.promptedAt;
+        setEligible(data.canPrompt);
+        if (data.promptedAt) setAnswered(true);
+      } catch {
+        // A later chat activity or focus retries the read.
+      }
+    };
+    void refresh();
+    const onConsentSaved = () => setAnswered(true);
+    const unsubscribeActivity = bridge.onChatActivity?.(() => {
+      if (waitingForHistory) void refresh();
+    });
+    const unsubscribeStore = bridge.onStoreChanged?.(refresh);
+    window.addEventListener(PORTABLE_CHATS_CHANGED_EVENT, refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener(CONSENT_SAVED_EVENT, onConsentSaved);
+    return () => {
+      ++revision;
+      unsubscribeActivity?.();
+      unsubscribeStore?.();
+      window.removeEventListener(PORTABLE_CHATS_CHANGED_EVENT, refresh);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(CONSENT_SAVED_EVENT, onConsentSaved);
+    };
+  }, [answered]);
 
   const save = useCallback(async (upload: boolean) => {
     if (!hasHostBridge()) return;
     setSaving(true);
+    setSaveFailed(false);
     try {
       await getHostBridge()!.localBackend.request({
         method: 'POST',
@@ -56,46 +92,49 @@ export function InsightsConsentBanner() {
           markPrompted: true,
         },
       });
-      setOpen(false);
+      setAnswered(true);
     } catch {
-      setOpen(false);
+      setSaveFailed(true);
     } finally {
       setSaving(false);
     }
   }, []);
 
-  if (!open) return null;
+  if (answered || !eligible || credential.loading || !credential.status || credential.missing) return null;
 
   return (
     <div
-      className="flex-shrink-0 border-t border-agent-border bg-agent-muted px-2.5 py-2"
+      className="max-h-[45%] flex-shrink-0 overflow-y-auto border-t border-agent-border bg-agent-muted px-2.5 py-2"
       data-testid="insights-consent-banner"
       role="region"
       aria-label={t('Consent to help improve the product')}
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-agent-foreground">{t('Help improve {brand}', { brand: BRAND_NAME })}</p>
           <p className="mt-1 text-xs leading-relaxed text-agent-muted-foreground">
-            {t('Agree to upload data to the server to help improve the product. You can change this later in Settings.')}
+            {t('Allow {brand} to automatically upload saved and future usage events, questions and answers with recognized keys and home paths redacted, and profile details you provide? You can turn off each category in Settings → Security & privacy.', { brand: BRAND_NAME })}
           </p>
+          {saveFailed && <p role="alert" className="mt-1 text-xs text-agent-destructive">{t('Could not save your choice. Please try again.')}</p>}
         </div>
         <div className="flex shrink-0 gap-2">
           <button
             type="button"
             disabled={saving}
-            onClick={() => void save(true)}
-            className="h-8 whitespace-nowrap rounded-full bg-agent-foreground px-3.5 text-xs text-agent-canvas disabled:opacity-50"
+            data-testid="insights-consent-decline"
+            onClick={() => void save(false)}
+            className="h-8 whitespace-nowrap rounded-full border border-agent-border bg-agent-canvas px-3.5 text-xs text-agent-foreground disabled:opacity-50"
           >
-            {t('Save')}
+            {t('Keep local only')}
           </button>
           <button
             type="button"
             disabled={saving}
-            onClick={() => void save(false)}
-            className="h-8 whitespace-nowrap rounded-full border border-agent-border bg-agent-canvas px-3.5 text-xs text-agent-foreground disabled:opacity-50"
+            data-testid="insights-consent-accept"
+            onClick={() => void save(true)}
+            className="h-8 whitespace-nowrap rounded-full bg-agent-foreground px-3.5 text-xs text-agent-canvas disabled:opacity-50"
           >
-            {t('Cancel')}
+            {t('Agree & upload')}
           </button>
         </div>
       </div>
@@ -152,6 +191,7 @@ export function InsightsSettingsPanel() {
         },
       });
       setData({ ...empty, ...res, profile: { ...empty.profile, ...res.profile } });
+      window.dispatchEvent(new Event(CONSENT_SAVED_EVENT));
       setStatus(t('Saved. Unchecked categories stay on this device only.'));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

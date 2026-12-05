@@ -19,6 +19,7 @@ import {
   LuPlus,
   LuSearch,
 } from 'react-icons/lu';
+import { BRAND_NAME } from '@/brand';
 import { CreateProjectModal } from '@/components/CreateProjectModal';
 import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
 import {
@@ -39,12 +40,12 @@ function normalizeFolderPath(raw: string): string {
   return raw.replace(/[\\/]+$/, '') || raw;
 }
 
-async function pickOrCreateProjectFromDirectory(
+export async function pickOrCreateProjectFromDirectory(
   projects: readonly LocalProject[],
   onProjectsChanged: () => void | Promise<void>,
 ): Promise<LocalProject | null> {
   if (!hasHostBridge()) return null;
-  const result = await getHostBridge()!.local?.selectDirectory({
+  const result = await getHostBridge()?.local?.selectDirectory?.({
     title: t('Choose local folder'),
   });
   if (!result || result.canceled || result.filePaths.length === 0) return null;
@@ -548,6 +549,7 @@ export function ProjectPickerButton({
     setQuery('');
   }, []);
   useMenuDismiss(rootRef, open, closeMenu);
+  const canPickDirectory = hasHostBridge() && Boolean(getHostBridge()?.local?.selectDirectory);
   const selected = value ? (projects.find((p) => p.id === value) ?? null) : null;
   const filteredProjects = useMemo(
     () => filterProjectsByQuery(projects, query),
@@ -591,7 +593,8 @@ export function ProjectPickerButton({
           selected
             ? `${selected.folderPath}\n${t('New chats will be linked to this project')}`
             : t(
-                'Choose a project for the new chat. Without one, a workspace for this chat is created under Documents/<app name>/conversations/',
+                'Choose a project for the new chat. Without one, a workspace for this chat is created under Documents/{brand}/conversations/',
+                { brand: BRAND_NAME },
               )
         }
       />
@@ -601,7 +604,15 @@ export function ProjectPickerButton({
           {projects.length > 0 && (
             <ProjectSearchBox value={query} onChange={setQuery} />
           )}
-          <MenuSectionLabel onAdd={openCreate}>{t('Project for new chat')}</MenuSectionLabel>
+          <MenuSectionLabel onAdd={projects.length ? openCreate : undefined}>{t('Project for new chat')}</MenuSectionLabel>
+          {canPickDirectory && projects.length === 0 && (
+            <div className="mb-1 rounded bg-agent-muted/60">
+              <ChooseLocalFolderMenuItem onClick={() => void handlePickLocalFolder()} />
+              <p className="px-2 pb-2 text-[0.6875rem] text-agent-muted-foreground">
+                {t('Choose a folder to read and edit project files, or use a separate workspace for this chat.')}
+              </p>
+            </div>
+          )}
           {!query.trim() && (
             <button
               type="button"
@@ -639,15 +650,11 @@ export function ProjectPickerButton({
                 {t('No matching projects')}
               </div>
             )
-          ) : (
-            <div className="px-2 py-1.5 text-[0.6875rem] text-agent-muted-foreground/70">
-              {t('No projects yet')}
-            </div>
-          )}
+          ) : null}
 
           <div className="mx-1 my-1 border-t border-agent-border/60" />
           <CreateProjectMenuItem onClick={openCreate} />
-          {hasHostBridge() && (
+          {projects.length > 0 && canPickDirectory && (
             <ChooseLocalFolderMenuItem onClick={() => void handlePickLocalFolder()} />
           )}
         </MenuShell>

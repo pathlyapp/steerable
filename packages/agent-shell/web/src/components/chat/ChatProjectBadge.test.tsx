@@ -3,6 +3,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { configureI18n, registerLocale, resetI18nForTests } from '@/i18n/runtime';
 import type { LocalProject } from '@/lib/local-api';
 
 const createProject = vi.fn();
@@ -31,6 +32,7 @@ const { ChatProjectBadge, ProjectPickerButton } = await import('./ChatProjectBad
 
 afterEach(() => {
   cleanup();
+  resetI18nForTests();
 });
 
 beforeEach(() => {
@@ -192,6 +194,20 @@ describe('ChatProjectBadge 空项目与菜单交互', () => {
 });
 
 describe('ProjectPickerButton 搜索过滤与本地目录选择', () => {
+  it('interpolates the brand in the localized workspace path and offers the folder picker first', () => {
+    registerLocale('zh', {
+      'Choose a project for the new chat. Without one, a workspace for this chat is created under Documents/{brand}/conversations/': '默认工作区在文稿/{brand}/conversations/ 下',
+      'Choose local folder': '选择本地文件夹',
+    });
+    configureI18n({ locales: ['en', 'zh'], defaultLocale: 'zh', systemLocale: 'zh', storage: null });
+    render(<ProjectPickerButton projects={[]} value={null} onChange={vi.fn()} onProjectsChanged={vi.fn()} />);
+    const badge = screen.getByTestId('project-badge-button');
+    expect(badge.title).toBe('默认工作区在文稿/测试助手/conversations/ 下');
+    fireEvent.click(badge);
+    expect(screen.getAllByRole('menuitem')[0]).toBe(screen.getByRole('menuitem', { name: '选择本地文件夹' }));
+    expect(screen.getByText(/or use a separate workspace for this chat/)).toBeTruthy();
+  });
+
   it('空态点新建项目会打开弹窗并在创建后选中', async () => {
     const onChange = vi.fn();
     const onProjectsChanged = vi.fn(async () => {});
