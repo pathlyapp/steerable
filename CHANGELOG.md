@@ -8,8 +8,9 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ### Fixed
 
-- **shell:** Keep long chats responsive, restore paste and open independent terminals.
-- **cli,sidecar:** Document connection selection and prompt cache flag.
+- Typing in a long chat no longer reads every historical message on each keystroke.
+- Desktop paste works again after an approval request or question closes.
+- The terminal panel can open a separate shell while the agent uses the primary terminal.
 
 ## [0.14.16](https://github.com/pathlyapp/steerable/compare/v0.14.15...v0.14.16) - 2026-12-04
 
