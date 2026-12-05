@@ -712,10 +712,11 @@ pub fn maybe_prompt(app: &AppHandle) {
     }
     let app_for_download = app.clone();
     app.dialog()
-        .message(
-            "Aroli 可以在后台下载独立的 Python 运行器来启用 run_code。\n\n\
+        .message(format!(
+            "{} 可以在后台下载独立的 Python 运行器来启用 run_code。\n\n\
              下载期间不影响聊天和其他功能，安装完成后重启应用即可使用。",
-        )
+            app.package_info().name,
+        ))
         .title("安装 Python 代码运行器")
         .buttons(MessageDialogButtons::OkCancelCustom(
             "后台下载".to_string(),

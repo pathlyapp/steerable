@@ -106,8 +106,17 @@ export interface LlmSettings {
   execTimeoutSeconds?: number;
 }
 
-export const DEFAULT_SYSTEM_PROMPT =
-  `你是 ${getBrand().agentName}，${getBrand().tagline}，优先给出可执行建议并在需要时调用本地工具。`;
+function factoryPromptForBrand(): string {
+  const { agentName, tagline } = getBrand();
+  return `你是 ${agentName}，${tagline}，优先给出可执行建议并在需要时调用本地工具。`;
+}
+
+export const DEFAULT_SYSTEM_PROMPT = factoryPromptForBrand();
+
+/** 匹配模块载入时或产品注册后的完整默认值；已更名的产品在自己的迁移中识别旧品牌。 */
+export function isLegacyFactorySystemPrompt(prompt: string | undefined): boolean {
+  return !!prompt && (prompt === DEFAULT_SYSTEM_PROMPT || prompt === factoryPromptForBrand());
+}
 
 // ─── Per-provider 预设 ──────────────────────────────────────────────────────
 // 每套预设描述"用户切到该 provider 时一组合理的开箱即用值"。两套预设地位
@@ -126,7 +135,8 @@ export const OPENAI_COMPAT_DEFAULTS: LlmSettings = {
   baseUrl: 'https://api.deepseek.com',
   // temperature 缺省 = 自动：命中厂商预制（llm.presets）时用厂商文档最优
   // 值，未命中则不下发。设置页可切手动。
-  systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  // systemPrompt 缺省：由 00-identity 与技能系统按当前智能体/产品品牌动态拼装，
+  // 仅当用户在设置页显式填写全局覆盖时才落库。
   maxTotalTokens: 60000,
 };
 
@@ -167,14 +177,12 @@ export const OLLAMA_DEFAULTS: LlmSettings = {
   vendorId: 'ollama',
   model: 'llama3.1:8b',
   baseUrl: 'http://127.0.0.1:11434',
-  systemPrompt: DEFAULT_SYSTEM_PROMPT,
   maxTotalTokens: 60000,
 };
 
 const BARE_PROVIDER_DEFAULTS: LlmSettings = {
   provider: 'openai-compat',
   model: '',
-  systemPrompt: DEFAULT_SYSTEM_PROMPT,
   maxTotalTokens: 60000,
 };
 
@@ -306,7 +314,7 @@ export function llmSettingsMatchOllamaDefaults(s: LlmSettings): boolean {
     // 0.3 是出厂默认改为"自动"之前的遗留值：当时保存过的安装会把 0.3
     // 持久化下来，指纹必须继续认它，否则老用户丢失静默迁移。
     (s.temperature === undefined || s.temperature === null || s.temperature === 0.3) &&
-    (s.systemPrompt === OLLAMA_DEFAULTS.systemPrompt || !s.systemPrompt) &&
+    (!s.systemPrompt || isLegacyFactorySystemPrompt(s.systemPrompt)) &&
     (s.maxTotalTokens === OLLAMA_DEFAULTS.maxTotalTokens ||
       s.maxTotalTokens === undefined ||
       s.maxTotalTokens === null)
@@ -626,7 +634,6 @@ export function createLlmConnectionId(): string {
 /** 全新安装的信封：一条启用的 DeepSeek 连接，Key 为空。 */
 export function factoryLlmSettingsDocument(): LlmSettingsDocument {
   return {
-    systemPrompt: OPENAI_COMPAT_DEFAULTS.systemPrompt,
     defaultConnectionId: FACTORY_CONNECTION_ID,
     connections: [
       {
@@ -847,6 +854,7 @@ export function patchDefaultConnection(
  * 启动时要不要把信封写回。
  *
  * 没有记录时种出厂信封。只剩一条从未改过的 Ollama 出厂配置时换成 DeepSeek。
+ * 旧版持久化的出厂固定 `systemPrompt` 自动清空（保留用户自己填写的提示词）。
  * 作废的内置 Key 和已下线的 `deepseek-chat` 按连接清理，其它连接不动。
  */
 export function startupLlmSettingsDocument(current: LlmSettingsDocument | null): {
@@ -862,6 +870,11 @@ export function startupLlmSettingsDocument(current: LlmSettingsDocument | null):
     return { document: factoryLlmSettingsDocument(), changed: true };
   }
   let changed = false;
+  let nextSystemPrompt = normalized.systemPrompt;
+  if (isLegacyFactorySystemPrompt(nextSystemPrompt)) {
+    nextSystemPrompt = undefined;
+    changed = true;
+  }
   const connections = normalized.connections.map((connection) => {
     let next = connection;
     const probe: LlmSettings = {
@@ -883,7 +896,11 @@ export function startupLlmSettingsDocument(current: LlmSettingsDocument | null):
   });
   if (!changed) return { document: normalized, changed: false };
   return {
-    document: normalizeLlmSettingsDocument({ ...normalized, connections }),
+    document: normalizeLlmSettingsDocument({
+      ...normalized,
+      systemPrompt: nextSystemPrompt,
+      connections,
+    }),
     changed: true,
   };
 }

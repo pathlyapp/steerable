@@ -172,6 +172,17 @@ describe('LocalStore / insights outbox', () => {
 });
 
 describe('LocalStore / insightStats 与导出包', () => {
+  it('counts a saved reply as conversation history, including chats imported without insight records', async () => {
+    const { store } = await createTestStore();
+    const chat = await store.createChat('First chat');
+    expect(await store.hasChatReply()).toBe(false);
+    await store.addMessage(chat.id, 'user', 'Hello');
+    expect(await store.hasChatReply()).toBe(false);
+    await store.addMessage(chat.id, 'assistant', 'Hi');
+    expect(await store.hasChatReply()).toBe(true);
+    expect((await store.insightStats()).turns).toBe(0);
+  });
+
   it('insightStats 按 kind 计数并统计 pending', async () => {
     const { store, db } = await createTestStore();
     expect(await store.insightStats()).toEqual({ events: 0, turns: 0, profile: 0, pending: 0 });

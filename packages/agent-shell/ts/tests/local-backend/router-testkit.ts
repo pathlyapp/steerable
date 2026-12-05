@@ -501,6 +501,10 @@ class FakeLocalStore {
     return this.state.insights;
   }
 
+  async hasChatReply(): Promise<boolean> {
+    return this.state.messages.some((message) => message.role === 'assistant');
+  }
+
   async insightStats(): Promise<{ events: number; turns: number; profile: number; pending: number }> {
     return { events: 0, turns: 0, profile: 0, pending: 0 };
   }

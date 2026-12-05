@@ -61,7 +61,7 @@ import {
   type PersistedTurnBlock,
 } from './turn-timeline.js';
 import { turnDurationMs } from './turn-duration.js';
-import { DEFAULT_SYSTEM_PROMPT, telemetryEnabled, type ChatAgentRecord, type ChatMessageRecord, type InsightsSettingsPatch } from '../storage/index.js';
+import { telemetryEnabled, type ChatAgentRecord, type ChatMessageRecord, type InsightsSettingsPatch } from '../storage/index.js';
 import type { AppearanceSettingsPatch } from '../storage/appearance-settings.js';
 import type { ScopedStore } from '../storage/scoped-store.js';
 import {
@@ -76,7 +76,7 @@ import {
 import { getBrand } from '../brand.js';
 import { recordInsightEvent, recordInsightTurn, recordInsightProfile } from '../insights/record.js';
 import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle } from '../insights/flush.js';
-import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, normalizeLlmSettingsDocument, resolveConnectionSettings } from '../storage/llm-settings.js';
+import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, isLegacyFactorySystemPrompt, normalizeLlmSettingsDocument, resolveConnectionSettings } from '../storage/llm-settings.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
 import { ensureCodeScratchDir } from '../code-scratch.js';
@@ -3179,10 +3179,9 @@ export class LocalBackendRouter {
     if (pathname === '/api/v2/local-settings/insights') {
       if (method === 'GET') {
         const settings = await this.store.ensureInsightsSettings();
-        return {
-          status: 200,
-          data: { ...settings, stats: await this.store.insightStats() },
-        };
+        const stats = await this.store.insightStats();
+        const canPrompt = !settings.promptedAt && (stats.turns > 0 || await this.store.hasChatReply());
+        return { status: 200, data: { ...settings, stats, canPrompt } };
       }
       if (method === 'POST') {
         const payload = this.toRecord(request.body);
@@ -4518,15 +4517,13 @@ export class LocalBackendRouter {
       this.buildToolRealityCheck(turnTools, chatMode) +
       buildDelegateRosterHint([...delegates.mention, ...delegates.ambient]);
 
-    // 用户显式覆盖（payload.systemPrompt 优先 / settings.systemPrompt 自定义了且非默认值次之）走
+    // 用户显式覆盖（payload.systemPrompt 优先 / settings.systemPrompt 自定义了且非历史出厂默认值次之）走
     // "整段替换"路径，保持旧行为可被外部完全控制；否则交给 skill-based
     // SystemPromptBuilder 根据本轮可用工具动态拼装。
     const explicitOverride =
       typeof payload.systemPrompt === 'string'
         ? payload.systemPrompt
-        : (settings.systemPrompt && settings.systemPrompt !== DEFAULT_SYSTEM_PROMPT)
-          ? settings.systemPrompt
-          : null;
+        : isLegacyFactorySystemPrompt(settings.systemPrompt) ? null : settings.systemPrompt;
 
     let systemPrompt: string;
     // A6 分层披露:eager 层正文随系统提示词注入;catalog 层由 sidecar 注入

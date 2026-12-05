@@ -29,6 +29,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = path.resolve(ROOT); // 本包根（packages/agent-shell/ts）
 const SHELL_TS = PKG;
 const SHELL_WEB = path.resolve(PKG, '..', 'web');
+const SHELL_TAURI_SRC = path.resolve(PKG, '..', 'tauri', 'src');
 const SCAN_DIRS = [path.join(SHELL_TS, 'src'), path.join(SHELL_WEB, 'src')];
 // dist 是 src 的构建产物，src 干净则 dist 干净——但只对「新鲜」的 dist 成立。
 // 一次先清洗 src 再隔数小时才重建 dist 的提交（def4cdd）证明：stale dist 能把
@@ -37,6 +38,7 @@ const SCAN_DIRS = [path.join(SHELL_TS, 'src'), path.join(SHELL_WEB, 'src')];
 const DIST_DIR = path.join(SHELL_TS, 'dist');
 const SKILL_MD_DIR = path.join(SHELL_TS, 'src', 'local-backend', 'skills');
 const FILE_RE = /\.(ts|tsx|json)$/;
+const RUST_FILE_RE = /\.rs$/;
 const DIST_FILE_RE = /\.(js|d\.ts|cjs|md|json|html)$/;
 const SKILL_MD_RE = /\.md$/;
 const EXEMPT_FILES = new Set();
@@ -48,6 +50,8 @@ const FORBIDDEN = [
   'deeppath.cloud',
   'deeppath-agent',
   'DeepPath',
+  'Aroli',
+  'aroli',
   '/Users/',
   'ppt',
 ];
@@ -90,7 +94,7 @@ function collectSrcAllowed() {
 function scanFile(file, { isDist = false } = {}) {
   const rel = path.relative(PKG, file);
   if (EXEMPT_FILES.has(rel)) return;
-  if (/\.test\.(ts|tsx)$/.test(file)) return;
+  if (/\.test\.(ts|tsx)$/.test(file) || /_tests\.rs$/.test(file)) return;
   const lines = readFileSync(file, 'utf8').split('\n');
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
@@ -110,6 +114,11 @@ collectSrcAllowed();
 for (const dir of SCAN_DIRS) {
   for (const file of walk(dir)) {
     if (FILE_RE.test(file)) scanFile(file);
+  }
+}
+if (existsSync(SHELL_TAURI_SRC)) {
+  for (const file of walk(SHELL_TAURI_SRC)) {
+    if (RUST_FILE_RE.test(file)) scanFile(file);
   }
 }
 // 发布物（dist）同属扫描面：存在才扫，未构建时跳过。技能 .md 与编译 .js 都查。

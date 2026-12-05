@@ -31,12 +31,13 @@ export function isLlmCredentialMissing(status: LlmCredentialStatus | null): bool
 
 export interface UseLlmCredentialStatusResult {
   status: LlmCredentialStatus | null;
+  loading: boolean;
   missing: boolean;
   refresh: () => Promise<LlmCredentialStatus | null>;
 }
 
 export function useLlmCredentialStatus(enabled: boolean, connectionId?: string): UseLlmCredentialStatusResult {
-  const [probe, setProbe] = useState<{ connectionId?: string; status: LlmCredentialStatus } | null>(null);
+  const [probe, setProbe] = useState<{ connectionId?: string; status: LlmCredentialStatus | null } | null>(null);
   const status = enabled && probe?.connectionId === connectionId ? probe?.status ?? null : null;
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
@@ -50,7 +51,7 @@ export function useLlmCredentialStatus(enabled: boolean, connectionId?: string):
 
   const refresh = useCallback(async (): Promise<LlmCredentialStatus | null> => {
     if (!enabled || typeof getLlmCredential !== 'function') {
-      if (mountedRef.current) setProbe(null);
+      if (mountedRef.current) setProbe({ connectionId, status: null });
       return null;
     }
     const reqId = ++requestIdRef.current;
@@ -58,12 +59,12 @@ export function useLlmCredentialStatus(enabled: boolean, connectionId?: string):
       const next = await getLlmCredential(connectionId);
       const normalized = next ?? null;
       if (mountedRef.current && reqId === requestIdRef.current) {
-        setProbe(normalized ? { connectionId, status: normalized } : null);
+        setProbe({ connectionId, status: normalized });
       }
       return normalized;
     } catch {
       if (mountedRef.current && reqId === requestIdRef.current) {
-        setProbe(null);
+        setProbe({ connectionId, status: null });
       }
       return null;
     }
@@ -89,6 +90,7 @@ export function useLlmCredentialStatus(enabled: boolean, connectionId?: string):
 
   return {
     status,
+    loading: enabled && (!probe || probe.connectionId !== connectionId),
     missing: enabled && isLlmCredentialMissing(status),
     refresh,
   };

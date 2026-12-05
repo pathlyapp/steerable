@@ -462,6 +462,24 @@ describe('ChatInput composer meta row', () => {
     expect(trailing.parentElement?.className).toContain('ml-auto');
   });
 
+  it('describes built-in experts and preserves an edited description', () => {
+    const operator = { ...agent, description: '默认本地助手，可调用 shell、文件与 MCP 工具。' };
+    const assistant = { ...agent, id: 'all-round-assistant', description: '全能智能体，自动加载全部已安装本地技能和工具，无需限定条件。' };
+    const chooser = (description: string) => (
+      <MemoryRouter>
+        <ChatInput value="" onChange={vi.fn()} onSubmit={vi.fn()} currentAgent={operator}
+          agents={[operator, { ...assistant, description }]} onSelectAgent={vi.fn()} />
+      </MemoryRouter>
+    );
+    const view = render(chooser(assistant.description));
+    fireEvent.click(screen.getByTestId('agent-select'));
+    expect(screen.getByTestId('agent-option-local-assistant').textContent).toContain('Loads skills on demand');
+    expect(screen.getByTestId('agent-option-all-round-assistant').textContent).toContain('Enables all installed skills at once');
+    view.rerender(chooser('My own writing specialist'));
+    expect(screen.getByTestId('agent-option-all-round-assistant').textContent).toContain('My own writing specialist');
+    expect(screen.getByTestId('agent-option-all-round-assistant').textContent).not.toContain('Enables all installed skills');
+  });
+
   it('clicking another expert switches the current agent instead of inserting @mention', () => {
     const other = {
       ...agent,

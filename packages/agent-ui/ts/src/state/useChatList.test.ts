@@ -69,6 +69,29 @@ describe('useChatList', () => {
     expect(result.current.hasMoreChats).toBe(true);
   });
 
+  it('keeps the imported agents when a pre-import read finishes later', async () => {
+    const { transport, listAgents } = makeTransport();
+    let finish!: (agents: AgentDouble[]) => void;
+    listAgents.mockReturnValueOnce(new Promise<AgentDouble[]>((resolve) => { finish = resolve; }));
+    const { result } = renderHook(() => useChatList({ transport, skipInitialLoad: true }));
+    const stale = result.current.refreshAgents();
+    await act(async () => { await result.current.refreshAgents({ throwOnError: true }); });
+    await act(async () => { finish([]); await stale; });
+    expect(result.current.agents).toEqual([{ id: 'a1' }, { id: 'a2' }]);
+  });
+
+  it('reports expert refresh failures to import callers and retains background error state', async () => {
+    const { transport, listAgents } = makeTransport();
+    const error = new Error('experts unavailable');
+    listAgents.mockRejectedValue(error);
+    const { result } = renderHook(() => useChatList({ transport, skipInitialLoad: true }));
+    await act(async () => { await result.current.refreshAgents(); });
+    expect(result.current.error).toBe(error);
+    await act(async () => {
+      await expect(result.current.refreshAgents({ throwOnError: true })).rejects.toBe(error);
+    });
+  });
+
   it('loadMoreChats appends page 2 results', async () => {
     const { transport } = makeTransport();
     const { result } = renderHook(() => useChatList({ transport, pageSize: 50 }));

@@ -44,6 +44,7 @@ export interface ScopedStore extends Partial<Phase9ScopedStore> {
   getChat(chatId: string): Promise<ChatSessionRecord | null>;
   updateChat(chatId: string, updates: Partial<Pick<ChatSessionRecord, 'title' | 'systemPrompt' | 'pinnedRefs' | 'isPinned' | 'projectId' | 'titleSource' | 'forkedFrom'>>): Promise<ChatSessionRecord | null>;
   deleteChat(chatId: string): Promise<boolean>;
+  hasChatReply(): Promise<boolean>;
   chatHasMessages(chatId: string): Promise<boolean>;
   deleteChatIfEmpty(chatId: string): Promise<boolean>;
   deleteEmptyChats(exceptChatId?: string | null): Promise<string[]>;

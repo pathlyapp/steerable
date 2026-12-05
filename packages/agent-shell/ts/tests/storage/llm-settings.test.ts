@@ -82,7 +82,13 @@ describe('llmSettingsCarryExpiredBakedKey', () => {
 
 describe('llmSettingsMatchOllamaDefaults', () => {
   it('matches a fresh, untouched Ollama-default install', () => {
+    expect(OLLAMA_DEFAULTS).not.toHaveProperty('systemPrompt');
+    expect(OPENAI_COMPAT_DEFAULTS).not.toHaveProperty('systemPrompt');
     expect(llmSettingsMatchOllamaDefaults(OLLAMA_DEFAULTS)).toBe(true);
+    expect(llmSettingsMatchOllamaDefaults({
+      ...OLLAMA_DEFAULTS,
+      systemPrompt: '你是 Agent，A local desktop AI partner，优先给出可执行建议并在需要时调用本地工具。',
+    })).toBe(true);
   });
 
   it('still matches when optional fields are simply absent (older saved rows)', () => {

@@ -41,7 +41,7 @@ export interface ModelPickerProps {
   onSelectConnectionModel?: (value: { connectionId: string; model: string } | null) => void;
   onSelectEffort: (effort: string | null) => void;
   /** 打开 LLM 设置弹窗。 */
-  onOpenSettings?: () => void;
+  onOpenSettings?: (mode: 'manual' | 'onboarding') => void;
   /** 当前模型尚无可用凭据时，在模型胶囊上标注琥珀色未配置状态点并在菜单内置顶配置入口。 */
   missingCredential?: boolean;
   disabled?: boolean;
@@ -89,6 +89,7 @@ export function ModelPicker({
   const [settingsModel, setSettingsModel] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [menuSpace, setMenuSpace] = useState({ below: false, height: 0 });
   const [effortMenuOpen, setEffortMenuOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -184,8 +185,16 @@ export function ModelPicker({
         <button
           type="button"
           data-testid="model-picker"
-          onClick={() => {
+          onClick={(event) => {
             const next = !modelMenuOpen;
+            if (next) {
+              const trigger = event.currentTarget;
+              const rect = trigger.getBoundingClientRect();
+              const panel = trigger.closest('.overflow-y-auto, .chat-panel-container')?.getBoundingClientRect();
+              const above = rect.top - Math.max(0, panel?.top ?? 0);
+              const below = Math.min(window.innerHeight, panel?.bottom ?? window.innerHeight) - rect.bottom;
+              setMenuSpace({ below: below > above, height: Math.max(0, Math.max(above, below) - 8) });
+            }
             setModelMenuOpen(next);
             setEffortMenuOpen(false);
             // 打开时若目录不可用/还没拉到，重试一次（网关可能刚恢复）。
@@ -231,8 +240,25 @@ export function ModelPicker({
         {modelMenuOpen && (
           <div
             role="menu"
-            className="absolute bottom-full right-0 z-50 mb-1 max-h-72 w-80 max-w-[calc(100cqw-1rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg"
+            className={`absolute right-0 z-50 w-80 max-w-[calc(100cqw-1rem)] overflow-y-auto rounded-agent-md border border-agent-border bg-agent-canvas p-1 shadow-lg ${menuSpace.below ? 'top-full mt-1' : 'bottom-full mb-1'}`}
+            style={{ maxHeight: `min(18rem, ${menuSpace.height}px)` }}
           >
+            {missingCredential && onOpenSettings && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="model-picker-setup-key"
+                onClick={() => {
+                  setModelMenuOpen(false);
+                  onOpenSettings('onboarding');
+                }}
+                className="sticky top-0 z-10 mb-1 flex w-full items-center gap-2 rounded border border-amber-500/30 bg-amber-50 px-2 py-1.5 text-left text-xs text-agent-foreground hover:bg-amber-100 dark:bg-amber-950 dark:hover:bg-amber-900"
+              >
+                <LuKeyRound className="h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1">{t('API key not configured')}</span>
+                <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-300">{t('Set up now →')}</span>
+              </button>
+            )}
             <div className="flex items-center justify-between gap-2 px-2 py-1">
               <span className="text-[0.625rem] font-semibold uppercase tracking-wider text-agent-muted-foreground">
                 {t('Models (gateway catalog)')}
@@ -252,7 +278,7 @@ export function ModelPicker({
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenSettings();
+                      onOpenSettings('manual');
                       setModelMenuOpen(false);
                       setEffortMenuOpen(false);
                     }}
@@ -266,22 +292,6 @@ export function ModelPicker({
                 )}
               </span>
             </div>
-            {missingCredential && onOpenSettings && (
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="model-picker-setup-key"
-                onClick={() => {
-                  onOpenSettings();
-                  setModelMenuOpen(false);
-                  setEffortMenuOpen(false);
-                }}
-                className="mb-1 flex w-full items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-left text-[0.75rem] font-medium leading-[1.45] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
-              >
-                <LuKeyRound className="h-3.5 w-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{t('Set up API key…')}</span>
-              </button>
-            )}
             <button
               type="button"
               role="menuitem"

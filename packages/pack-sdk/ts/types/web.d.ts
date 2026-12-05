@@ -91,7 +91,32 @@ export interface PackChatSlotContribution {
   readonly setupAutoReveal?: (api: PackChatSlotAutoRevealApi) => (() => void) | void;
 }
 
+export interface PackHomeOnboardingStepProps {
+  onComplete: () => void;
+  onCapabilitiesChanged: () => void | Promise<void>;
+  onNavigate: (to: string) => void;
+}
+
+export interface PackHomeOnboardingStepContribution {
+  readonly stepId: string;
+  readonly title: string | (() => string);
+  readonly Component: ComponentType<PackHomeOnboardingStepProps>;
+}
+
+export interface PackStarterPromptContribution {
+  readonly id: string;
+  readonly title: string;
+  readonly tag?: string;
+  readonly summary?: string;
+  readonly prompt: string;
+  readonly mode?: 'chat' | 'plan';
+  readonly agentId?: string;
+  readonly promptProjectFolder?: boolean;
+}
+
 export interface PackRendererContributions {
+  readonly homeOnboardingSteps?: readonly PackHomeOnboardingStepContribution[];
+  readonly homeStarters?: readonly PackStarterPromptContribution[] | (() => readonly PackStarterPromptContribution[]);
   readonly routes?: readonly PackRouteContribution[];
   readonly settingsPanels?: readonly PackSettingsPanelContribution[];
   readonly chatSlots?: readonly PackChatSlotContribution[];

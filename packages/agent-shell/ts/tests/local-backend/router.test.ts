@@ -2075,7 +2075,17 @@ describe('Insights 与用量路由', () => {
 
   it('GET/POST /api/v2/local-settings/insights：profile 合并且触发 recordInsightProfile', async () => {
     const router = makeRouter();
-    const got = await router.handle({ method: 'GET', path: '/api/v2/local-settings/insights' });
+    const read = () => router.handle({ method: 'GET', path: '/api/v2/local-settings/insights' });
+    const chat = await h.store.createChat('First chat');
+    await h.store.addMessage(chat.id, 'user', 'Hello');
+    const got = await read();
+    expect(got.data).toMatchObject({ canPrompt: false });
+    await h.store.addMessage(chat.id, 'assistant', 'Hi');
+    expect((await read()).data).toMatchObject({ canPrompt: true });
+    await h.store.deleteChat(chat.id);
+    const counts = vi.spyOn(h.store, 'insightStats').mockResolvedValueOnce({ events: 0, turns: 1, profile: 0, pending: 0 });
+    expect((await read()).data).toMatchObject({ canPrompt: true });
+    counts.mockRestore();
     expect((got.data as Record<string, any>).stats).toEqual({
       events: 0,
       turns: 0,
@@ -2092,6 +2102,9 @@ describe('Insights 与用量路由', () => {
     expect(data.shareBehavior).toBe(true);
     expect(data.profile.displayName).toBe('王');
     expect(data.promptedAt).toEqual(expect.any(String));
+    const nextChat = await h.store.createChat('Another chat');
+    await h.store.addMessage(nextChat.id, 'assistant', 'Hi again');
+    expect((await read()).data).toMatchObject({ canPrompt: false });
     expect(h.recordInsightProfile).toHaveBeenCalledWith(
       h.store,
       expect.objectContaining({ displayName: '王' }),

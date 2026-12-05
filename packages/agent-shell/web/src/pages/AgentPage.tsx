@@ -52,6 +52,7 @@ import {
 import { useChatTasks } from "@/components/chat/useChatTasks";
 import { useGoalAndLoops } from "@/components/chat/useGoalAndLoops";
 import { GoalLoopStatusBar } from "@/components/chat/GoalLoopStatusBar";
+import { HomeOnboardingCard } from "@/components/chat/HomeOnboardingCard";
 import { LlmOnboardingCard } from "@/components/chat/LlmOnboardingCard";
 import { LocalLlmSettingsModal } from "@/components/LocalLlmSettingsModal";
 import {
@@ -61,6 +62,7 @@ import {
 import { useChatModelSelection } from "@/hooks/useChatModelSelection";
 import {
   ChatProjectBadge,
+  pickOrCreateProjectFromDirectory,
   ProjectPickerButton,
 } from "@/components/chat/ChatProjectBadge";
 import { ProjectTrustBanner } from "@/components/chat/ProjectTrustBanner";
@@ -69,7 +71,9 @@ import {
   compactChat,
   getChatContextStatus,
   getChatLiveStream,
+  getChatProjectContext,
   proposeMemoryRefinement,
+  updateChatProject,
   type ChatLiveStream,
   type LocalChatMessage,
   type SavedMemoryNotice,
@@ -92,13 +96,8 @@ import {
 } from "@/lib/pending-first-message";
 import { readOrchestrationSetting } from "@/lib/orchestration-settings";
 import { pickDefaultAgentId } from "@/brand";
-import { isDemoMode } from "@/lib/demo-flag";
-import {
-  DEMO_STARTER_PROMPTS_EN,
-  DEMO_STARTER_PROMPTS_ZH,
-  type DemoStarterPrompt,
-} from "@/lib/demo-playbook";
-import { getLocale, t } from "@/i18n";
+import { HomeStarterGrid } from "@/components/chat/HomeStarterGrid";
+import { t } from "@/i18n";
 import {
   appendAttachmentRefs,
   collectImageAttachments,
@@ -144,6 +143,16 @@ function renderLlmModalNotice(mode: LlmModalOpenMode, stillMissing: boolean) {
         {t(
           "No API key is configured yet. Paste a key below and click Save, or switch Provider to Ollama (Local).",
         )}
+      </div>
+    );
+  }
+  if (mode === "onboarding") {
+    return (
+      <div
+        data-testid="llm-onboarding-notice"
+        className="rounded-agent-md border border-agent-border bg-agent-muted/40 px-3 py-2 text-xs text-agent-foreground"
+      >
+        {t("Paste your model API key and click Save, or choose local Ollama to chat without a key. Your key stays on this device.")}
       </div>
     );
   }
@@ -1247,6 +1256,8 @@ function AgentChatView({
     effortOverride,
   };
   const {
+    status: credentialStatus,
+    loading: credentialLoading,
     missing: missingLlmKey,
     refresh: refreshLlmCredential,
   } = useLlmCredentialStatus(canConfigureLlm, connectionId ?? undefined);
@@ -1431,11 +1442,11 @@ function AgentChatView({
   const handleSavedChatLlmModal = useCallback(async () => {
     const updated = await refreshLlmCredential();
     const stillMissing = isLlmCredentialMissing(updated);
+    if (stillMissing && (llmModalMode === "intercept" || llmModalMode === "onboarding")) {
+      setInterceptStillMissing(true);
+      return;
+    }
     if (llmModalMode === "intercept") {
-      if (stillMissing) {
-        setInterceptStillMissing(true);
-        return;
-      }
       const pending = pendingChatSubmitRef.current;
       pendingChatSubmitRef.current = null;
       setInterceptStillMissing(false);
@@ -1450,7 +1461,7 @@ function AgentChatView({
       }
       return;
     }
-    if (llmModalMode === "onboarding" && !stillMissing) {
+    if (llmModalMode === "onboarding") {
       setInterceptStillMissing(false);
       setLlmModalMode("closed");
     }
@@ -2090,6 +2101,15 @@ function AgentChatView({
         onRemoveFollowUp={handleRemovePendingFollowUp}
         className="flex-1"
         emptyHero
+        onPickStarterFolder={showProjectsChrome && !chat?.projectId && getHostBridge()?.local?.selectDirectory ? async () => {
+          // A directly opened chat may be outside the loaded sidebar page.
+          if (!chat && (await getChatProjectContext(chatId)).project) return;
+          const picked = await pickOrCreateProjectFromDirectory(projects, fetchProjects);
+          if (picked) {
+            await updateChatProject(chatId, picked.id);
+            await ctx.refreshChats();
+          }
+        } : undefined}
         header={
           <ChatHeader
             chat={chat}
@@ -2170,9 +2190,7 @@ function AgentChatView({
               onSelectConnectionModel={chatModel.select}
               onSelectEffort={setEffortOverride}
               missingCredential={missingLlmKey}
-              onOpenSettings={
-                canConfigureLlm ? () => openChatLlmSettings() : undefined
-              }
+              onOpenSettings={canConfigureLlm ? openChatLlmSettings : undefined}
               disabled={isStreaming}
             />
             <ContextUsagePill
@@ -2203,7 +2221,11 @@ function AgentChatView({
         }
         inputBanner={
           <>
-            {missingLlmKey ? (
+            {effectiveMessages.length === 0 && !effectiveIsStreaming ? (
+              <HomeOnboardingCard status={credentialStatus} modelOverride={modelOverride} loading={credentialLoading} missing={missingLlmKey}
+                onOpenSetup={canConfigureLlm ? () => openChatLlmSettings("onboarding") : undefined}
+                onNavigate={navigate} refreshAgents={ctx.refreshAgents} />
+            ) : missingLlmKey ? (
               <LlmOnboardingCard
                 variant="inline"
                 onOpenSetup={() => openChatLlmSettings("onboarding")}
@@ -2281,6 +2303,7 @@ function AgentChatView({
       {canConfigureLlm && (
         <LocalLlmSettingsModal
           open={llmModalMode !== "closed"}
+          title={llmModalMode === "onboarding" ? t("Set up model service") : undefined}
           onClose={handleCloseChatLlmModal}
           onSaved={handleSavedChatLlmModal}
           initialConnectionId={llmModalMode === "manual" ? undefined : (connectionId ?? "default")}
@@ -2342,6 +2365,8 @@ function EmptyChatGate() {
   const effortOverride = homeModel.effort;
   const setEffortOverride = homeModel.setEffort;
   const {
+    status: credentialStatus,
+    loading: credentialLoading,
     missing: missingLlmKey,
     refresh: refreshLlmCredential,
   } = useLlmCredentialStatus(canConfigureLlm, connectionId ?? undefined);
@@ -2576,11 +2601,11 @@ function EmptyChatGate() {
   const handleSavedHomeLlmModal = useCallback(async () => {
     const updated = await refreshLlmCredential();
     const stillMissing = isLlmCredentialMissing(updated);
+    if (stillMissing && (llmModalMode === "intercept" || llmModalMode === "onboarding")) {
+      setInterceptStillMissing(true);
+      return;
+    }
     if (llmModalMode === "intercept") {
-      if (stillMissing) {
-        setInterceptStillMissing(true);
-        return;
-      }
       const pending = pendingHomePromptRef.current;
       pendingHomePromptRef.current = null;
       setInterceptStillMissing(false);
@@ -2592,7 +2617,7 @@ function EmptyChatGate() {
       }
       return;
     }
-    if (llmModalMode === "onboarding" && !stillMissing) {
+    if (llmModalMode === "onboarding") {
       setInterceptStillMissing(false);
       setLlmModalMode("closed");
       requestAnimationFrame(() => {
@@ -2605,20 +2630,12 @@ function EmptyChatGate() {
     await submitPrompt(inputValue);
   }, [submitPrompt, inputValue]);
 
-  const demoStarters: readonly DemoStarterPrompt[] = useMemo(() => {
-    if (!isDemoMode()) return [];
-    const prefersZh =
-      getLocale().startsWith('zh') ||
-      (typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || ''));
-    return prefersZh ? DEMO_STARTER_PROMPTS_ZH : DEMO_STARTER_PROMPTS_EN;
-  }, []);
-
   return (
     <div
-      className="flex h-full w-full items-center justify-center p-3 sm:p-5"
+      className="flex h-full w-full flex-col items-center overflow-y-auto p-3 sm:p-5"
       data-testid="empty-chat-home"
     >
-      <div className="flex w-full max-w-3xl flex-col items-center gap-4">
+      <div className="my-auto flex w-full max-w-3xl flex-col items-center gap-4">
         <EmptyChatHero />
         <div className="w-full">
           {homeMemoryNotice ? (
@@ -2655,12 +2672,9 @@ function EmptyChatGate() {
               </button>
             </div>
           ) : null}
-          {missingLlmKey ? (
-            <LlmOnboardingCard
-              variant="hero"
-              onOpenSetup={() => openHomeLlmSettings("onboarding")}
-            />
-          ) : null}
+          <HomeOnboardingCard status={credentialStatus} modelOverride={modelOverride} loading={credentialLoading} missing={missingLlmKey}
+            onOpenSetup={canConfigureLlm ? () => openHomeLlmSettings("onboarding") : undefined}
+            onNavigate={navigate} refreshAgents={ctx.refreshAgents} />
           <ChatInput
             ref={inputRef}
             value={inputValue}
@@ -2690,9 +2704,7 @@ function EmptyChatGate() {
                 onSelectConnectionModel={homeModel.select}
                 onSelectEffort={setEffortOverride}
                 missingCredential={missingLlmKey}
-                onOpenSettings={
-                  canConfigureLlm ? () => openHomeLlmSettings() : undefined
-                }
+                onOpenSettings={canConfigureLlm ? openHomeLlmSettings : undefined}
                 disabled={!hasHostBridge() || isCreating}
               />
             }
@@ -2717,32 +2729,19 @@ function EmptyChatGate() {
             onMentionReferencesChange={setMentionReferences}
           />
         </div>
-        {demoStarters.length > 0 && (
-          <div
-            className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2"
-            data-testid="demo-playbook-starters"
-          >
-            {demoStarters.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                disabled={isCreating}
-                onClick={() => void submitPrompt(item.prompt, item.mode)}
-                className="group flex flex-col items-start gap-1 rounded-agent-md border border-agent-border bg-agent-canvas px-3 py-2.5 text-left transition-colors hover:border-agent-foreground/40 hover:bg-agent-muted/60 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <span className="flex w-full items-center justify-between gap-2 text-xs font-semibold text-agent-foreground">
-                  <span>{item.title}</span>
-                  <span className="shrink-0 rounded border border-agent-border bg-agent-muted px-1.5 py-0.5 font-mono text-[0.625rem] font-medium text-agent-muted-foreground">
-                    {item.tag}
-                  </span>
-                </span>
-                <span className="line-clamp-2 text-[0.6875rem] leading-relaxed text-agent-muted-foreground">
-                  {item.summary}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+        <HomeStarterGrid
+          inputRef={inputRef}
+          setInputValue={setInputValue}
+          agents={ctx.agents}
+          onSelectAgent={handleSelectAgent}
+          onModeChange={handleModeChange}
+          onPickProjectFolder={showProjectsChrome && !selectedProjectId ? async () => {
+            const picked = await pickOrCreateProjectFromDirectory(projects, fetchProjects);
+            if (picked) setSelectedProjectId(picked.id);
+          } : undefined}
+          onDemoSubmit={submitPrompt}
+          disabled={isCreating}
+        />
         {isCreating && (
           <p className="text-xs text-agent-muted-foreground">
             {t("Creating chat…")}
@@ -2764,6 +2763,7 @@ function EmptyChatGate() {
       {canConfigureLlm && (
         <LocalLlmSettingsModal
           open={llmModalMode !== "closed"}
+          title={llmModalMode === "onboarding" ? t("Set up model service") : undefined}
           onClose={handleCloseHomeLlmModal}
           onSaved={handleSavedHomeLlmModal}
           initialConnectionId={llmModalMode === "manual" ? undefined : (connectionId ?? "default")}

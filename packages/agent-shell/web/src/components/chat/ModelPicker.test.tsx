@@ -11,12 +11,13 @@ import type { GatewayModelCatalog } from '@/lib/local-api';
 
 const getLlmModels = vi.fn();
 const getLlmSettings = vi.fn();
+const getLlmSettingsDocument = vi.fn();
 
 vi.mock('@/lib/local-api', () => ({
   LLM_SETTINGS_CHANGED_EVENT: 'steerable:llm-settings-changed',
   getLlmModels: () => getLlmModels(),
   getLlmSettings: () => getLlmSettings(),
-  getLlmSettingsDocument: undefined,
+  getLlmSettingsDocument: () => getLlmSettingsDocument(),
 }));
 
 const { ModelPicker } = await import('./ModelPicker');
@@ -160,7 +161,7 @@ describe('ModelPicker', () => {
     expect(settingsButton.getAttribute('title')).toBe('LLM settings');
 
     fireEvent.click(settingsButton);
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).toHaveBeenCalledWith('manual');
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
@@ -174,24 +175,37 @@ describe('ModelPicker', () => {
   it('shows missing-key indicator dot and pinned setup action when missingCredential is true', async () => {
     const onOpenSettings = vi.fn();
     renderPicker({ missingCredential: true, onOpenSettings });
-    const trigger = await screen.findByTestId('model-picker');
-    await waitForElementTitle(trigger, 'API key not configured — click to set up (deepseek-chat)');
+    const trigger = await screen.findByTitle('API key not configured — click to set up (deepseek-chat)');
     expect(screen.getByTestId('model-picker-missing-key')).toBeTruthy();
     expect(trigger.querySelectorAll('svg')).toHaveLength(1);
 
     fireEvent.click(trigger);
     const setupItem = screen.getByTestId('model-picker-setup-key');
-    expect(setupItem).toBeTruthy();
+    expect(screen.getByRole('menu').firstElementChild).toBe(setupItem);
+    expect(setupItem.textContent).toContain('API key not configured');
+    expect(setupItem.textContent).toContain('Set up now');
     fireEvent.click(setupItem);
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).toHaveBeenCalledWith('onboarding');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('can switch to another connection while the selected one is missing its key', async () => {
+    getLlmSettingsDocument.mockResolvedValue({
+      defaultConnectionId: 'cloud',
+      connections: [
+        { id: 'cloud', enabled: true, label: 'Cloud', model: 'cloud-model' },
+        { id: 'local', enabled: true, label: 'Local', model: 'local-model' },
+      ],
+    });
+    getLlmModels.mockResolvedValue({ models: [], catalogStatus: 'offline' });
+    const onSelectConnectionModel = vi.fn();
+    const onOpenSettings = vi.fn();
+    renderPicker({ missingCredential: true, onOpenSettings, onSelectConnectionModel });
+    fireEvent.click(await screen.findByText('cloud-model'));
+    expect(screen.getByTestId('model-picker-setup-key')).toBeTruthy();
+    fireEvent.click(screen.getByText('local-model'));
+    expect(onSelectConnectionModel).toHaveBeenCalledWith({ connectionId: 'local', model: 'local-model' });
+    expect(onOpenSettings).not.toHaveBeenCalled();
     expect(screen.queryByRole('menu')).toBeNull();
   });
 });
-
-async function waitForElementTitle(el: HTMLElement, expected: string) {
-  const start = Date.now();
-  while (el.getAttribute('title') !== expected && Date.now() - start < 1000) {
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  expect(el.getAttribute('title')).toBe(expected);
-}

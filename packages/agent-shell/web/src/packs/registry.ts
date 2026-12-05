@@ -15,6 +15,9 @@ import type {
   PackChatSlotContribution,
   PackChatSlotProps,
   PackChatSlotTarget,
+  PackHomeOnboardingStepContribution,
+  PackHomeOnboardingStepProps,
+  PackStarterPromptContribution,
   PackRendererContributions,
   PackRouteContribution,
   PackSettingsPanelContribution,
@@ -27,6 +30,9 @@ export type {
   PackChatSlotContribution,
   PackChatSlotProps,
   PackChatSlotTarget,
+  PackHomeOnboardingStepContribution,
+  PackHomeOnboardingStepProps,
+  PackStarterPromptContribution,
   PackRendererContributions,
   PackRouteContribution,
   PackSettingsPanelContribution,
@@ -38,6 +44,8 @@ const settingsPanels: PackSettingsPanelContribution[] = [];
 const chatSlots: PackChatSlotContribution[] = [];
 const topBanners: ComponentType[] = [];
 const hiddenSlashSkills = new Set<string>();
+const homeSteps: PackHomeOnboardingStepContribution[] = [];
+const homeStarters: NonNullable<PackRendererContributions['homeStarters']>[] = [];
 const registeredPacks = new Set<string>();
 
 /** 注册一个包的渲染层贡献。重复注册同一包抛错（组装期笔误，fail fast）。 */
@@ -46,11 +54,21 @@ export function registerPackRenderer(packId: string, contributions: PackRenderer
     throw new Error(`[pack-renderer] duplicate registration for pack: ${packId}`);
   }
   registeredPacks.add(packId);
+  homeSteps.push(...(contributions.homeOnboardingSteps ?? []));
+  if (contributions.homeStarters) homeStarters.push(contributions.homeStarters);
   routes.push(...(contributions.routes ?? []));
   settingsPanels.push(...(contributions.settingsPanels ?? []));
   chatSlots.push(...(contributions.chatSlots ?? []));
   topBanners.push(...(contributions.topBanners ?? []));
   for (const name of contributions.hiddenSlashSkills ?? []) hiddenSlashSkills.add(name);
+}
+
+export function getPackHomeOnboardingSteps(): readonly PackHomeOnboardingStepContribution[] {
+  return homeSteps;
+}
+
+export function getPackHomeStarters(): readonly PackStarterPromptContribution[] {
+  return homeStarters.flatMap((entries) => typeof entries === 'function' ? entries() : entries);
 }
 
 export function getPackRoutes(): readonly PackRouteContribution[] {

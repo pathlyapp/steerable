@@ -1025,7 +1025,10 @@ async function request<T>(input: LocalBackendRequestInput): Promise<T> {
   }
 
   if (method === 'GET' && cleanPath === '/api/v2/local-settings/insights') {
-    return state.insightsSettings as T;
+    const settings = state.insightsSettings;
+    const canPrompt = !settings.promptedAt && (settings.stats.turns > 0 ||
+      Object.values(state.messagesByChatId).some((messages) => messages.some((message) => message.role === 'assistant')));
+    return { ...settings, canPrompt } as T;
   }
   if (method === 'POST' && cleanPath === '/api/v2/local-settings/insights') {
     const body = (input.body ?? {}) as Record<string, unknown>;
@@ -1037,6 +1040,8 @@ async function request<T>(input: LocalBackendRequestInput): Promise<T> {
         : {}),
       ...(typeof body.shareProfile === 'boolean' ? { shareProfile: body.shareProfile } : {}),
     };
+    if (typeof body.promptedAt === 'string') state.insightsSettings.promptedAt = body.promptedAt;
+    else if (body.markPrompted === true) state.insightsSettings.promptedAt = new Date().toISOString();
     return state.insightsSettings as T;
   }
   if (method === 'POST' && cleanPath === '/api/v2/insights/events') {

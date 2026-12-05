@@ -78,6 +78,17 @@ describe('browser-dev-host-mock', () => {
     expect(dl.base64.length).toBeGreaterThan(10);
   });
 
+  it('remembers a consent answer when the settings are read again', async () => {
+    const { request } = window.steerableHost!.localBackend;
+    const path = '/api/v2/local-settings/insights';
+    await request({ method: 'POST', path, body: { promptedAt: '' } });
+    expect(await request({ method: 'GET', path })).toMatchObject({ canPrompt: true });
+    await request({ method: 'POST', path, body: { shareConversation: false, markPrompted: true } });
+    expect(await request({ method: 'GET', path })).toMatchObject({
+      canPrompt: false, promptedAt: expect.stringMatching(/\S/), shareConversation: false,
+    });
+  });
+
   it('streams interactive playbook events and persists assistant message on completion', async () => {
     const bridge = window.steerableHost!;
     const created = await bridge.localBackend.request<{ chatId: string }>({

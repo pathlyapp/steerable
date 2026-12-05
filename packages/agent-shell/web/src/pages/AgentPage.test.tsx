@@ -18,14 +18,20 @@ import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-d
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SSEEvent } from '@steerable/agent-protocol';
 import type { AgentOutletContext } from '@/layouts/AgentLayout';
-import type { LocalChat, LocalChatAgent } from '@/lib/local-api';
+import { getChatProjectContext, type LocalChat, type LocalChatAgent } from '@/lib/local-api';
 import { resetProjectsStoreForTests } from '@/hooks/useProjects';
 import { clearChatModeStoreForTests } from '@/lib/chat-mode-store';
+import * as packRegistry from '@/packs/registry';
+import * as demoFlag from '@/lib/demo-flag';
+import { resetWebHostToolsForTests } from '@/lib/host-tools';
 import { resetChatDraftsForTests } from '@/lib/chat-draft-store';
 
 const electronState = { active: true };
 const bridgeRequest = vi.fn();
 const captureScreenshot = vi.fn();
+const selectDirectory = vi.fn();
+const createProject = vi.fn();
+const updateChatProject = vi.fn();
 const streamMock = vi.fn();
 const steerMock = vi.fn();
 const cancelActiveMock = vi.fn();
@@ -51,7 +57,7 @@ vi.mock('@/lib/host-bridge', () => ({
       ? {
           runtime: 'local',
           platform: 'darwin',
-          local: { captureScreenshot: (rect?: unknown) => captureScreenshot(rect) },
+          local: { captureScreenshot: (rect?: unknown) => captureScreenshot(rect), selectDirectory },
           localBackend: {
             request: (input: { method: string; path: string; body?: unknown }) =>
               bridgeRequest(input),
@@ -138,7 +144,8 @@ vi.mock('@/lib/local-api', () => ({
   resolveProviderPreset: vi.fn(async () => ({ preset: null })),
   getChatProjectContext: vi.fn(async () => ({ project: null, ruleFileCount: 0 })),
   setProjectTrusted: vi.fn(async () => ({ success: true })),
-  updateChatProject: vi.fn(async () => ({ id: 'chat-1', projectId: null })),
+  updateChatProject: (...args: unknown[]) => updateChatProject(...args),
+  createProject: (...args: unknown[]) => createProject(...args),
   updateProject: vi.fn(async () => ({ success: true })),
   getChat: vi.fn(async () => ({ id: 'chat-1', title: 'Chat', forkedFrom: null })),
   getChatBranches: vi.fn(async () => ({ activeRecordId: 'r1', lineage: [], children: [] })),
@@ -243,6 +250,7 @@ function renderPage(entry: string, ctx: AgentOutletContext) {
             </>
           }
         >
+          <Route path="/" element={<AgentPage />} />
           <Route path="/agent" element={<AgentPage />} />
           <Route path="/agent/:chatId" element={<AgentPage />} />
         </Route>
@@ -551,6 +559,31 @@ describe('AgentPage 落地页（EmptyChatGate）', () => {
     );
   });
 
+  it('opens model setup from the picker and saves a key from the fixed footer', async () => {
+    getLlmCredential.mockResolvedValue({ ok: false, source: 'missing' });
+    const ctx = makeCtx();
+    renderPage('/agent', ctx);
+    await screen.findByTestId('model-picker-missing-key');
+    fireEvent.click(screen.getByTestId('model-picker'));
+    fireEvent.click(screen.getByTestId('model-picker-setup-key'));
+    const dialog = await screen.findByRole('dialog', { name: 'Set up model service' });
+    expect(screen.getByTestId('llm-onboarding-notice')).toBeTruthy();
+    expect(screen.queryByTestId('llm-intercept-notice')).toBeNull();
+    const key = await screen.findByLabelText('API Key');
+    expect(document.activeElement).toBe(key);
+    fireEvent.click(screen.getByTestId('llm-advanced-disclosure'));
+    const save = screen.getByTestId('llm-settings-save');
+    expect(save.closest('footer')).toBeTruthy();
+    expect(dialog.querySelector('footer')).toBe(save.closest('footer'));
+    expect(key.closest('footer')).toBeNull();
+    fireEvent.change(key, { target: { value: 'test-key' } });
+    getLlmCredential.mockResolvedValue({ ok: true, source: 'config' });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByTestId('llm-settings-dialog')).toBeNull());
+    expect(setLlmSettings).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'test-key' }));
+    expect(ctx.createChat).not.toHaveBeenCalled();
+  });
+
   it('未配置 API Key 发送被拦截后按 Esc 关闭弹窗：保留输入框草稿且不建空会话', async () => {
     getLlmCredential.mockResolvedValue({
       ok: false,
@@ -600,6 +633,13 @@ describe('AgentPage 落地页（EmptyChatGate）', () => {
       return s;
     });
 
+    bridgeRequest.mockImplementation((input: { method: string; path: string }) => {
+      if (input.path.includes('/messages')) return Promise.resolve({
+        messages: [{ id: 'previous', chatId: 'chat-1', role: 'user', content: '已有问题', createdAt: '2026-09-01T08:00:00Z' }],
+        interrupted: false,
+      });
+      return defaultBridgeRequest(input);
+    });
     renderPage('/agent/chat-1', makeCtx());
     expect(await screen.findByTestId('llm-onboarding-banner')).toBeTruthy();
 
@@ -628,6 +668,166 @@ describe('AgentPage 落地页（EmptyChatGate）', () => {
       ),
     );
     expect(await screen.findByText('默认回复')).toBeTruthy();
+  });
+});
+
+describe('Home starters', () => {
+  const project = { id: 'folder-project', name: 'mock-repo', folderPath: '/tmp/mock-repo' };
+  const projectSlot = '[the change I want to make]';
+
+  async function expectSlot(editor: HTMLElement, slot: string) {
+    await waitFor(() => {
+      expect(document.activeElement).toBe(editor);
+      const range = window.getSelection()?.getRangeAt(0);
+      expect(range?.toString()).toBe(slot);
+    });
+  }
+
+  it.each(['/', '/agent/chat-1'])('preserves even the last pending keystroke when switching cards at %s', async (entry) => {
+    const ctx = makeCtx();
+    renderPage(entry, ctx);
+    expect(await screen.findAllByTestId('home-starter-card')).toHaveLength(4);
+    const editor = screen.getByRole('textbox');
+    fireEvent.click(screen.getByRole('button', { name: /Plan a task/ }));
+    await expectSlot(editor, '[my goal]');
+    expect(screen.getByTestId('mode-plan').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: /Draft a document/ }));
+    await expectSlot(editor, '[my audience and purpose]');
+    expect(editor.textContent).not.toContain('my goal');
+
+    editor.textContent = '我手写的半句需求';
+    fireEvent.input(editor);
+    fireEvent.click(screen.getByRole('button', { name: /Compare options/ }));
+    await expectSlot(editor, '[the options I am considering]');
+    expect(editor.textContent).toMatch(/^我手写的半句需求\n\nCompare /);
+    expect(ctx.createChat).not.toHaveBeenCalled();
+    expect(streamMock).not.toHaveBeenCalled();
+  });
+
+  it('selects the suggested expert and puts the caret at the end of a pack template without a slot', async () => {
+    const template = 'Review these notes.';
+    const pack = vi.spyOn(packRegistry, 'getPackHomeStarters').mockReturnValue([
+      { id: 'expert', title: 'Review notes', tag: 'Review', summary: 'Get feedback', prompt: template, agentId: 'reviewer' },
+    ]);
+    try {
+      const ctx = makeCtx({ agents: [AGENT, { ...AGENT, id: 'reviewer', name: 'Reviewer' }] });
+      renderPage('/', ctx);
+      fireEvent.click(await screen.findByRole('button', { name: /Review notes/ }));
+      const editor = screen.getByRole('textbox');
+      await waitFor(() => {
+        const range = window.getSelection()?.getRangeAt(0);
+        expect(range?.collapsed).toBe(true);
+        expect(range?.startContainer).toBe(editor.firstChild);
+        expect(range?.startOffset).toBe(template.length);
+        expect(document.activeElement).toBe(editor);
+      });
+      expect(ctx.setSelectedAgentId).toHaveBeenCalledWith('reviewer');
+      expect(ctx.createChat).not.toHaveBeenCalled();
+      expect(streamMock).not.toHaveBeenCalled();
+    } finally {
+      pack.mockRestore();
+    }
+  });
+
+  it('submits a demo scenario directly even when the pack supplies normal starters', async () => {
+    const demo = vi.spyOn(demoFlag, 'isDemoMode').mockReturnValue(true);
+    const pack = vi.spyOn(packRegistry, 'getPackHomeStarters');
+    try {
+      const ctx = makeCtx();
+      renderPage('/', ctx);
+      const grid = await screen.findByTestId('demo-playbook-starters');
+      expect(pack).not.toHaveBeenCalled();
+      fireEvent.click(grid.querySelector('button')!);
+      await waitFor(() => expect(ctx.createChat).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(1));
+    } finally {
+      demo.mockRestore();
+      pack.mockRestore();
+    }
+  });
+
+  it('keeps the supported mode and current expert when a pack recommends unavailable choices', async () => {
+    vi.stubEnv('VITE_CHAT_MODES', '["agent"]');
+    resetWebHostToolsForTests();
+    const pack = vi.spyOn(packRegistry, 'getPackHomeStarters').mockReturnValue([
+      { id: 'plan', title: 'Make a plan', tag: 'Research', summary: 'Outline a task', prompt: '[first] then [last]', mode: 'plan', agentId: 'removed' },
+    ]);
+    try {
+      const ctx = makeCtx();
+      renderPage('/', ctx);
+      fireEvent.click(await screen.findByRole('button', { name: /Make a plan/ }));
+      await expectSlot(screen.getByRole('textbox'), '[last]');
+      expect(screen.queryByTestId('mode-plan')).toBeNull();
+      expect(ctx.setSelectedAgentId).not.toHaveBeenCalled();
+      expect(ctx.createChat).not.toHaveBeenCalled();
+      pressEnter();
+      await waitFor(() => expect(streamMock).toHaveBeenCalled());
+      expect(streamMock.mock.calls[0][0].metadata?.mode).toBeUndefined();
+    } finally {
+      pack.mockRestore();
+      vi.unstubAllEnvs();
+      resetWebHostToolsForTests();
+    }
+  });
+
+  it('binds a newly chosen folder on the homepage and creates the chat only on Enter', async () => {
+    selectDirectory.mockResolvedValueOnce({ canceled: false, filePaths: [project.folderPath] });
+    createProject.mockImplementationOnce(async () => {
+      listProjects.mockResolvedValue({ projects: [project] });
+      return { project };
+    });
+    const ctx = makeCtx();
+    renderPage('/', ctx);
+    const card = await screen.findByRole('button', { name: /Explore a project/ });
+    fireEvent.click(card);
+    await screen.findByRole('button', { name: project.name });
+    const editor = screen.getByRole('textbox');
+    await expectSlot(editor, projectSlot);
+    expect(createProject).toHaveBeenCalledWith({ name: project.name, folderPath: project.folderPath });
+    fireEvent.click(card);
+    expect(selectDirectory).toHaveBeenCalledTimes(1);
+    expect(ctx.createChat).not.toHaveBeenCalled();
+    expect(streamMock).not.toHaveBeenCalled();
+    pressEnter();
+    await waitFor(() => expect(ctx.createChat).toHaveBeenCalledWith(expect.objectContaining({ projectId: project.id })));
+  });
+
+  it('reuses a chosen folder and binds the existing empty session', async () => {
+    listProjects.mockResolvedValue({ projects: [project] });
+    selectDirectory.mockResolvedValueOnce({ canceled: false, filePaths: [`${project.folderPath}/`] });
+    const ctx = makeCtx();
+    renderPage('/agent/chat-1', ctx);
+    fireEvent.click(await screen.findByRole('button', { name: /Explore a project/ }));
+    await expectSlot(screen.getByRole('textbox'), projectSlot);
+    expect(updateChatProject).toHaveBeenCalledWith(CHAT.id, project.id);
+    expect(ctx.refreshChats).toHaveBeenCalled();
+    expect(createProject).not.toHaveBeenCalled();
+    expect(ctx.createChat).not.toHaveBeenCalled();
+    expect(streamMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing project when a directly opened empty chat is outside the loaded sidebar page', async () => {
+    vi.mocked(getChatProjectContext).mockResolvedValueOnce({ project: { ...project, trusted: false } });
+    renderPage('/agent/chat-1', makeCtx({ chats: [] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Explore a project/ }));
+    await expectSlot(screen.getByRole('textbox'), projectSlot);
+    expect(selectDirectory).not.toHaveBeenCalled();
+    expect(updateChatProject).not.toHaveBeenCalled();
+    expect(streamMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['/', '/agent/chat-1'])('still prefills and focuses after canceling the native folder picker at %s', async (entry) => {
+    selectDirectory.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    const ctx = makeCtx();
+    renderPage(entry, ctx);
+    fireEvent.click(await screen.findByRole('button', { name: /Explore a project/ }));
+    await expectSlot(screen.getByRole('textbox'), projectSlot);
+    expect(selectDirectory).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(createProject).not.toHaveBeenCalled();
+    expect(updateChatProject).not.toHaveBeenCalled();
+    expect(ctx.createChat).not.toHaveBeenCalled();
+    expect(streamMock).not.toHaveBeenCalled();
   });
 });
 

@@ -68,6 +68,20 @@ describe('useLlmCredentialStatus', () => {
     await waitFor(() => expect(result.current.missing).toBe(false));
   });
 
+  it('waits for the credential check of the selected connection', async () => {
+    let first!: (status: LlmCredentialStatus) => void;
+    let second!: (status: LlmCredentialStatus) => void;
+    getLlmCredential.mockReturnValueOnce(new Promise<LlmCredentialStatus>((resolve) => { first = resolve; }))
+      .mockReturnValueOnce(new Promise<LlmCredentialStatus>((resolve) => { second = resolve; }));
+    const { result, rerender } = renderHook(({ id }) => useLlmCredentialStatus(true, id), { initialProps: { id: 'first' } });
+    expect(result.current.loading).toBe(true);
+    rerender({ id: 'second' });
+    await act(async () => first(READY_DEEPSEEK));
+    expect(result.current.loading).toBe(true);
+    await act(async () => second(MISSING_DEEPSEEK));
+    expect(result.current).toMatchObject({ loading: false, missing: true });
+  });
+
   it('falls back to non-blocking state when the probe fails', async () => {
     getLlmCredential.mockRejectedValueOnce(new Error('offline'));
     const { result } = renderHook(() => useLlmCredentialStatus(true));
