@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.18](https://github.com/pathlyapp/steerable/compare/v0.14.17...v0.14.18) - 2026-12-05
+
+### Added
+
+- **shell:** Home onboarding card, starter grid, and chat model picker.
+
 ## [0.14.17](https://github.com/pathlyapp/steerable/compare/v0.14.16...v0.14.17) - 2026-12-05
 
 ### Fixed
