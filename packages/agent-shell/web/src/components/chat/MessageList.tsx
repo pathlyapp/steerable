@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -247,7 +248,7 @@ function CompactionSummaryDivider({ content }: { content: string }) {
   );
 }
 
-export function MessageList({
+export const MessageList = memo(function MessageList({
   messages,
   isStreaming,
   emptyState,
@@ -294,8 +295,9 @@ export function MessageList({
   const [isAtBottom, setIsAtBottom] = useState(true);
   const isAtBottomRef = useRef(true);
 
-  const visibleMessages = messages.filter(
-    (m) => m.role === 'user' || m.role === 'assistant',
+  const visibleMessages = useMemo(
+    () => messages.filter((m) => m.role === 'user' || m.role === 'assistant'),
+    [messages],
   );
   let lastAssistantId: string | undefined;
   for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
@@ -407,7 +409,7 @@ export function MessageList({
     return () => {
       el?.removeEventListener('scroll', onScroll);
     };
-  }, [chatId, currentTurnFiles, isStreaming, lastAssistantId, messages, turnFilesByMessageId]);
+  }, [chatId, currentTurnFiles, isStreaming, lastAssistantId, visibleMessages, turnFilesByMessageId]);
 
   // Snap to bottom on first paint, regardless of whether the user "was" at
   // the bottom — there's no "before" on mount.
@@ -825,6 +827,6 @@ export function MessageList({
       )}
     </div>
   );
-}
+});
 
 export default MessageList;

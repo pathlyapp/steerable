@@ -77,6 +77,7 @@ function stripAnsi(input: string): string {
 }
 
 interface SessionEntry {
+  independent: boolean;
   id: string;
   proc: pty.IPty;
   shell: string;
@@ -132,7 +133,7 @@ interface SessionEntry {
 export class TerminalManager extends EventEmitter {
   private sessions = new Map<string, SessionEntry>();
 
-  spawn(options: TerminalSpawnOptions = {}): TerminalSession {
+  spawn(options: TerminalSpawnOptions = {}, role: 'shared' | 'independent' = 'shared'): TerminalSession {
     const id = randomUUID();
     const shell = options.shell || this.defaultShell();
     const cwd = options.cwd || os.homedir();
@@ -165,6 +166,7 @@ export class TerminalManager extends EventEmitter {
     });
 
     const entry: SessionEntry = {
+      independent: role === 'independent',
       id,
       proc,
       shell,
@@ -278,7 +280,7 @@ export class TerminalManager extends EventEmitter {
   }
 
   primarySession(): TerminalSession | null {
-    const first = this.sessions.values().next().value;
+    const first = Array.from(this.sessions.values()).find(entry => !entry.independent);
     if (!first) return null;
     return {
       id: first.id,

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalPromptRequest } from '@/lib/host-bridge';
 import { ChatInput } from './ChatInput';
@@ -14,6 +14,7 @@ function installBridge(pendingRequests: ApprovalPromptRequest[] = []) {
   const decide = vi.fn().mockResolvedValue(undefined);
   const pending = vi.fn().mockResolvedValue(pendingRequests);
   (window as { steerableHost?: unknown }).steerableHost = {
+    readClipboardText: vi.fn().mockResolvedValue('pasted'),
     approval: {
       onRequest: (callback: (request: ApprovalPromptRequest) => void) => {
         listeners.add(callback);
@@ -67,6 +68,28 @@ describe('ApprovalPromptProvider', () => {
       kind: 'allow_once',
     });
     expect(screen.getByTestId('chat-composer')).toBeTruthy();
+  });
+
+  it('restores the draft and accepts a desktop paste after approval', async () => {
+    const bridge = installBridge();
+    const onChange = vi.fn();
+    render(
+      <ApprovalPromptProvider>
+        <ChatInput value="draft" onChange={onChange} onSubmit={vi.fn()} />
+      </ApprovalPromptProvider>,
+    );
+    fireEvent.compositionStart(screen.getByRole('textbox'));
+    act(() => bridge.emit(REQUEST));
+    fireEvent.click(screen.getByText('Allow once'));
+
+    const editor = screen.getByRole('textbox');
+    expect(editor.textContent).toBe('draft');
+    editor.focus();
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(editor);
+    selection.collapseToEnd();
+    fireEvent.keyDown(editor, { key: 'v', ctrlKey: true });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('draftpasted'));
   });
 
   it('restores an approval request after the renderer remounts', async () => {

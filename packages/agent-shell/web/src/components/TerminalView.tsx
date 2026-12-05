@@ -1,46 +1,45 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { LuListTodo } from 'react-icons/lu';
+import { LuListTodo, LuPlus } from 'react-icons/lu';
 import '@xterm/xterm/css/xterm.css';
 import { DockHeaderButton, DockPanelHeader } from '@/components/DockPanelHeader';
 import { getHostBridge } from '@/lib/host-bridge';
 import { BRAND_NAME } from '@/brand';
 import { t } from '@/i18n';
 
-/**
- * Renders an xterm.js terminal wired up to the main-process PTY via the
- * `terminal.*` bridge. Ported from `deeppath/apps/web/src/app/agent/terminal/
- * TerminalView.tsx`, with these adaptations:
- *
- *   - `window.steerableHost` direct access → `getHostBridge()` helper so the
- *     "no bridge" path is type-safe.
- *   - Removed `'use client'` directive (not a Next.js project).
- *   - Container is `h-full` instead of `h-screen` so the component is
- *     embeddable in any parent — currently the embedded `TerminalPanel`
- *     inside AgentLayout's split view.
- *   - Optional `onClose` renders a header close button (panel chrome).
- *   - Header chrome comes from the shared `DockPanelHeader`, so switching
- *     between terminal and 后台推理 doesn't shift the title bar.
- *
- * No business logic changes: same xterm config, same Cmd+C/V handling,
- * same context-menu copy-paste, same resize observer.
- */
-export function TerminalView({
+interface TerminalViewProps {
+  onClose?: () => void;
+  onShowTaskProcess?: () => void;
+  taskProcessTitle?: string;
+}
+
+/** Keep the shared primary visible while the user works in a separate shell. */
+export function TerminalView(props: TerminalViewProps) {
+  const [separateOpen, setSeparateOpen] = useState(false);
+  const closeSeparate = useCallback(() => setSeparateOpen(false), []);
+  const terminal = getHostBridge()?.terminal;
+  return (
+    <div className="flex h-full w-full flex-col bg-[#0b0b0c]">
+      <TerminalPane
+        {...props}
+        onNewTerminal={terminal?.openSeparate && !separateOpen ? () => setSeparateOpen(true) : undefined}
+      />
+      {separateOpen && <TerminalPane onEndSeparate={closeSeparate} />}
+    </div>
+  );
+}
+
+function TerminalPane({
   onClose,
   onShowTaskProcess,
   taskProcessTitle,
-}: {
-  onClose?: () => void;
-  /** 缺省时不渲染「后台任务」按钮（本次会话还没看过任何任务）。 */
-  onShowTaskProcess?: () => void;
-  /** 记住的那个任务的标题，只用于按钮 tooltip。 */
-  taskProcessTitle?: string;
-}) {
+  onNewTerminal,
+  onEndSeparate,
+}: TerminalViewProps & { onNewTerminal?: () => void; onEndSeparate?: () => void }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const sessionIdRef = useRef<string | null>(null);
-  const [status, setStatus] = useState<'starting' | 'ready' | 'error'>('starting');
+  const [status, setStatus] = useState<'starting' | 'ready' | 'exited' | 'error'>('starting');
   const [statusMsg, setStatusMsg] = useState<string>('');
 
   useEffect(() => {
@@ -138,57 +137,65 @@ export function TerminalView({
     };
     containerRef.current.addEventListener('contextmenu', onContextMenu);
 
-    let cancelled = false;
-    const pendingChunks: Array<{ sessionId: string; chunk: string }> = [];
-    const offData = terminal.onData(({ sessionId, chunk }) => {
-      if (sessionIdRef.current === null) {
-        pendingChunks.push({ sessionId, chunk });
-      } else if (sessionId === sessionIdRef.current) {
-        term.write(chunk);
-      }
+    const controller = new AbortController();
+    let sessionId: string | null = null;
+    let pending: Array<{ sessionId: string; chunk: string }> | null = [];
+    const offData = terminal.onData((event) => {
+      if (pending) pending.push(event);
+      else if (event.sessionId === sessionId) term.write(event.chunk);
     });
-    const offExit = terminal.onExit(({ sessionId, code }) => {
-      if (sessionIdRef.current === sessionId) {
-        term.writeln(`\r\n\x1b[33m[process exited with code ${code}]\x1b[0m`);
-      }
+    const offExit = terminal.onExit((event) => {
+      if (event.sessionId !== sessionId) return;
+      sessionId = null;
+      setStatus('exited');
+      term.writeln(`\r\n\x1b[33m[process exited with code ${event.code}]\x1b[0m`);
     });
 
     (async () => {
       try {
         const dims = fit.proposeDimensions();
-        const session = await terminal.ensure({
-          cols: dims?.cols,
-          rows: dims?.rows,
-        });
-        if (cancelled) return;
-        sessionIdRef.current = session.id;
-        for (const pending of pendingChunks) {
-          if (pending.sessionId === session.id) {
-            term.write(pending.chunk);
-          }
+        const options = { cols: dims?.cols, rows: dims?.rows };
+        let banner: string | undefined;
+        if (onEndSeparate) {
+          if (!terminal.openSeparate) throw new Error(t('This host does not support separate terminal panels.'));
+          const session = await terminal.openSeparate(options, controller.signal);
+          if (controller.signal.aborted) return;
+          sessionId = session.id;
+          void session.closed.then(() => {
+            if (!controller.signal.aborted) onEndSeparate();
+          });
+          term.focus();
+        } else {
+          const session = await terminal.ensure(options);
+          if (controller.signal.aborted) return;
+          sessionId = session.id;
+          banner = `\x1b[90m[agent-shell] ${session.shell} pid=${session.pid} cwd=${session.cwd}\x1b[0m`;
         }
-        pendingChunks.length = 0;
+        for (const event of pending ?? []) {
+          if (event.sessionId === sessionId) term.write(event.chunk);
+        }
+        pending = null;
+        if (banner) term.writeln(banner);
         setStatus('ready');
-        term.writeln(
-          `\x1b[90m[agent-shell] ${session.shell} pid=${session.pid} cwd=${session.cwd}\x1b[0m`,
-        );
       } catch (err) {
+        pending = null;
+        if (controller.signal.aborted) return;
         setStatus('error');
         setStatusMsg(err instanceof Error ? err.message : String(err));
       }
     })();
 
     const inputDisposable = term.onData((data) => {
-      if (sessionIdRef.current) {
-        void terminal.write(sessionIdRef.current, data);
+      if (sessionId) {
+        void terminal.write(sessionId, data);
       }
     });
 
     const handleResize = () => {
       try {
         fit.fit();
-        if (sessionIdRef.current) {
-          void terminal.resize(sessionIdRef.current, term.cols, term.rows);
+        if (sessionId) {
+          void terminal.resize(sessionId, term.cols, term.rows);
         }
       } catch {
         // ignore
@@ -204,7 +211,8 @@ export function TerminalView({
 
     const containerEl = containerRef.current;
     return () => {
-      cancelled = true;
+      controller.abort();
+      sessionId = null;
       offZoom?.();
       window.removeEventListener('resize', handleResize);
       containerEl?.removeEventListener('contextmenu', onContextMenu);
@@ -214,23 +222,33 @@ export function TerminalView({
       inputDisposable.dispose();
       term.dispose();
     };
-  }, []);
+  }, [onEndSeparate]);
 
   const statusLabel =
     status === 'starting'
       ? t('Starting…')
       : status === 'ready'
         ? t('Online')
-        : t('Error: {message}', { message: statusMsg });
+        : status === 'exited' ? t('Exited') : t('Error: {message}', { message: statusMsg });
 
   return (
-    <div className="flex h-full w-full flex-col bg-[#0b0b0c]">
+    <div className="flex min-h-0 flex-1 flex-col">
       <DockPanelHeader
-        title={t('{brand} · Terminal · {status}', { brand: BRAND_NAME, status: statusLabel })}
-        onClose={onClose}
-        closeLabel={t('Close terminal panel')}
-        actions={
-          onShowTaskProcess && (
+        title={onEndSeparate
+          ? t('Separate terminal · {status}', { status: statusLabel })
+          : t('{brand} · Terminal · {status}', { brand: BRAND_NAME, status: statusLabel })}
+        onClose={onEndSeparate ?? onClose}
+        closeLabel={onEndSeparate ? t('Close separate terminal') : t('Close terminal panel')}
+        actions={<>
+          {onNewTerminal && (
+            <DockHeaderButton
+              icon={<LuPlus className="h-3 w-3" />}
+              label={t('New terminal')}
+              title={t('Open a separate shell for this panel')}
+              onClick={onNewTerminal}
+            />
+          )}
+          {onShowTaskProcess && (
             <DockHeaderButton
               icon={<LuListTodo className="h-3 w-3" />}
               label={t('Background tasks')}
@@ -241,8 +259,8 @@ export function TerminalView({
               }
               onClick={onShowTaskProcess}
             />
-          )
-        }
+          )}
+        </>}
       />
       <div ref={containerRef} className="flex-1 overflow-hidden p-2" />
     </div>

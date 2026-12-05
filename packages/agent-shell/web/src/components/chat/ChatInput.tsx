@@ -989,6 +989,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     // answer is not attributed to the parent's own reasoning.
     const askUserSource = childAwaitingInput(orchestrationChildren);
     const approvalPrompt = useApprovalPrompt(chatId);
+    const editorVisible = !approvalPrompt?.current && !askUserPrompt?.current;
     const editorRef = useRef<HTMLDivElement>(null);
     const agentMenuRef = useRef<HTMLDivElement>(null);
     const skillOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -1446,7 +1447,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         setCaretOffset(editor, Math.min(pendingCaretOffset ?? value.length, value.length));
         pendingCaretOffsetRef.current = null;
       }
-    }, [value, mentionReferences, agents, chats, disabled, skills, mcpTools]);
+    }, [editorVisible, value, mentionReferences, agents, chats, disabled, skills, mcpTools]);
 
     // Escape stops the current turn, matching Codex's graphical composer.
     // Cmd/Ctrl+. remains as a compatibility alias. Bound at the window level
@@ -1514,7 +1515,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         mutationObs.disconnect();
       };
       // isStreaming 切换提示文案（kbd 标签不同、宽度不同），需要重测。
-    }, [isStreaming]);
+    }, [editorVisible, isStreaming]);
 
     const trimmed = value.trim();
     const canSend = (trimmed.length > 0 || actualFiles.length > 0) && !disabled && !isStreaming;
@@ -1801,8 +1802,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       editorRef.current?.removeAttribute('data-composing');
       syncFromEditor();
       // Safari can flush the committed glyphs after compositionend.
+      const editor = editorRef.current;
       requestAnimationFrame(() => {
-        if (!isComposingRef.current) syncFromEditor();
+        if (editor === editorRef.current && !isComposingRef.current) syncFromEditor();
       });
     };
 
@@ -1819,18 +1821,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     useLayoutEffect(() => {
       const editor = editorRef.current;
       if (!editor) return;
-      setComposerPasteTarget(editor);
-      const onCompositionStart = () => {
-        isComposingRef.current = true;
-        enterPressedDuringCompositionRef.current = false;
-        swallowPostCompositionEnterRef.current = false;
-        inputSyncGenRef.current += 1;
-        if (inputSyncTimerRef.current !== null) {
-          clearTimeout(inputSyncTimerRef.current);
-          inputSyncTimerRef.current = null;
-        }
-        editor.setAttribute('data-composing', 'true');
-      };
+      const onCompositionStart = markComposing;
       const onHostPaste = (event: Event) => {
         const text = (event as CustomEvent<string>).detail;
         if (typeof text !== 'string' || !text) return;
@@ -1846,13 +1837,20 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       editor.addEventListener('compositionstart', onCompositionStart, true);
       editor.addEventListener('hostpaste', onHostPaste);
       editor.addEventListener('hostpastefiles', onHostPasteFiles);
+      // Register last because the host may immediately deliver a queued paste.
+      setComposerPasteTarget(editor);
       return () => {
+        cancelPendingInputSync();
+        isComposingRef.current = false;
+        enterPressedDuringCompositionRef.current = false;
+        swallowPostCompositionEnterRef.current = false;
+        compositionEndAtRef.current = 0;
         releaseComposerPasteTarget(editor);
         editor.removeEventListener('compositionstart', onCompositionStart, true);
         editor.removeEventListener('hostpaste', onHostPaste);
         editor.removeEventListener('hostpastefiles', onHostPasteFiles);
       };
-    }, []);
+    }, [editorVisible]);
 
     useEffect(() => {
       if (!hostFileDropAvailable()) return undefined;

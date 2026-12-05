@@ -13,12 +13,8 @@ const TerminalView = lazy(() =>
  * 内嵌终端面板 —— 挂在 AgentLayout 右侧内容区，与 chat 两栏并排
  * （Codex 式一体化终端），由 sidebar 终端按钮 / Cmd+T 切换显隐。
  *
- * PTY 会话由 main 进程的 `TerminalManager` 单例持有：关闭面板只是卸载
- * xterm 视图，不杀 shell；重新打开时通过 `terminal:ensure` 的 replay
- * buffer 补回面板关闭期间的输出。
- *
- * Electron 检测保留给浏览器预览 / dev 模式（没有 `window.steerableHost` 就
- * 连不到本地 PTY）。延迟到首个 effect 再渲染，避免检测闪烁。
+ * The host keeps the shared primary alive when this panel closes and replays
+ * its output on reopen. A separate shell belongs to the mounted terminal pane.
  */
 export function TerminalPanel({
   onClose,

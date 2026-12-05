@@ -414,6 +414,28 @@ export function createBsServer(deps: BsServerDeps): Server {
       return;
     }
     if (method === 'POST' && pathname === '/host/terminal/spawn') {
+      if (req.headers.accept === 'text/event-stream') {
+        // The panel owns this PTY through its response connection, including
+        // when the renderer disappears before it receives the session id.
+        if (res.destroyed) return;
+        const session = terminalManager.spawn(body as TerminalSpawnOptions, 'independent');
+        const onExit = (id: string) => {
+          if (id === session.id) res.end();
+        };
+        terminalManager.on('exit', onExit);
+        res.once('close', () => {
+          terminalManager.off('exit', onExit);
+          if (!res.writableEnded) terminalManager.kill(session.id);
+        });
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-store',
+          'X-Accel-Buffering': 'no',
+          'X-Terminal-Id': session.id,
+        });
+        res.write(': connected\n\n');
+        return;
+      }
       sendJson(res, 200, terminalManager.spawn(body as TerminalSpawnOptions));
       return;
     }

@@ -12,6 +12,29 @@ import { TerminalManager } from '../src/terminal-manager.js';
 const isWindows = process.platform === 'win32';
 const win = isWindows ? describe : describe.skip;
 
+describe('TerminalManager independent shells', () => {
+  it('keeps the primary separate across manual foreground input and primary replacement', async () => {
+    const manager = new TerminalManager();
+    const shell = isWindows ? 'cmd.exe' : 'sh';
+    try {
+      const primary = manager.spawn({ shell });
+      expect(manager.ensurePrimary().id).toBe(primary.id);
+      // Keep the shell waiting for user input without using the agent exec path.
+      manager.write(primary.id, isWindows ? 'set /p held=\r' : 'read held\r');
+      const separate = manager.spawn({ shell }, 'independent');
+      expect(manager.ensurePrimary().id).toBe(primary.id);
+      expect((await manager.exec(separate.id, 'echo separate-ready')).stdout).toContain('separate-ready');
+      manager.kill(primary.id);
+      const replacement = manager.ensurePrimary({ shell });
+      expect(replacement.id).not.toBe(separate.id);
+      manager.kill(separate.id);
+      expect(manager.list().map(session => session.id)).toEqual([replacement.id]);
+    } finally {
+      manager.killAll();
+    }
+  });
+});
+
 win('TerminalManager.exec() on cmd.exe', () => {
   it('reports the freshly-set exit code for each command instead of a stale one', async () => {
     const manager = new TerminalManager();

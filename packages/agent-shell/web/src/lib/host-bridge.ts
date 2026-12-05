@@ -383,8 +383,10 @@ export interface HostBridge {
     pending: () => Promise<AskUserPromptRequest[]>;
   };
   terminal?: {
-    /** Ensures a session exists (reuses last one if alive). */
+    /** Reattach to the shared primary and replay its recent output. */
     ensure: (options?: TerminalSpawnOptions) => Promise<TerminalSession>;
+    /** The separate shell lives until it exits or its panel aborts the connection. */
+    openSeparate?: (options: TerminalSpawnOptions, signal: AbortSignal) => Promise<{ id: string; closed: Promise<void> }>;
     write: (id: string, data: string) => Promise<boolean>;
     resize: (id: string, cols: number, rows: number) => Promise<boolean>;
     onData: (

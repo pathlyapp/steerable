@@ -205,7 +205,7 @@ export function LocalChatPanel({
   emptyState,
   disabled = false,
   agents,
-  chats = [],
+  chats,
   currentAgent,
   selectedAgentId,
   onSelectAgent,
@@ -294,7 +294,12 @@ export function LocalChatPanel({
     requestAnimationFrame(() => {
       inputRef.current?.focusAtEnd();
     });
-  }, []);
+  }, [setInputValue]);
+
+  const messageListEmptyState = useMemo(
+    () => emptyState ?? <EmptyChat onSelectPrompt={handleSelectPrompt} />,
+    [emptyState, handleSelectPrompt],
+  );
 
   const handleSubmit = useCallback(async () => {
     let trimmed = inputValue.trim();
@@ -576,7 +581,7 @@ export function LocalChatPanel({
                 currentRound={currentRound}
                 retryState={retryState}
                 failureAction={failureAction}
-                emptyState={emptyState ?? <EmptyChat onSelectPrompt={handleSelectPrompt} />}
+                emptyState={messageListEmptyState}
                 mode={mode}
                 onRegenerate={onRegenerate}
                 onEditUserMessage={onEditUserMessage}
