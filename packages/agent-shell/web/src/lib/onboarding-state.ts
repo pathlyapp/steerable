@@ -22,6 +22,15 @@ export function saveHomeOnboarding(state: HomeOnboardingState): void {
   try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* Keep the in-memory choice. */ }
 }
 
+/** Records a footer prompt as completed or dismissed in the shared v1 state. */
+export function completeHomeFooterPrompt(promptId: string, state = readHomeOnboarding()): HomeOnboardingState {
+  const next = state.completedStepIds.includes(promptId)
+    ? state
+    : { ...state, completedStepIds: [...state.completedStepIds, promptId] };
+  saveHomeOnboarding(next);
+  return next;
+}
+
 export function resolveHomeOnboardingView<T extends { stepId: string }>(
   missing: boolean, state: HomeOnboardingState, steps: readonly T[],
 ) {

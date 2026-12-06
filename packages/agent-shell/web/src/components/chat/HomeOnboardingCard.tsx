@@ -1,11 +1,7 @@
 import { useState } from 'react';
-import { LuCheck, LuX } from 'react-icons/lu';
 import { t } from '@/i18n';
-import { getPackHomeOnboardingSteps, type PackHomeOnboardingStepProps } from '@/packs/registry';
 import type { LlmCredentialStatus } from '@/lib/local-api';
-import { readHomeOnboarding, resolveHomeOnboardingView, saveHomeOnboarding, type HomeOnboardingState } from '@/lib/onboarding-state';
-import { refreshSlashSources } from '@/lib/slash-sources';
-import { vendorLabel } from '@/components/settings/llm-vendors';
+import { readHomeOnboarding, saveHomeOnboarding, type HomeOnboardingState } from '@/lib/onboarding-state';
 
 interface Props {
   status: LlmCredentialStatus | null;
@@ -13,59 +9,59 @@ interface Props {
   missing: boolean;
   loading: boolean;
   onOpenSetup?: () => void;
-  onNavigate: PackHomeOnboardingStepProps['onNavigate'];
-  refreshAgents: (options: { throwOnError: true }) => Promise<void>;
+  onNavigate?: (to: string) => void;
+  refreshAgents?: (options: { throwOnError: true }) => Promise<void>;
 }
 
-export function HomeOnboardingCard({ status, modelOverride, missing, loading, onOpenSetup, onNavigate, refreshAgents }: Props) {
-  const [state, setState] = useState(readHomeOnboarding);
-  const steps = getPackHomeOnboardingSteps();
-  const view = resolveHomeOnboardingView(missing, state, steps);
+export function HomeOnboardingCard({ missing, loading, onOpenSetup }: Props) {
+  const [state, setState] = useState<HomeOnboardingState>(readHomeOnboarding);
   if (loading) return <div aria-busy="true" className={state.dismissed ? 'min-h-10' : 'min-h-28'} />;
-  if (!view || (onOpenSetup && !status)) return null;
+  if (!missing || !onOpenSetup) return null;
+
+  if (state.dismissed) {
+    return (
+      <section data-testid="llm-onboarding-card" aria-label={t('Quick start')} className="mb-3 flex items-center justify-between gap-3 rounded-agent-lg border border-agent-border/90 bg-agent-canvas px-4 py-2.5 text-xs text-agent-foreground">
+        <span className="font-medium">{t('Connect a model API key to get started')}</span>
+        <button type="button" data-testid="llm-onboarding-setup" onClick={onOpenSetup} className="shrink-0 text-[0.6875rem] underline underline-offset-2 hover:text-agent-muted-foreground">{t('Set up API key')}</button>
+      </section>
+    );
+  }
 
   const update = (next: HomeOnboardingState) => {
     saveHomeOnboarding(next);
     setState(next);
   };
-  const compact = view.kind === 'compact';
-  const currentIndex = view.kind === 'step' ? steps.indexOf(view.step) + 2 : 1;
-  const model = modelOverride || status?.model;
+
   return (
-    <section data-testid="llm-onboarding-card" aria-label={t('Quick start')} className="mb-3 rounded-agent-lg border border-agent-border bg-agent-canvas px-3.5 py-2.5 text-xs text-agent-foreground">
-      {!compact && (
-        <div className="mb-2 flex items-center justify-between text-agent-muted-foreground">
-          <span>{t('Quick start')} · {currentIndex} / {steps.length + 1}</span>
-          <button type="button" aria-label={t('Dismiss')} onClick={() => update({ ...state, dismissed: true })} className="rounded p-1 hover:bg-agent-muted"><LuX /></button>
+    <section
+      data-testid="llm-onboarding-card"
+      aria-label={t('Quick start')}
+      className="mb-3 rounded-agent-lg border border-agent-border/90 bg-agent-canvas px-4 py-3 text-xs text-agent-foreground"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-medium">{t('Connect a model API key to get started')}</p>
+          <p className="mt-1 leading-relaxed text-agent-muted-foreground">
+            {t('Connect DeepSeek, OpenAI, Anthropic, or Alibaba Cloud, or use local Ollama without a key. Keys stay on this device.')}
+          </p>
         </div>
-      )}
-      {missing ? (
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="font-medium">{t('Connect a model API key to get started')}</p>
-            {!compact && <p className="mt-1 text-agent-muted-foreground">{t('Connect DeepSeek, OpenAI, Anthropic, or Alibaba Cloud, or use local Ollama without a key. Keys stay on this device.')}</p>}
-          </div>
-          <button type="button" data-testid="llm-onboarding-setup" onClick={onOpenSetup} className="shrink-0 rounded-agent-md bg-agent-foreground px-3 py-1.5 font-medium text-agent-canvas">{t('Set up API key')}</button>
-        </div>
-      ) : status && (
-        <div className="flex items-center gap-2">
-          <LuCheck aria-hidden="true" className="shrink-0 text-emerald-600" />
-          <span className="min-w-0 flex-1 truncate">{t('Model ready')} · {vendorLabel(status.vendorId ?? status.provider)}{model && ` / ${model}`}</span>
-          {onOpenSetup && <button type="button" onClick={onOpenSetup} className="underline">{t('Change')}</button>}
-        </div>
-      )}
-      {!compact && steps.map((step, index) => {
-        if (state.completedStepIds.includes(step.stepId)) return null;
-        const active = view.kind === 'step' && view.step === step;
-        return <div key={step.stepId} className="mt-2 border-t border-agent-border pt-2">
-          <p className={active ? 'mb-1 font-medium' : 'text-agent-muted-foreground'}>{index + 2}. {typeof step.title === 'function' ? step.title() : step.title}</p>
-          {active && <step.Component
-            onComplete={() => update({ ...state, completedStepIds: [...state.completedStepIds, step.stepId] })}
-            onNavigate={onNavigate}
-            onCapabilitiesChanged={async () => { await Promise.all([refreshAgents({ throwOnError: true }), refreshSlashSources({ afterImport: true })]); }}
-          />}
-        </div>;
-      })}
+        <button
+          type="button"
+          data-testid="llm-onboarding-setup"
+          onClick={onOpenSetup}
+          className="shrink-0 rounded-full bg-agent-foreground px-3.5 py-2 font-medium text-agent-canvas transition-opacity hover:opacity-90"
+        >
+          {t('Set up API key')}
+        </button>
+        <button
+          type="button"
+          aria-label={t('Dismiss')}
+          onClick={() => update({ ...state, dismissed: true })}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-agent-muted-foreground transition-colors hover:bg-agent-muted hover:text-agent-foreground"
+        >
+          ×
+        </button>
+      </div>
     </section>
   );
 }

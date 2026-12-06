@@ -15,6 +15,8 @@ import type {
   PackChatSlotContribution,
   PackChatSlotProps,
   PackChatSlotTarget,
+  PackHomeFooterPromptContribution,
+  PackHomeFooterPromptProps,
   PackHomeOnboardingStepContribution,
   PackHomeOnboardingStepProps,
   PackStarterPromptContribution,
@@ -30,6 +32,8 @@ export type {
   PackChatSlotContribution,
   PackChatSlotProps,
   PackChatSlotTarget,
+  PackHomeFooterPromptContribution,
+  PackHomeFooterPromptProps,
   PackHomeOnboardingStepContribution,
   PackHomeOnboardingStepProps,
   PackStarterPromptContribution,
@@ -44,6 +48,7 @@ const settingsPanels: PackSettingsPanelContribution[] = [];
 const chatSlots: PackChatSlotContribution[] = [];
 const topBanners: ComponentType[] = [];
 const hiddenSlashSkills = new Set<string>();
+const homeFooterPrompts: PackHomeFooterPromptContribution[] = [];
 const homeSteps: PackHomeOnboardingStepContribution[] = [];
 const homeStarters: NonNullable<PackRendererContributions['homeStarters']>[] = [];
 const registeredPacks = new Set<string>();
@@ -54,6 +59,7 @@ export function registerPackRenderer(packId: string, contributions: PackRenderer
     throw new Error(`[pack-renderer] duplicate registration for pack: ${packId}`);
   }
   registeredPacks.add(packId);
+  homeFooterPrompts.push(...(contributions.homeFooterPrompts ?? []));
   homeSteps.push(...(contributions.homeOnboardingSteps ?? []));
   if (contributions.homeStarters) homeStarters.push(contributions.homeStarters);
   routes.push(...(contributions.routes ?? []));
@@ -61,6 +67,10 @@ export function registerPackRenderer(packId: string, contributions: PackRenderer
   chatSlots.push(...(contributions.chatSlots ?? []));
   topBanners.push(...(contributions.topBanners ?? []));
   for (const name of contributions.hiddenSlashSkills ?? []) hiddenSlashSkills.add(name);
+}
+
+export function getPackHomeFooterPrompts(): readonly PackHomeFooterPromptContribution[] {
+  return homeFooterPrompts;
 }
 
 export function getPackHomeOnboardingSteps(): readonly PackHomeOnboardingStepContribution[] {
