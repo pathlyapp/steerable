@@ -48,6 +48,7 @@ export function McpSettingsPanel() {
   const [mcpServers, setMcpServers] = useState<McpServerInfo[]>([]);
   const [mcpLoading, setMcpLoading] = useState(false);
   const [mcpImportJson, setMcpImportJson] = useState('');
+  const [mcpImportOpen, setMcpImportOpen] = useState(false);
   const [mcpImporting, setMcpImporting] = useState(false);
   const [mcpImportStatus, setMcpImportStatus] = useState<string | null>(null);
   const [mcpFormOpen, setMcpFormOpen] = useState(false);
@@ -282,7 +283,37 @@ export function McpSettingsPanel() {
 
   return (
     <div className="space-y-5">
-      {/* JSON 导入 */}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-semibold text-agent-foreground">{t('Your connectors')}</h3>
+          <p className="mt-1 text-xs leading-relaxed text-agent-muted-foreground">
+            {t('Connected services provide tools that your assistants can use when needed.')}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMcpImportOpen((open) => !open)}
+            className="h-8 rounded-full border border-agent-border px-3 text-xs font-medium text-agent-foreground transition-colors hover:bg-agent-muted"
+            data-testid="mcp-import-toggle"
+          >
+            {mcpImportOpen ? t('Close import') : t('Import JSON')}
+          </button>
+          {!mcpFormOpen && (
+            <button
+              type="button"
+              onClick={() => { resetMcpForm(); setMcpFormOpen(true); }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-agent-foreground px-3.5 text-xs font-medium text-agent-canvas transition-opacity hover:opacity-90"
+              data-testid="mcp-add-manual"
+            >
+              <LuPlus className="h-3.5 w-3.5" />
+              {t('Add connector')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {mcpImportOpen && (
       <div className="space-y-2.5 border-t border-b border-agent-border/60 py-4">
         <h4 className="text-xs font-medium text-agent-foreground">
           {t('Paste JSON to import (Claude Desktop format)')}
@@ -318,6 +349,7 @@ export function McpSettingsPanel() {
           </p>
         )}
       </div>
+      )}
 
       {/* 手动添加 / 编辑表单 */}
       {mcpFormOpen ? (
@@ -450,17 +482,7 @@ export function McpSettingsPanel() {
             </button>
           </div>
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => { resetMcpForm(); setMcpFormOpen(true); }}
-          className="flex items-center gap-1.5 text-xs font-medium text-agent-muted-foreground hover:text-agent-foreground transition-colors"
-          data-testid="mcp-add-manual"
-        >
-          <LuPlus className="h-3.5 w-3.5" />
-          {t('Add server manually')}
-        </button>
-      )}
+      ) : null}
 
       {/* 服务列表 */}
       <div className="space-y-2">

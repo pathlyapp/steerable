@@ -119,6 +119,34 @@ describe('SettingsPage lazy single-page rendering & deep links', () => {
     searchView.unmount();
   });
 
+  it('translates the consolidated plugins tabs and description for the page language', () => {
+    registerLocale('zh', {
+      Experts: '专家',
+      'Create focused assistants for recurring kinds of work.': '创建适合重复任务的专用专家。',
+      Skills: '技能',
+      'Give your assistants reusable instructions and workflows.': '为专家提供可复用的指令和工作流。',
+      Connectors: '连接器',
+      'Connect local tools and remote services to your assistants.': '将本地工具和远程服务连接到专家。',
+      'Experts · Skills · Connectors': '专家 · 技能 · 连接器',
+      'Create and manage the assistants, skills, and tool connections you use in chat.':
+        '管理聊天中使用的专家、技能和工具连接。',
+      'Capability navigation': '能力导航',
+    });
+    configureI18n({
+      locales: ['en', 'zh'],
+      defaultLocale: 'zh',
+      systemLocale: 'zh-CN',
+      storage: { getItem: () => null, setItem: () => undefined },
+    });
+
+    renderSettings('?section=plugins');
+
+    expect(screen.getByRole('tab', { name: '专家' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: '技能' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: '连接器' })).toBeTruthy();
+    expect(screen.getByText('创建适合重复任务的专用专家。')).toBeTruthy();
+  });
+
   it('routes consolidated legacy sections (diagnose, telemetry) to their merged subpages', () => {
     const diagView = renderSettings('?section=diagnose');
     expect(screen.getByRole('heading', { name: 'Usage & diagnostics' })).toBeTruthy();

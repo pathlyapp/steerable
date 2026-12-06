@@ -923,13 +923,23 @@ function AgentLayoutContent() {
     () => new URLSearchParams(location.search).get('section'),
     [location.search],
   );
+  const settingsTab = useMemo(
+    () => new URLSearchParams(location.search).get('tab'),
+    [location.search],
+  );
   const onPluginsSettings =
     pluginsAvailable &&
     onSettingsPage &&
     (settingsSection === 'plugins' ||
       settingsSection === 'agents' ||
       settingsSection === 'skills' ||
-      settingsSection === 'mcp');
+      settingsSection === 'mcp' ||
+      settingsSection === 'web-search' ||
+      settingsTab === 'plugins' ||
+      settingsTab === 'agents' ||
+      settingsTab === 'skills' ||
+      settingsTab === 'mcp' ||
+      settingsTab === 'web-search');
   const onGeneralSettings = onSettingsPage && !onPluginsSettings;
   const onNewChatHome = !chatId && !onSettingsPage;
 
@@ -1061,8 +1071,8 @@ function AgentLayoutContent() {
                     ? 'bg-agent-foreground/10 text-agent-foreground'
                     : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
                 ].join(' ')}
-                title={t('Plugins')}
-                aria-label={t('Plugins')}
+                title={t('Experts · Skills · Connectors')}
+                aria-label={t('Experts · Skills · Connectors')}
               >
                 <LuBlocks className="h-3.5 w-3.5" />
               </button>

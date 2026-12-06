@@ -119,7 +119,7 @@ describe('buildSettingsNavEntries & filterSettingsEntries', () => {
     });
 
     const mcpHits = filterSettingsEntries(entries, 'stdio');
-    expect(mcpHits.map((e) => e.id)).toEqual(['mcp']);
+    expect(mcpHits.map((e) => e.id)).toEqual(['plugins']);
     expect(mcpHits[0]?.matchHint).toBe('stdio');
 
     const cdpHits = filterSettingsEntries(entries, 'cdp');
