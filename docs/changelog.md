@@ -2,6 +2,13 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.20](https://github.com/pathlyapp/steerable/compare/v0.14.19...v0.14.20) - 2026-12-07
+
+### Added
+
+- **runtime:** Retry empty model turns with execution intent.
+- **shell:** Home footer prompt slot for pack onboarding.
+
 ## [0.14.19](https://github.com/pathlyapp/steerable/compare/v0.14.18...v0.14.19) - 2026-12-06
 
 ### Added
