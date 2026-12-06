@@ -16,6 +16,8 @@ from steerable_agent_protocol.generated import ToolCall, ToolResult
 from steerable_agent_runtime import (
     AntiHallucinationConfig,
     AntiHallucinationHooks,
+    CompletionDraft,
+    CompletionEvidence,
     CoreLoop,
     LoopConfig,
     LoopEvent,
@@ -79,6 +81,8 @@ def make_provider(
             async def _gen() -> AsyncIterator[LLMStreamChunk]:
                 if entry.get("content"):
                     yield LLMStreamChunk(content_delta=entry["content"])
+                if entry.get("reasoning"):
+                    yield LLMStreamChunk(reasoning_delta=entry["reasoning"])
                 for tc in entry.get("tool_calls", []):
                     yield LLMStreamChunk(tool_call_delta=tc)
                 yield LLMStreamChunk(
@@ -126,6 +130,30 @@ def make_router_with_tool() -> ToolRouter:
         return {"value": 42, "source": source}
 
     return router
+
+
+def empty_draft(
+    *,
+    failure_kind: str = "empty_model_turn",
+    reasoning_present: bool = True,
+    tool_successes: int = 0,
+) -> CompletionDraft:
+    return CompletionDraft(
+        status="failed",
+        reason="no tool calls and no final response",
+        content="",
+        round_index=0,
+        had_tool_calls=False,
+        tool_calls_used=0,
+        tool_successes=tool_successes,
+        failure_kind=failure_kind,
+        evidence=CompletionEvidence(
+            response_received=True,
+            reasoning_present=reasoning_present,
+            provider_finish_reason="stop",
+            transport_interrupted=False,
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -729,7 +757,83 @@ async def test_retry_budget_bounds_discipline_loops() -> None:
 
 
 @pytest.mark.asyncio
-async def test_plan_mode_disables_enforcement() -> None:
+async def test_reasoning_only_empty_turn_retries_for_execution_intent() -> None:
+    provider = make_provider([])
+    hooks = AntiHallucinationHooks(
+        provider,
+        AntiHallucinationConfig(user_question="执行这个命令"),
+    )
+
+    action = await hooks.before_completion(empty_draft(), None)
+
+    assert action.kind == "retry"
+    assert action.reason == "empty_turn_recovery"
+    assert "没有产生工具调用" in (action.message or "")
+
+
+@pytest.mark.asyncio
+async def test_empty_turn_recovery_is_bounded() -> None:
+    hooks = AntiHallucinationHooks(
+        make_provider([]),
+        AntiHallucinationConfig(user_question="执行这个命令"),
+    )
+
+    assert (await hooks.before_completion(empty_draft(), None)).kind == "retry"
+    assert (await hooks.before_completion(empty_draft(), None)).kind == "retry"
+    assert (await hooks.before_completion(empty_draft(), None)).kind == "accept"
+
+
+@pytest.mark.asyncio
+async def test_empty_turn_does_not_retry_authentication_failure() -> None:
+    hooks = AntiHallucinationHooks(
+        make_provider([]),
+        AntiHallucinationConfig(user_question="执行这个命令"),
+    )
+    draft = empty_draft(failure_kind="authentication_failure")
+
+    action = await hooks.before_completion(draft, None)
+
+    assert action.kind == "accept"
+
+
+@pytest.mark.asyncio
+async def test_empty_turn_after_successful_tool_does_not_repeat_work() -> None:
+    hooks = AntiHallucinationHooks(
+        make_provider([]),
+        AntiHallucinationConfig(user_question="执行这个命令"),
+    )
+
+    action = await hooks.before_completion(empty_draft(tool_successes=1), None)
+
+    assert action.kind == "accept"
+
+
+@pytest.mark.asyncio
+async def test_empty_turn_route_can_recover_without_execution_word() -> None:
+    hooks = AntiHallucinationHooks(
+        make_provider([]),
+        AntiHallucinationConfig(user_question="查一下状态", enable_routing=False),
+    )
+    hooks._route = "require_tool"
+
+    action = await hooks.before_completion(empty_draft(), None)
+
+    assert action.kind == "retry"
+
+
+@pytest.mark.asyncio
+async def test_empty_turn_with_allow_no_tool_route_is_accepted() -> None:
+    hooks = AntiHallucinationHooks(
+        make_provider([]),
+        AntiHallucinationConfig(user_question="查一下状态", enable_routing=False),
+    )
+    hooks._route = "allow_no_tool"
+
+    action = await hooks.before_completion(empty_draft(), None)
+
+    assert action.kind == "accept"
+
+
     provider = make_provider(
         [{"content": "好的，现在执行卡片..."}],
         completes=['{"route": "require_tool", "reason": "x"}'],

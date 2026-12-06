@@ -32,7 +32,7 @@ existing behavior.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from steerable_agent_protocol.generated import ToolCall, ToolResult
@@ -173,6 +173,21 @@ class PreStepAction:
     append_action: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CompletionEvidence:
+    """Provider observations used to classify a terminal completion."""
+
+    response_received: bool = False
+    final_text_present: bool = False
+    reasoning_present: bool = False
+    tool_calls_present: bool = False
+    raw_tool_calls_present: bool = False
+    normalized_tool_calls_present: bool = False
+    provider_finish_reason: str | None = None
+    transport_interrupted: bool = False
+    parse_failed: bool = False
+
+
 @dataclass(slots=True)
 class CompletionDraft:
     """The terminal state the loop is about to emit, offered to
@@ -180,7 +195,9 @@ class CompletionDraft:
 
     ``content`` is the round's (raw) assistant text — empty when the turn
     ends tool-only or on an error path. ``had_tool_calls`` covers this round;
-    ``tool_successes`` covers the whole turn.
+    ``tool_successes`` covers the whole turn. ``evidence`` carries provider
+    observations for empty-turn recovery. Its defaults preserve callers that
+    construct drafts from the legacy fields.
     """
 
     status: str
@@ -190,6 +207,8 @@ class CompletionDraft:
     had_tool_calls: bool
     tool_calls_used: int
     tool_successes: int
+    failure_kind: str | None = None
+    evidence: CompletionEvidence = field(default_factory=CompletionEvidence)
 
 
 @dataclass(slots=True)
