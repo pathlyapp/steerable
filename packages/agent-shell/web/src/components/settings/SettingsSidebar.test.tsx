@@ -26,8 +26,11 @@ describe('SettingsSidebar', () => {
     expect(screen.getByTestId('settings-nav-item-llm').getAttribute('aria-current')).toBe('page');
     expect(screen.getByTestId('settings-nav-item-about').textContent).toContain('v0.2.2');
 
-    fireEvent.click(screen.getByTestId('settings-nav-item-mcp'));
-    expect(onSelectTab).toHaveBeenCalledWith('mcp');
+    expect(screen.getByTestId('settings-nav-item-plugins')).toBeTruthy();
+    expect(screen.queryByTestId('settings-nav-item-mcp')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('settings-nav-item-plugins'));
+    expect(onSelectTab).toHaveBeenCalledWith('plugins');
 
     fireEvent.click(screen.getByTestId('settings-back'));
     expect(onBack).toHaveBeenCalledTimes(1);
@@ -49,11 +52,12 @@ describe('SettingsSidebar', () => {
 
     const search = screen.getByTestId('settings-search-input');
     fireEvent.change(search, { target: { value: 'tavily' } });
-    expect(screen.getByTestId('settings-nav-item-web-search')).toBeTruthy();
+    expect(screen.getByTestId('settings-nav-item-plugins')).toBeTruthy();
+    expect(screen.queryByTestId('settings-nav-item-web-search')).toBeNull();
     expect(screen.queryByTestId('settings-nav-item-general')).toBeNull();
 
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(onSelectTab).toHaveBeenCalledWith('web-search');
+    expect(onSelectTab).toHaveBeenCalledWith('plugins');
 
     // First Escape clears the search query without leaving settings
     fireEvent.keyDown(search, { key: 'Escape' });

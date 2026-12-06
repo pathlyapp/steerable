@@ -30,6 +30,7 @@ export interface SettingsNavEntry {
   readonly badge?: string;
   readonly keywords: readonly string[];
   readonly matchHint?: string;
+  readonly showInNav?: boolean;
   readonly Icon: ComponentType<{ className?: string }>;
 }
 
@@ -44,7 +45,7 @@ export interface ResolvedSettingsRoute {
   readonly anchorId: string | null;
 }
 
-const PLUGIN_PRIORITY_IDS = ['agents', 'skills', 'mcp', 'web-search'] as const;
+const PLUGIN_PRIORITY_IDS = ['plugins', 'agents', 'skills', 'mcp', 'web-search'] as const;
 
 const LEGACY_SECTION_ALIASES: Record<string, { tabId: string; anchorId: string | null }> = {
   appearance: { tabId: 'general', anchorId: 'appearance' },
@@ -130,7 +131,34 @@ export function buildSettingsNavEntries(
   });
   pushPackPanels('app');
 
+  const pluginsAvailable =
+    (!hiddenSet.has('agents') && settingsChrome('agents')) ||
+    (!hiddenSet.has('skills') && settingsChrome('skills')) ||
+    (!hiddenSet.has('mcp') && settingsChrome('mcp')) ||
+    (!hiddenSet.has('web-search') && settingsChrome('web-search'));
+
   // ── 2. Capabilities ─────────────────────────────────────────────────
+  if (!hiddenSet.has('plugins') && pluginsAvailable) {
+    entries.push({
+      id: 'plugins',
+      group: 'capabilities',
+      label: t('Experts · Skills · Connectors'),
+      description: t('Create and manage the assistants, skills, and tool connections you use in chat.'),
+      keywords: [
+        t('Experts'),
+        t('Skills'),
+        t('Connectors'),
+        t('Plugins'),
+        t('MCP servers'),
+        'stdio',
+        'Streamable HTTP',
+        'Claude Desktop',
+        'DuckDuckGo',
+        'Tavily',
+      ],
+      Icon: LuBlocks,
+    });
+  }
   if (!hiddenSet.has('llm') && settingsChrome('llm')) {
     entries.push({
       id: 'llm',
@@ -158,6 +186,7 @@ export function buildSettingsNavEntries(
       label: t('Agents'),
       description: t('Create and customize role prompts, skills, and tool permissions.'),
       keywords: [t('New agent'), t('Existing agents'), t('Tool permissions'), 'prompt'],
+      showInNav: false,
       Icon: LuBot,
     });
   }
@@ -168,6 +197,7 @@ export function buildSettingsNavEntries(
       label: 'Skills',
       description: t('Import local skill folders and inspect loaded workspace skills.'),
       keywords: [t('Skills'), t('Local skills'), t('Loaded skills'), t('Import local skill directory')],
+      showInNav: false,
       Icon: LuBlocks,
     });
   }
@@ -178,6 +208,7 @@ export function buildSettingsNavEntries(
       label: t('MCP servers'),
       description: t('Connect local stdio or remote Streamable HTTP MCP tool servers.'),
       keywords: ['MCP', t('Add MCP server manually'), 'stdio', 'Streamable HTTP', 'Claude Desktop'],
+      showInNav: false,
       Icon: LuPlug,
     });
   }
@@ -188,6 +219,7 @@ export function buildSettingsNavEntries(
       label: t('Web search'),
       description: t('Choose free DuckDuckGo search or configure a Tavily API key.'),
       keywords: [t('Search backend'), 'DuckDuckGo', 'Tavily', t('Free')],
+      showInNav: false,
       Icon: LuSearch,
     });
   }
@@ -287,7 +319,7 @@ export function groupSettingsNavEntries(
   const order: SettingsNavGroup[] = ['app', 'capabilities', 'data-security'];
   const sections: SettingsNavSection[] = [];
   for (const group of order) {
-    const items = entries.filter((item) => item.group === group);
+    const items = entries.filter((item) => item.group === group && item.showInNav !== false);
     if (items.length > 0) {
       sections.push({
         group,
@@ -363,6 +395,7 @@ export function filterSettingsEntries(
 
   const matched: SettingsNavEntry[] = [];
   for (const entry of entries) {
+    if (entry.showInNav === false) continue;
     if (entry.label.toLowerCase().includes(query)) {
       matched.push(entry);
       continue;

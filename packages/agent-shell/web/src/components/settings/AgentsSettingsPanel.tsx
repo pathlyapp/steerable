@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  LuBot,
   LuLoaderCircle,
   LuPencil,
   LuPlus,
@@ -214,17 +215,31 @@ export function AgentsSettingsPanel({
   };
 
   return (
-    <div className="space-y-4">
-      <p className="text-xs leading-relaxed text-agent-muted-foreground">
-        {t(
-          'Custom agents appear in the expert picker above the input box. The role prompt opens the conversation as its persona, and the checked skills and tool permissions apply on every turn. Built-in agents can have their text and capabilities edited, but cannot be deleted.',
+    <div className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-semibold text-agent-foreground">{t('Your experts')}</h3>
+          <p className="mt-1 text-xs leading-relaxed text-agent-muted-foreground">
+            {t('Choose an expert when starting a chat. Each expert keeps its own role and capabilities.')}
+          </p>
+        </div>
+        {!formOpen && (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-agent-foreground px-3.5 text-xs font-medium text-agent-canvas transition-opacity hover:opacity-90"
+            data-testid="agent-add"
+          >
+            <LuPlus className="h-3.5 w-3.5" />
+            {t('Create expert')}
+          </button>
         )}
-      </p>
+      </div>
 
       {formOpen ? (
         <div className="space-y-3 rounded-agent-md border border-agent-border bg-agent-canvas p-4">
           <h4 className="text-xs font-semibold text-agent-foreground">
-            {editingId ? t('Edit agent') : t('New agent')}
+            {editingId ? t('Edit expert') : t('Create expert')}
           </h4>
           <input
             type="text"
@@ -332,21 +347,11 @@ export function AgentsSettingsPanel({
             </button>
           </div>
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={openCreate}
-          className="flex items-center gap-1.5 text-xs font-medium text-agent-muted-foreground transition-colors hover:text-agent-foreground"
-          data-testid="agent-add"
-        >
-          <LuPlus className="h-3.5 w-3.5" />
-          {t('Add agent')}
-        </button>
-      )}
+      ) : null}
 
-      <div className="space-y-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-agent-muted-foreground">
-          {t('Existing agents')}
+      <div className="space-y-3">
+        <h4 className="text-sm font-semibold text-agent-foreground">
+          {t('Available experts')}
           {agents.length > 0 && (
             <span className="ml-1.5 font-normal normal-case">· {agents.length}</span>
           )}
@@ -357,15 +362,18 @@ export function AgentsSettingsPanel({
             {t('Loading agents...')}
           </div>
         ) : agents.length === 0 ? (
-          <div className="py-6 text-center text-xs text-agent-muted-foreground">
-            {t('No agents yet')}
+          <div className="rounded-agent-md border border-dashed border-agent-border/70 px-6 py-12 text-center">
+            <LuBot className="mx-auto h-8 w-8 text-agent-muted-foreground/50" />
+            <p className="mt-3 text-sm text-agent-muted-foreground">
+              {t('Create your first expert to reuse a role across chats.')}
+            </p>
           </div>
         ) : (
-          <div className="divide-y divide-agent-border/40 pr-1">
+          <div className="grid gap-3 md:grid-cols-2">
             {agents.map((agent) => (
               <div
                 key={agent.id}
-                className="flex items-start justify-between gap-3 py-2.5"
+                className="flex min-h-36 flex-col justify-between gap-4 rounded-agent-md border border-agent-border/60 bg-agent-canvas/70 p-4 transition-colors hover:border-agent-border hover:bg-agent-canvas"
                 data-testid={`agent-row-${agent.id}`}
               >
                 <div className="min-w-0 flex-1 space-y-1">

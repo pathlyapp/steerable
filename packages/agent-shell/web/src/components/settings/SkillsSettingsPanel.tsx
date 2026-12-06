@@ -53,6 +53,7 @@ export function SkillsSettingsPanel() {
   const [skills, setSkills] = useState<any[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [importPath, setImportPath] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [deletingName, setDeletingName] = useState<string | null>(null);
@@ -155,6 +156,26 @@ export function SkillsSettingsPanel() {
 
   return (
     <div className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-semibold text-agent-foreground">{t('Installed skills')}</h3>
+          <p className="mt-1 text-xs leading-relaxed text-agent-muted-foreground">
+            {t('Skills are available to experts and can be selected when you create one.')}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setImportOpen((open) => !open)}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-agent-foreground px-3.5 text-xs font-medium text-agent-canvas transition-opacity hover:opacity-90"
+          data-testid="skills-import-toggle"
+        >
+          <LuFolderOpen className="h-3.5 w-3.5" />
+          {importOpen ? t('Close') : t('Add skill')}
+        </button>
+      </div>
+
+      {importOpen && (
+      <>
       {/* Import Skill Bar */}
       <div className="space-y-2.5 border-t border-b border-agent-border/60 py-4">
         <h4 className="text-xs font-medium text-agent-foreground">
@@ -217,11 +238,12 @@ export function SkillsSettingsPanel() {
           </p>
         )}
       </div>
+      </>)}
 
       {/* Skills List */}
       <div className="space-y-2">
-        <h4 className="text-xs font-semibold text-agent-muted-foreground uppercase tracking-wide">
-          {t('Loaded skills')}
+        <h4 className="text-sm font-semibold text-agent-foreground">
+          {t('Available skills')}
         </h4>
         {skillsLoading ? (
           <div className="flex items-center gap-2 py-4 text-xs text-agent-muted-foreground">
@@ -229,11 +251,14 @@ export function SkillsSettingsPanel() {
             {t('Fetching loaded skills...')}
           </div>
         ) : skills.length === 0 ? (
-          <div className="text-center py-6 text-xs text-agent-muted-foreground">
-            {t('No loaded skills yet')}
+          <div className="rounded-agent-md border border-dashed border-agent-border/70 px-6 py-12 text-center">
+            <LuBlocks className="mx-auto h-8 w-8 text-agent-muted-foreground/50" />
+            <p className="mt-3 text-sm text-agent-muted-foreground">
+              {t('No skills installed yet. Add a local skill folder to get started.')}
+            </p>
           </div>
         ) : (
-          <div className="divide-y divide-agent-border/40 pr-1">
+          <div className="grid gap-3 md:grid-cols-2">
             {skills.map((skill) => {
               const origin = skill.origin as string | undefined;
               const isBuiltin =
@@ -244,7 +269,7 @@ export function SkillsSettingsPanel() {
               return (
                 <div
                   key={skill.name}
-                  className="py-2.5 flex items-start justify-between gap-3 group"
+                  className="flex min-h-28 items-start justify-between gap-3 rounded-agent-md border border-agent-border/60 bg-agent-canvas/70 p-4 transition-colors hover:border-agent-border hover:bg-agent-canvas"
                   data-testid={`skill-row-${skill.name}`}
                   data-skill-name={skill.name}
                 >

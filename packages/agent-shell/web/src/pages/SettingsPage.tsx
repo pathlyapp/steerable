@@ -19,6 +19,7 @@ import {
   type LlmSettingsPanelHandle,
 } from '@/components/settings/LlmSettingsPanel';
 import { McpSettingsPanel } from '@/components/settings/McpSettingsPanel';
+import { PluginsSettingsPage } from '@/components/settings/PluginsSettingsPage';
 import { SecuritySettingsPanel } from '@/components/settings/SecuritySettingsPanel';
 import { SkillsSettingsPanel } from '@/components/settings/SkillsSettingsPanel';
 import { SettingsSaveButton } from '@/components/settings/SettingsSaveButton';
@@ -65,6 +66,11 @@ export function SettingsPage() {
         releaseVersion: release.version,
       }),
     [catalog?.hiddenNavItems, release.version],
+  );
+
+  const visibleNavEntries = useMemo(
+    () => navEntries.filter((entry) => entry.showInNav !== false),
+    [navEntries],
   );
 
   const { tabId: activeTabId, anchorId } = useMemo(
@@ -116,7 +122,7 @@ export function SettingsPage() {
           aria-label={t('Settings navigation')}
           className="flex items-center gap-1 overflow-x-auto pb-0.5"
         >
-          {navEntries.map((entry) => {
+          {visibleNavEntries.map((entry) => {
             const active = entry.id === activeTabId;
             return (
               <button
@@ -193,6 +199,15 @@ export function SettingsPage() {
             onSaveUiChange={setLlmSaveUi}
           />
         </SettingPageShell>
+      );
+
+    case 'plugins':
+      return (
+        <PluginsSettingsPage
+          initialTab={searchParams.get('tab') ?? undefined}
+          banner={previewBanner}
+          onCatalogChange={catalog?.refreshAgents}
+        />
       );
 
     case 'agents':
