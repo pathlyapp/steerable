@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.22](https://github.com/pathlyapp/steerable/compare/v0.14.21...v0.14.22) - 2026-12-07
+
+### Fixed
+
+- **shell:** Propagate terminal failure kinds.
+
 ## [0.14.21](https://github.com/pathlyapp/steerable/compare/v0.14.20...v0.14.21) - 2026-12-07
 
 ### Changed
