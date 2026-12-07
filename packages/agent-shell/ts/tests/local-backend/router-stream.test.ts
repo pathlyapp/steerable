@@ -570,6 +570,34 @@ describe('流式回合 SSE 序列', () => {
 // ---------------------------------------------------------------------------
 
 describe('流式回合失败与取消', () => {
+  it('终态 failure.errorKind 进入 error 事件、消息 metadata 和可靠性统计', async () => {
+    const chat = await seedChat();
+    installStream(() => {}, {
+      status: 'failed',
+      reason: 'no tool calls and no final response',
+      failure: { errorKind: 'empty_model_turn' },
+      traceId: 'trace-empty-turn',
+    });
+    const cap = makeEmitCapture();
+    await makeRouter().handleStream(
+      { method: 'POST', path: `/api/v2/chats/${chat.id}/send`, body: { message: '检查项目' } },
+      cap.emit,
+    );
+
+    const error = cap.events().find((chunk) => chunk.event === 'error');
+    expect(error?.data).toMatchObject({
+      failure: { errorKind: 'empty_model_turn' },
+      traceId: 'trace-empty-turn',
+    });
+    const assistant = (await h.store.listMessages(chat.id, 10))[0];
+    expect(JSON.parse(assistant.messageMetadata!)).toMatchObject({
+      failure: { errorKind: 'empty_model_turn' },
+      traceId: 'trace-empty-turn',
+    });
+    const turn = h.store.state.usageEvents.find((event) => event.kind === 'turn');
+    expect(turn).toMatchObject({ outcome: 'failed', failureKind: 'empty_model_turn' });
+  });
+
   it('status=failed 带 reason：补发 error 事件，metadata 记录失败', async () => {
     const chat = await seedChat();
     installStream(() => {}, { status: 'failed', reason: 'HTTP 401 Unauthorized' });

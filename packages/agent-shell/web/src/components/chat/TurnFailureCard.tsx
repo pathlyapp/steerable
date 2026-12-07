@@ -180,6 +180,10 @@ function causeSummary(detail: TurnFailureDetail | undefined, reason: string): st
       return t('The request exceeds the model window.');
     case 'license':
       return t('The system deployment license is expired or invalid.');
+    case 'empty_model_turn':
+      return t('The model produced no tool call and no final answer.');
+    case 'provider_empty_stream':
+      return t('The model service ended the response without usable output.');
     case 'invalid_request':
       return t('The service rejected the request.');
     default:
@@ -201,6 +205,10 @@ function categoryLabel(kind: string | undefined): string {
       return t('Conversation too long');
     case 'license':
       return t('System license');
+    case 'empty_model_turn':
+      return t('Empty model turn');
+    case 'provider_empty_stream':
+      return t('Empty provider response');
     case 'invalid_request':
       return t('Rejected request');
     default:

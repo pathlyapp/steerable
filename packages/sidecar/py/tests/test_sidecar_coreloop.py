@@ -461,6 +461,28 @@ class _RecordingTransport:
         self.events.append((method, payload))
 
 
+@pytest.mark.asyncio
+async def test_done_forwards_structured_empty_turn_failure() -> None:
+    transport = _RecordingTransport()
+    await Sidecar._emit_loop_event(
+        transport,
+        "stream-1",
+        _DoneEvent(
+            {
+                "status": "failed",
+                "reason": "no tool calls and no final response",
+                "failureKind": "empty_model_turn",
+            }
+        ),
+        "trace-1",
+        model="fake",
+    )
+
+    payload = transport.events[0][1]
+    assert payload["ok"] is False
+    assert payload["failure"] == {"errorKind": "empty_model_turn"}
+
+
 _DONE_BASE = {
     "status": "completed",
     "reason": "stop",
@@ -475,6 +497,45 @@ _DONE_BASE = {
 @pytest.mark.asyncio
 async def test_done_folds_the_children_share_into_usage() -> None:
     """A host reading the turn's cost must not have to walk the registry (R5)."""
+    transport = _RecordingTransport()
+
+    await Sidecar._emit_loop_event(
+        transport,
+        "stream-1",
+        _DoneEvent(dict(_DONE_BASE)),
+        "trace-1",
+        model="fake",
+        child_usage=lambda: (
+            [
+                {
+                    "childId": "0.1",
+                    "promptTokens": 500,
+                    "completionTokens": 50,
+                    "totalTokens": 550,
+                },
+                {
+                    "childId": "0.2",
+                    "promptTokens": 300,
+                    "completionTokens": 30,
+                    "totalTokens": 330,
+                },
+            ],
+            0,
+        ),
+    )
+
+    usage = transport.events[0][1]["usage"]
+    assert usage["promptTokens"] == 1000
+    assert usage["totalTokens"] == 1100
+    assert usage["childPromptTokens"] == 800
+    assert usage["childCompletionTokens"] == 80
+    assert usage["childTotalTokens"] == 880
+    assert [child["childId"] for child in usage["children"]] == ["0.1", "0.2"]
+
+
+@pytest.mark.asyncio
+async def test_done_marks_a_partial_bill_when_a_child_reported_nothing() -> None:
+    """Missing spend is named, not silently added as zero."""
     transport = _RecordingTransport()
 
     await Sidecar._emit_loop_event(

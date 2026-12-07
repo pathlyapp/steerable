@@ -128,6 +128,22 @@ export function failurePresentation(
         secondary: [],
         classified: true,
       };
+    case 'empty_model_turn':
+      return {
+        title: t('The model returned no actionable response'),
+        body: t('The model produced no tool call and no final answer. Select Continue to try this turn again.'),
+        primary: { kind: 'retry' },
+        secondary: [],
+        classified: true,
+      };
+    case 'provider_empty_stream':
+      return {
+        title: t('The model service returned an empty response'),
+        body: t('The service ended the response without usable text or a tool call. Select Continue to try again.'),
+        primary: { kind: 'retry' },
+        secondary: [],
+        classified: true,
+      };
     case 'invalid_request':
       return {
         title: t('The model service rejected this request'),

@@ -20,6 +20,8 @@ export type TurnFailureKind =
   | 'invalid_request'
   | 'context_overflow'
   | 'license'
+  | 'empty_model_turn'
+  | 'provider_empty_stream'
   | 'unknown';
 
 /** Every kind, in the order diagnostics list them. */
@@ -31,6 +33,8 @@ export const TURN_FAILURE_KINDS: readonly TurnFailureKind[] = [
   'invalid_request',
   'context_overflow',
   'license',
+  'empty_model_turn',
+  'provider_empty_stream',
   'unknown',
 ];
 

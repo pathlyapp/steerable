@@ -5722,6 +5722,9 @@ export class LocalBackendRouter {
       completionStatus = finalOutcome.status;
       completionReason = finalOutcome.reason ?? '';
       outcomeTraceId = finalOutcome.traceId;
+      if (!failureInfo && finalOutcome.failure) {
+        failureInfo = finalOutcome.failure;
+      }
       autoContinuations = finalContinuations;
       sidecarLost = finalOutcome.sidecarLost === true;
       turnUsage = finalOutcome.usage;
