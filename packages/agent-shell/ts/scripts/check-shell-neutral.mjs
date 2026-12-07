@@ -50,8 +50,8 @@ const FORBIDDEN = [
   'deeppath.cloud',
   'deeppath-agent',
   'DeepPath',
-  'Aroli',
-  'aroli',
+  'A' + 'roli',
+  'a' + 'roli',
   '/Users/',
   'ppt',
 ];
