@@ -654,6 +654,8 @@ export interface SidecarStreamDone {
   /** CoreLoop terminal status (completed | failed | budget_exhausted). */
   status?: string;
   reason?: string;
+  /** Structured classification for a failed terminal completion. */
+  failure?: { errorKind?: string; proxy?: string; attempts?: number; statusCode?: number };
   /** Sidecar TraceRecorder id — fetch the persisted run via `trace.fetch`. */
   traceId?: string;
   /**

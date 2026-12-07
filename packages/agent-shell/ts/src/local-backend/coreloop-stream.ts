@@ -166,6 +166,8 @@ export interface CoreLoopTurnOutcome {
    *  harness_traces so the CoreLoop path leaves the same audit trail as the
    *  TS loop (and dogfood traces can be replayed/diffed). */
   traceId?: string;
+  /** Structured classification for a failed terminal completion. */
+  failure?: TurnFailureInfo;
   /** W6-9: the run's accumulated billable usage (+ costUsd when priced). */
   usage?: {
     promptTokens: number;
@@ -681,6 +683,7 @@ export async function streamCoreLoopTurn(
               done.status ?? (done.cancelled ? 'cancelled' : done.ok ? 'completed' : 'failed'),
             reason: done.reason ?? (done.cancelled ? 'aborted_by_user' : undefined),
             traceId: done.traceId,
+            failure: done.failure,
             usage: done.usage,
             treeUsage: done.treeUsage,
           });

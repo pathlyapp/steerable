@@ -3588,6 +3588,9 @@ class Sidecar:
                 "reason": reason,
                 **({"traceId": trace_id} if trace_id else {}),
             }
+            failure_kind = data.get("failureKind")
+            if status == "failed" and isinstance(failure_kind, str) and failure_kind:
+                done["failure"] = {"errorKind": failure_kind}
             if status == "cancelled":
                 # Same terminal signal the hard-cancel path emits, so hosts
                 # handle cooperative and forced cancellation uniformly.
