@@ -53,6 +53,7 @@ import { useChatTasks } from "@/components/chat/useChatTasks";
 import { useGoalAndLoops } from "@/components/chat/useGoalAndLoops";
 import { GoalLoopStatusBar } from "@/components/chat/GoalLoopStatusBar";
 import { HomeOnboardingCard } from "@/components/chat/HomeOnboardingCard";
+import { HomeFooterSlot } from "@/components/chat/HomeFooterSlot";
 import { LlmOnboardingCard } from "@/components/chat/LlmOnboardingCard";
 import { LocalLlmSettingsModal } from "@/components/LocalLlmSettingsModal";
 import {
@@ -2299,6 +2300,14 @@ function AgentChatView({
             ) : null}
           </>
         }
+        homeFooter={
+          <HomeFooterSlot
+            missing={missingLlmKey}
+            onCapabilitiesChanged={ctx.refreshAgents}
+            onChatsChanged={ctx.refreshChats}
+            onNavigate={navigate}
+          />
+        }
       />
       {canConfigureLlm && (
         <LocalLlmSettingsModal
@@ -2741,6 +2750,12 @@ function EmptyChatGate() {
           } : undefined}
           onDemoSubmit={submitPrompt}
           disabled={isCreating}
+        />
+        <HomeFooterSlot
+          missing={missingLlmKey}
+          onCapabilitiesChanged={ctx.refreshAgents}
+          onChatsChanged={ctx.refreshChats}
+          onNavigate={navigate}
         />
         {isCreating && (
           <p className="text-xs text-agent-muted-foreground">

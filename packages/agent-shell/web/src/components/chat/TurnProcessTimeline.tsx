@@ -14,6 +14,7 @@ import {
   processStatusLabel,
   thinkingFoldLabel,
 } from './process-status';
+import { Markdown } from './Markdown';
 import {
   compactProcessBlocks,
   splitTurnProcess,
@@ -63,7 +64,7 @@ function ReasoningBody({
       <div className="space-y-1">
         {parts.map((part, index) => (
           <div key={index} className="whitespace-pre-wrap break-words">
-            {part}
+            <Markdown inlineParagraph>{part}</Markdown>
           </div>
         ))}
       </div>

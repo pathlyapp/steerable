@@ -148,6 +148,9 @@ export interface LocalChatPanelProps {
   /** Offer native directory selection when the empty chat has no project. */
   onPickStarterFolder?: () => Promise<void>;
 
+  /** Slot rendered at the bottom of the empty-home layout. */
+  homeFooter?: ReactNode;
+
   /** Current chat mode (Agent / Plan). When unset, the toggle is hidden. */
   mode?: ChatMode;
   /** Called when the user switches modes. */
@@ -238,6 +241,7 @@ export function LocalChatPanel({
   execPolicy,
   onExecPolicyChange,
   inputBanner,
+  homeFooter,
   onSteer,
   onFollowUp,
   pendingFollowUps,
@@ -560,6 +564,7 @@ export function LocalChatPanel({
                 onDemoSubmit={handleSubmit}
                 disabled={disabled}
               />
+              {homeFooter}
             </div>
           </div>
         ) : (

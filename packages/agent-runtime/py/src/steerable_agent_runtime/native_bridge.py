@@ -18,7 +18,11 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 from steerable_agent_protocol.generated import ToolCall, ToolResult
-from steerable_agent_runtime.hooks import CompletionAction, CompletionDraft
+from steerable_agent_runtime.hooks import (
+    CompletionAction,
+    CompletionDraft,
+    CompletionEvidence,
+)
 from steerable_agent_runtime.history import ContextManager
 from steerable_agent_runtime.llm import LLMMessage
 from steerable_agent_runtime.llm.errors import LLMError
@@ -354,16 +358,51 @@ async def _exec_tool(loop: CoreLoop, call_json: str) -> str:
     return json.dumps({"ok": True, "result": _result_to_json(result)})
 
 
+def _completion_evidence(raw: dict[str, Any], content: str, had_tool_calls: bool) -> CompletionEvidence:
+    evidence_raw = raw.get("evidence")
+    if not isinstance(evidence_raw, dict):
+        return CompletionEvidence(
+            response_received=bool(content or raw.get("reason") or raw.get("status")),
+            final_text_present=bool(content.strip()),
+            tool_calls_present=had_tool_calls,
+            normalized_tool_calls_present=had_tool_calls,
+            provider_finish_reason=raw.get("provider_finish_reason"),
+        )
+    return CompletionEvidence(
+        response_received=bool(evidence_raw.get("response_received")),
+        final_text_present=bool(evidence_raw.get("final_text_present")),
+        reasoning_present=bool(evidence_raw.get("reasoning_present")),
+        tool_calls_present=bool(evidence_raw.get("tool_calls_present")),
+        raw_tool_calls_present=bool(evidence_raw.get("raw_tool_calls_present")),
+        normalized_tool_calls_present=bool(
+            evidence_raw.get("normalized_tool_calls_present")
+        ),
+        provider_finish_reason=(
+            evidence_raw.get("provider_finish_reason")
+            if isinstance(evidence_raw.get("provider_finish_reason"), str)
+            else None
+        ),
+        transport_interrupted=bool(evidence_raw.get("transport_interrupted")),
+        parse_failed=bool(evidence_raw.get("parse_failed")),
+    )
+
+
 async def _before_completion(loop: CoreLoop, draft_json: str) -> str:
     raw = json.loads(draft_json)
+    content = raw.get("content") or ""
+    had_tool_calls = bool(raw.get("had_tool_calls"))
     draft = CompletionDraft(
         status=raw.get("status") or "",
         reason=raw.get("reason") or "",
-        content=raw.get("content") or "",
+        content=content,
         round_index=int(raw.get("round_index") or 0),
-        had_tool_calls=bool(raw.get("had_tool_calls")),
+        had_tool_calls=had_tool_calls,
         tool_calls_used=int(raw.get("tool_calls_used") or 0),
         tool_successes=int(raw.get("tool_successes") or 0),
+        failure_kind=(
+            raw.get("failure_kind") if isinstance(raw.get("failure_kind"), str) else None
+        ),
+        evidence=_completion_evidence(raw, content, had_tool_calls),
     )
     action: CompletionAction = await loop._hooks.before_completion(draft, loop._run_context)
     return json.dumps(

@@ -410,6 +410,14 @@ _NARRATION_REQUEST_RETRY = "\n".join([
     "happened, even if it is just that the attempts failed.",
 ])
 
+_EMPTY_TURN_RETRY_NOTICE = "\n".join([
+    "本轮没有产生工具调用，也没有生成面向用户的最终答复。",
+    "请立即调用完成任务所需的工具，或者直接说明无法完成的原因。",
+    "不要只输出思考过程，也不要声称尚未执行的操作已经完成。",
+])
+_EMPTY_TURN_FAILURE_KINDS = {"empty_model_turn", "provider_empty_stream"}
+
+
 # Narration rounds per turn. One-shot proved too brittle against stochastic
 # empty completions; more than two just burns tokens on a wedged model.
 _MAX_NARRATIONS = 2
@@ -487,6 +495,7 @@ class AntiHallucinationHooks(NoopHooks):
         self._config = config or AntiHallucinationConfig()
         self._route: DataNeedRoute | None = None
         self._retries = 0
+        self._empty_turn_retries = 0
         self._narrations = 0
         #: The wall a narration round swallowed (first one wins). The loop
         #: reports ``completed`` once the narration round answers, which the
@@ -564,6 +573,29 @@ class AntiHallucinationHooks(NoopHooks):
             return CompletionAction(kind="accept")
 
         content = draft.content.strip()
+
+        failure_kind = draft.failure_kind
+        empty_turn_recovery = (
+            cfg.enable_deferred
+            and cfg.tools_available
+            and not content
+            and not draft.had_tool_calls
+            and draft.tool_calls_used == 0
+            and draft.tool_successes == 0
+            and failure_kind in _EMPTY_TURN_FAILURE_KINDS
+            and self._empty_turn_retries < 2
+            and (
+                detect_execution_intent_in_user_message(cfg.user_question)
+                or self._route == "require_tool"
+            )
+        )
+        if empty_turn_recovery:
+            self._empty_turn_retries += 1
+            return CompletionAction(
+                kind="retry",
+                message=_EMPTY_TURN_RETRY_NOTICE,
+                reason="empty_turn_recovery",
+            )
 
         # Narration: terminal with tool activity but no text. Only when there
         # is something to summarize (a naked no-tool no-content failure gains

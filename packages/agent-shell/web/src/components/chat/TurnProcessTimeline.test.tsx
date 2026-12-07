@@ -68,6 +68,22 @@ describe('TurnProcessTimeline', () => {
     ]);
   });
 
+  it('renders Markdown emphasis in visible reasoning text', () => {
+    const { container } = render(
+      <TurnProcessTimeline
+        blocks={[{ type: 'reasoning', content: '**重点**' }]}
+        isStreaming
+        thinkingDisplay="full"
+        renderTools={() => null}
+        renderIntermediateText={(block) => <div>{block.content}</div>}
+        renderAnswer={(block) => <div>{block.content}</div>}
+      />,
+    );
+
+    expect(container.querySelector('[data-testid="turn-thinking"] strong')?.textContent).toBe('重点');
+    expect(container.querySelector('[data-testid="turn-thinking"]')?.textContent).not.toContain('**');
+  });
+
   it('aligns turn-history-fold and turn-thinking buttons on the same horizontal grid', () => {
     const blocks: Array<ProcessTimelineBlock<CustomTool>> = [
       { type: 'tools', actions: [{ id: '1', name: 'web_fetch' }] },

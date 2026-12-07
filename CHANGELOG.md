@@ -4,6 +4,25 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.21](https://github.com/pathlyapp/steerable/compare/v0.14.20...v0.14.21) - 2026-12-07
+
+### Changed
+
+- **engine:** Adopt rust-v1.0.16 artifacts.
+
+## [0.14.20](https://github.com/pathlyapp/steerable/compare/v0.14.19...v0.14.20) - 2026-12-07
+
+### Added
+
+- **runtime:** Retry empty model turns with execution intent.
+- **shell:** Home footer prompt slot for pack onboarding.
+
+## [0.14.19](https://github.com/pathlyapp/steerable/compare/v0.14.18...v0.14.19) - 2026-12-06
+
+### Added
+
+- **shell:** Redesign plugin settings workbench.
+
 ## [0.14.18](https://github.com/pathlyapp/steerable/compare/v0.14.17...v0.14.18) - 2026-12-05
 
 ### Added
