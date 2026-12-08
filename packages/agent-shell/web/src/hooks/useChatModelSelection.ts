@@ -10,6 +10,10 @@ function storageKey(chatId: string) {
   return `steerable.chatModel.${chatId}`;
 }
 
+function effortStorageKey(chatId: string) {
+  return `steerable.chatEffort.${chatId}`;
+}
+
 function readSelection(chatId?: string): ChatModelSelection | null {
   if (!chatId) return null;
   try {
@@ -17,6 +21,16 @@ function readSelection(chatId?: string): ChatModelSelection | null {
     return typeof saved?.connectionId === 'string' && typeof saved?.model === 'string'
       ? { connectionId: saved.connectionId, model: saved.model }
       : null;
+  } catch {
+    return null;
+  }
+}
+
+function readEffort(chatId?: string): string | null {
+  if (!chatId) return null;
+  try {
+    const saved = sessionStorage.getItem(effortStorageKey(chatId));
+    return typeof saved === 'string' && saved.trim() ? saved.trim() : null;
   } catch {
     return null;
   }
@@ -31,20 +45,36 @@ export function writeChatModelSelection(chatId: string, value: ChatModelSelectio
   }
 }
 
+export function writeChatModelEffort(chatId: string, value: string | null) {
+  try {
+    if (value) sessionStorage.setItem(effortStorageKey(chatId), value);
+    else sessionStorage.removeItem(effortStorageKey(chatId));
+  } catch {
+    // The current view still keeps its selection if browser storage is unavailable.
+  }
+}
+
 /** Owns the current chat's override; a successful settings read invalidates removed or disabled connections. */
 export function useChatModelSelection(enabled: boolean, chatId?: string) {
   const [selection, setSelection] = useState(() => enabled ? readSelection(chatId) : null);
   const [document, setDocument] = useState<LlmSettingsDocument | null>(null);
-  const [effort, setEffort] = useState<string | null>(null);
+  const [effort, setEffortState] = useState<string | null>(() => enabled ? readEffort(chatId) : null);
   const select = useCallback((next: ChatModelSelection | null) => {
-    if (chatId) writeChatModelSelection(chatId, next);
+    if (chatId) {
+      writeChatModelSelection(chatId, next);
+      writeChatModelEffort(chatId, null);
+    }
     setSelection(next);
-    setEffort(null);
+    setEffortState(null);
+  }, [chatId]);
+  const setEffort = useCallback((next: string | null) => {
+    if (chatId) writeChatModelEffort(chatId, next);
+    setEffortState(next);
   }, [chatId]);
 
   useEffect(() => {
     setSelection(enabled ? readSelection(chatId) : null);
-    setEffort(null);
+    setEffortState(enabled ? readEffort(chatId) : null);
   }, [chatId, enabled]);
 
   useEffect(() => {

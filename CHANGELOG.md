@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.26](https://github.com/pathlyapp/steerable/compare/v0.14.25...v0.14.26) - 2026-12-08
+
+### Added
+
+- **shell-web:** Show model details and thinking effort in the picker.
+
 ## [0.14.25](https://github.com/pathlyapp/steerable/compare/v0.14.24...v0.14.25) - 2026-12-08
 
 ### Fixed
