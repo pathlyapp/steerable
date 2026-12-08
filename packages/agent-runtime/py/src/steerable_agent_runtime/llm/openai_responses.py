@@ -90,6 +90,9 @@ class OpenAIResponsesProvider:
     #: a level the model cannot honor fails the request instead of being
     #: silently dropped (EVALS 2.5.22).
     reasoning_effort: str | None = None
+    #: Allow forwarding a recognized effort level for uncatalogued gateway
+    #: models whose capabilities are unknown to the static catalog.
+    allow_unknown_reasoning_effort: bool = False
     #: Optional stable session key for provider prompt-cache routing.
     prompt_cache_key: str | None = None
 
@@ -329,6 +332,7 @@ class OpenAIResponsesProvider:
                     provider=self.name,
                     base_url=self.base_url,
                     strict=True,
+                    allow_unknown=self.allow_unknown_reasoning_effort,
                 )
             except ReasoningEffortUnsupported as exc:
                 raise LLMError(

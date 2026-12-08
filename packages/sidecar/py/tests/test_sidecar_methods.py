@@ -406,6 +406,22 @@ def test_factory_validates_reasoning_effort_strict() -> None:
                 "reasoningEffort": "low",
             }
         )
+    # An uncatalogued gateway model (e.g. newly released kimi/k3.1-pro) accepts
+    # recognized levels and forwards reasoning_effort to the gateway.
+    uncatalogued = default_llm_provider_factory(
+        {
+            "provider": "openai",
+            "model": "kimi/k3.1-pro",
+            "baseUrl": "http://x/v1",
+            "reasoningEffort": "high",
+        }
+    )
+    inner = getattr(uncatalogued, "inner", uncatalogued)
+    inner = getattr(inner, "inner", inner)
+    body = inner._build_body(
+        messages=[], tools=None, temperature=None, max_tokens=None, stream=True, extra={}
+    )
+    assert body["reasoning_effort"] == "high"
 
 
 async def test_harness_describe_serves_registry_and_default(

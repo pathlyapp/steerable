@@ -67,6 +67,9 @@ class ModelInfo:
     modalities: frozenset[str]
     tool_format: str
     reasoning_levels: frozenset[str]
+    #: False when neither the catalog nor a verified entry knows the model's
+    #: reasoning capabilities (fallback default or uncatalogued gateway row).
+    capabilities_known: bool = True
 
     @property
     def supports_tools(self) -> bool:
@@ -117,7 +120,14 @@ MODEL_INFOS: tuple[ModelInfo, ...] = (
 
 #: Conservative default for unknown models: text-only, OpenAI tool format, no
 #: reasoning knob, the fallback window.
-_DEFAULT_INFO = ModelInfo("", DEFAULT_CONTEXT_WINDOW, frozenset({"text"}), TOOL_FORMAT_OPENAI, frozenset())
+_DEFAULT_INFO = ModelInfo(
+    "",
+    DEFAULT_CONTEXT_WINDOW,
+    frozenset({"text"}),
+    TOOL_FORMAT_OPENAI,
+    frozenset(),
+    capabilities_known=False,
+)
 
 #: Runtime-registered overrides, consulted before the built-in table.
 _custom_infos: list[ModelInfo] = []
@@ -418,6 +428,7 @@ def clamp_reasoning_effort(
     provider: str | None = None,
     base_url: str | None = None,
     strict: bool = False,
+    allow_unknown: bool = False,
 ) -> str | None:
     """Clamp a requested reasoning effort to a level ``model`` supports.
 
@@ -432,7 +443,10 @@ def clamp_reasoning_effort(
     request-path default — an explicit request that cannot be honored raises
     ``ReasoningEffortUnsupported`` instead of returning ``None`` and sending
     nothing: unknown model, no reasoning knob, unsupported level, and
-    unrecognized level all fail loud.
+    unrecognized level all fail loud. When ``allow_unknown=True`` is paired
+    with ``strict=True`` (explicit user selection on an uncatalogued gateway
+    model), recognized levels pass through when ``capabilities_known`` is
+    ``False``, while known models and unrecognized typos still fail loud.
     """
     requested = (effort or "").strip().lower()
     if not requested:
@@ -440,12 +454,14 @@ def clamp_reasoning_effort(
     info = resolve_model_info(model, provider=provider, base_url=base_url)
     levels = info.reasoning_levels
     if strict:
-        if not info.pattern:
+        if requested not in REASONING_EFFORT_ORDER:
+            raise ReasoningEffortUnsupported(model, requested, levels, "unknown_level")
+        if not info.capabilities_known or not info.pattern:
+            if allow_unknown:
+                return requested
             raise ReasoningEffortUnsupported(model, requested, (), "unknown_model")
         if not levels:
             raise ReasoningEffortUnsupported(model, requested, (), "no_reasoning_knob")
-        if requested not in REASONING_EFFORT_ORDER:
-            raise ReasoningEffortUnsupported(model, requested, levels, "unknown_level")
         if requested not in levels:
             raise ReasoningEffortUnsupported(
                 model, requested, levels, "level_not_supported"

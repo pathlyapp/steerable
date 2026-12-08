@@ -208,4 +208,121 @@ describe('ModelPicker', () => {
     expect(onOpenSettings).not.toHaveBeenCalled();
     expect(screen.queryByRole('menu')).toBeNull();
   });
+
+  it('shows a WorkBuddy-style detail card on hover and lets users set thinking effort on uncatalogued models', async () => {
+    getLlmModels.mockResolvedValue({
+      models: [
+        {
+          id: 'kimi/k3.1-pro',
+          name: 'K3.1 Pro',
+          window: 1_048_576,
+          modalities: ['text'],
+          reasoningLevels: [],
+          pricing: { promptPerMtok: 2, completionPerMtok: 10 },
+          joinedFrom: null,
+          capabilities: 'unknown',
+        },
+        {
+          id: 'deepseek-chat',
+          name: 'DeepSeek Chat',
+          window: 131_072,
+          modalities: ['text'],
+          reasoningLevels: [],
+          pricing: null,
+          joinedFrom: 'deepseek/deepseek-chat',
+          capabilities: 'known',
+        },
+      ],
+      catalogStatus: 'live',
+      current: { model: null, reasoningEffort: null },
+    });
+    getLlmSettings.mockResolvedValue({ provider: 'openai-compat', model: 'kimi/k3.1-pro' });
+
+    const { props, rerender } = renderPicker();
+    const trigger = await screen.findByText('kimi/k3.1-pro');
+    fireEvent.click(trigger);
+
+    const card = await screen.findByTestId('model-detail-card');
+    expect(card.textContent).toContain('K3.1 Pro');
+    expect(card.textContent).toContain('1M');
+    expect(card.textContent).toContain('$2 / $10 / M');
+    expect(card.textContent).toContain('Thinking effort');
+
+    // Expand thinking effort inside the detail card and pick "high".
+    fireEvent.click(screen.getByTestId('model-detail-effort-trigger'));
+    fireEvent.click(screen.getByTestId('model-detail-effort-high'));
+
+    // Already on default model kimi/k3.1-pro -> sets effort without forcing a chat-level model override.
+    expect(props.onSelectModel).not.toHaveBeenCalled();
+    expect(props.onSelectEffort).toHaveBeenCalledWith('high');
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    // Once effort is set on an uncatalogued model, the quick effort trigger surfaces it.
+    rerender(
+      <ModelPicker
+        model={null}
+        reasoningEffort="high"
+        onSelectModel={props.onSelectModel}
+        onSelectEffort={props.onSelectEffort}
+      />,
+    );
+    expect(screen.getByTestId('reasoning-effort-picker').textContent).toContain('high');
+
+    // Hovering a known non-reasoning model shows "Not supported" instead of an effort toggle.
+    fireEvent.click(screen.getByTestId('model-picker'));
+    fireEvent.mouseEnter(screen.getByText('deepseek-chat'));
+    expect(screen.getByTestId('model-detail-card').textContent).toContain('Not supported');
+    expect(screen.queryByTestId('model-detail-effort-trigger')).toBeNull();
+  });
+
+  it('switches both model and thinking effort when picking effort from another hovered model card', async () => {
+    getLlmSettingsDocument.mockResolvedValue({
+      defaultConnectionId: 'gw',
+      connections: [
+        { id: 'gw', enabled: true, label: 'Gateway', model: 'kimi/k3.1-pro' },
+      ],
+    });
+    getLlmModels.mockResolvedValue({
+      models: [
+        {
+          id: 'kimi/k3.1-pro',
+          name: 'K3.1 Pro',
+          window: 1_048_576,
+          modalities: ['text'],
+          reasoningLevels: [],
+          pricing: null,
+          joinedFrom: null,
+          capabilities: 'unknown',
+        },
+        {
+          id: 'z-ai/glm-5.3-flash',
+          name: 'GLM 5.3 Flash',
+          window: 131_072,
+          modalities: ['text'],
+          reasoningLevels: ['low', 'high', 'max'],
+          pricing: null,
+          joinedFrom: 'z-ai/glm-5.3-flash',
+          capabilities: 'known',
+        },
+      ],
+      catalogStatus: 'live',
+      current: { model: null, reasoningEffort: null },
+    });
+
+    const onSelectConnectionModel = vi.fn();
+    const { props } = renderPicker({ onSelectConnectionModel });
+    fireEvent.click(await screen.findByText('kimi/k3.1-pro'));
+
+    fireEvent.mouseEnter(screen.getByText('z-ai/glm-5.3-flash'));
+    fireEvent.click(screen.getByTestId('model-detail-effort-trigger'));
+    fireEvent.click(screen.getByTestId('model-detail-effort-max'));
+
+    expect(props.onSelectModel).toHaveBeenCalledWith('z-ai/glm-5.3-flash');
+    expect(onSelectConnectionModel).toHaveBeenCalledWith({
+      connectionId: 'gw',
+      model: 'z-ai/glm-5.3-flash',
+    });
+    expect(props.onSelectEffort).toHaveBeenCalledWith('max');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
 });

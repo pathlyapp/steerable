@@ -397,3 +397,31 @@ def test_clamp_non_strict_behavior_unchanged() -> None:
     assert clamp_reasoning_effort("totally-unknown-model", "low") is None
     assert clamp_reasoning_effort("deepseek-reasoner", "max") == "high"
     assert clamp_reasoning_effort("deepseek-reasoner", None, strict=True) is None
+
+
+def test_clamp_strict_allow_unknown_forwards_uncatalogued_models() -> None:
+    from steerable_agent_runtime import ReasoningEffortUnsupported
+
+    assert (
+        clamp_reasoning_effort(
+            "kimi/k3.1-pro", "high", strict=True, allow_unknown=True
+        )
+        == "high"
+    )
+    # Typos still fail loud even with allow_unknown=True.
+    with pytest.raises(ReasoningEffortUnsupported) as bad_level:
+        clamp_reasoning_effort(
+            "kimi/k3.1-pro", "ultra", strict=True, allow_unknown=True
+        )
+    assert bad_level.value.reason == "unknown_level"
+    # Known models without a reasoning knob or unsupported levels still fail loud.
+    with pytest.raises(ReasoningEffortUnsupported) as no_knob:
+        clamp_reasoning_effort(
+            "deepseek-chat", "low", strict=True, allow_unknown=True
+        )
+    assert no_knob.value.reason == "no_reasoning_knob"
+    with pytest.raises(ReasoningEffortUnsupported) as unsupported:
+        clamp_reasoning_effort(
+            "deepseek-reasoner", "max", strict=True, allow_unknown=True
+        )
+    assert unsupported.value.reason == "level_not_supported"

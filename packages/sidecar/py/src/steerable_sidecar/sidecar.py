@@ -2882,6 +2882,8 @@ class Sidecar:
                     overridden["model"] = model
                 if reasoning_effort is not None:
                     overridden["reasoningEffort"] = reasoning_effort
+                    if model is None:
+                        overridden["_strictUnknownReasoningEffort"] = True
                 try:
                     return self._llm_provider_factory(overridden)
                 except ReasoningEffortUnsupported as exc:
@@ -4755,6 +4757,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
     reasoning_effort = params.get("reasoningEffort") or params.get(
         "reasoning_effort"
     )
+    allow_unknown_effort = not bool(params.get("_strictUnknownReasoningEffort"))
     if reasoning_effort:
         from steerable_agent_runtime import clamp_reasoning_effort
 
@@ -4764,6 +4767,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
             provider=provider_kind or None,
             base_url=base_url,
             strict=True,
+            allow_unknown=allow_unknown_effort,
         )
 
     # The host asked this one endpoint to skip the proxy (see
@@ -4828,6 +4832,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
                     reasoning_effort=(
                         str(reasoning_effort) if reasoning_effort else None
                     ),
+                    allow_unknown_reasoning_effort=allow_unknown_effort,
                     prompt_cache_key=prompt_cache_key,
                     force_direct=direct_connection,
                 )
@@ -4867,6 +4872,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
                     reasoning_effort=(
                         str(reasoning_effort) if reasoning_effort else None
                     ),
+                    allow_unknown_reasoning_effort=allow_unknown_effort,
                     prompt_cache_key=prompt_cache_key,
                     force_direct=direct_connection,
                 )

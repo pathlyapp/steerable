@@ -269,6 +269,7 @@ def merge_with_catalog(
                     modalities=modalities,
                     tool_format=TOOL_FORMAT_OPENAI,
                     reasoning_levels=base.reasoning_levels,
+                    capabilities_known=hit is not None or bool(base.reasoning_levels),
                 ),
                 joined_from=hit.key if hit is not None else None,
                 prompt_price_per_mtok=model.prompt_price_per_mtok,
