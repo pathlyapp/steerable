@@ -2751,12 +2751,6 @@ function EmptyChatGate() {
           onDemoSubmit={submitPrompt}
           disabled={isCreating}
         />
-        <HomeFooterSlot
-          missing={missingLlmKey}
-          onCapabilitiesChanged={ctx.refreshAgents}
-          onChatsChanged={ctx.refreshChats}
-          onNavigate={navigate}
-        />
         {isCreating && (
           <p className="text-xs text-agent-muted-foreground">
             {t("Creating chat…")}
@@ -2775,6 +2769,12 @@ function EmptyChatGate() {
           </p>
         )}
       </div>
+      <HomeFooterSlot
+        missing={missingLlmKey}
+        onCapabilitiesChanged={ctx.refreshAgents}
+        onChatsChanged={ctx.refreshChats}
+        onNavigate={navigate}
+      />
       {canConfigureLlm && (
         <LocalLlmSettingsModal
           open={llmModalMode !== "closed"}

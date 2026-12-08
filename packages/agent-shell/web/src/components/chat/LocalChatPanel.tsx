@@ -564,8 +564,8 @@ export function LocalChatPanel({
                 onDemoSubmit={handleSubmit}
                 disabled={disabled}
               />
-              {homeFooter}
             </div>
+            {homeFooter}
           </div>
         ) : (
           <>
