@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.25](https://github.com/pathlyapp/steerable/compare/v0.14.24...v0.14.25) - 2026-12-08
+
+### Fixed
+
+- **shell-web:** Place the home footer below the centered composer.
+
 ## [0.14.24](https://github.com/pathlyapp/steerable/compare/v0.14.23...v0.14.24) - 2026-12-08
 
 ### Changed
