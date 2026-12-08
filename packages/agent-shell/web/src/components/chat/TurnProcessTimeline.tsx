@@ -791,7 +791,8 @@ export function TurnProcessTimeline<TTool = unknown>({
 
   return (
     <div className="space-y-1" data-turn-timeline>
-      {showToggle && (
+      <div data-message-section="process" data-testid="turn-process-section">
+        {showToggle && (
         <button
           type="button"
           onClick={() => {
@@ -860,12 +861,15 @@ export function TurnProcessTimeline<TTool = unknown>({
           {processFooter}
         </div>
       )}
-      {showStreamingHint ? streamingHint : null}
-      {answer.map((block, index) => (
-        <Fragment key={`answer-${index}`}>
-          {renderAnswer(block, index === answer.length - 1, index)}
-        </Fragment>
-      ))}
+        {showStreamingHint ? streamingHint : null}
+      </div>
+      <div data-message-section="answer" data-testid="turn-answer-section">
+        {answer.map((block, index) => (
+          <Fragment key={`answer-${index}`}>
+            {renderAnswer(block, index === answer.length - 1, index)}
+          </Fragment>
+        ))}
+      </div>
     </div>
   );
 }
