@@ -52,6 +52,10 @@ describe('TurnProcessTimeline', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(toggle.textContent).toBe('Worked for 12s');
     expect(screen.getByTestId('custom-answer').textContent).toBe('最终缴费流程如下。');
+    expect(screen.getByTestId('turn-process-section').querySelector('[data-testid="custom-intermediate"]')).toBeNull();
+    expect(screen.getByTestId('turn-answer-section').querySelector('[data-testid="custom-answer"]')?.textContent).toBe(
+      '最终缴费流程如下。',
+    );
 
     fireEvent.click(toggle);
     expect(screen.queryByTestId('turn-thinking')).toBeNull();
