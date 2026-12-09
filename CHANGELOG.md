@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.28](https://github.com/pathlyapp/steerable/compare/v0.14.27...v0.14.28) - 2026-12-09
+
+### Added
+
+- **shell-web:** Show brand logos on provider settings.
+
 ## [0.14.27](https://github.com/pathlyapp/steerable/compare/v0.14.26...v0.14.27) - 2026-12-09
 
 ### Added
