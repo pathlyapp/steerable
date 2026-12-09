@@ -166,6 +166,14 @@ class _BeforeCompletionOnly(NoopHooks):
     async def before_completion(self, draft: Any, ctx: Any) -> Any:
         return await self._inner.before_completion(draft, ctx)
 
+    def wall_status(self) -> str | None:
+        probe = getattr(self._inner, "wall_status", None)
+        return probe() if callable(probe) else None
+
+    def wall_failure_kind(self) -> str | None:
+        probe = getattr(self._inner, "wall_failure_kind", None)
+        return probe() if callable(probe) else None
+
 
 class _PostToolResultOnly(NoopHooks):
     def __init__(self, inner: LoopHooks) -> None:

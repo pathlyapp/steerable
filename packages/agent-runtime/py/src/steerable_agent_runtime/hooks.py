@@ -379,6 +379,10 @@ class NoopHooks:
         """
         return None
 
+    def wall_failure_kind(self) -> str | None:
+        """Failure kind paired with ``wall_status`` when a wrap-up swallowed a failure."""
+        return None
+
 
 class ChainHooks:
     """Compose several hooks into one ``LoopHooks``.
@@ -564,4 +568,14 @@ class ChainHooks:
                 status = probe()
                 if status is not None:
                     return status
+        return None
+
+    def wall_failure_kind(self) -> str | None:
+        """First hook that recorded a wrap-up-swallowed failure kind wins."""
+        for hook in self._hooks:
+            probe = getattr(hook, "wall_failure_kind", None)
+            if callable(probe):
+                kind = probe()
+                if kind is not None:
+                    return kind
         return None

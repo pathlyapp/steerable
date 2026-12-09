@@ -136,6 +136,7 @@ def empty_draft(
     *,
     failure_kind: str = "empty_model_turn",
     reasoning_present: bool = True,
+    tool_calls_used: int = 0,
     tool_successes: int = 0,
 ) -> CompletionDraft:
     return CompletionDraft(
@@ -144,7 +145,7 @@ def empty_draft(
         content="",
         round_index=0,
         had_tool_calls=False,
-        tool_calls_used=0,
+        tool_calls_used=tool_calls_used,
         tool_successes=tool_successes,
         failure_kind=failure_kind,
         evidence=CompletionEvidence(
@@ -677,10 +678,9 @@ async def test_narration_second_chance_on_empty_wrap_up() -> None:
     turn; a second empty wrap-up settles failed (bounded, no loop)."""
     provider = make_provider(
         [
+            # tool fails and trips breaker → enters narration wrap-up #1
             {"content": "", "tool_calls": [tc("get_data", call_id="c1")]},
-            # terminal round after the tool failure: empty (triggers narrate #1)
-            {"content": ""},
-            # first narration wrap-up: empty again (model glitched)
+            # first narration wrap-up: empty (model glitched)
             {"content": ""},
             # second narration wrap-up: answers
             {"content": "工具失败了，没能拿到数据。"},
@@ -694,7 +694,12 @@ async def test_narration_second_chance_on_empty_wrap_up() -> None:
         raise RuntimeError("db down")
 
     hooks = AntiHallucinationHooks(provider, AntiHallucinationConfig())
-    loop = CoreLoop(provider, RouterToolExecutor(router), hooks=hooks)
+    loop = CoreLoop(
+        provider,
+        RouterToolExecutor(router),
+        LoopConfig(max_tool_errors=1),
+        hooks=hooks,
+    )
     events = await collect(loop.run([LLMMessage.text_of("user", "取数")], tools=TOOLS))
 
     final = final_completion(events)
@@ -714,7 +719,6 @@ async def test_narration_bounded_when_wrap_ups_stay_empty() -> None:
             {"content": "", "tool_calls": [tc("get_data", call_id="c1")]},
             {"content": ""},
             {"content": ""},
-            {"content": ""},
         ]
     )
 
@@ -725,7 +729,12 @@ async def test_narration_bounded_when_wrap_ups_stay_empty() -> None:
         raise RuntimeError("db down")
 
     hooks = AntiHallucinationHooks(provider, AntiHallucinationConfig())
-    loop = CoreLoop(provider, RouterToolExecutor(router), hooks=hooks)
+    loop = CoreLoop(
+        provider,
+        RouterToolExecutor(router),
+        LoopConfig(max_tool_errors=1),
+        hooks=hooks,
+    )
     events = await collect(loop.run([LLMMessage.text_of("user", "取数")], tools=TOOLS))
 
     final = final_completion(events)
@@ -797,15 +806,112 @@ async def test_empty_turn_does_not_retry_authentication_failure() -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_turn_after_successful_tool_does_not_repeat_work() -> None:
+async def test_empty_turn_after_successful_tool_retries_without_repeating_work() -> None:
+    """Mid-task empty turn must retry with tools still enabled instead of
+    immediately narrating, and must not re-run already-succeeded tools."""
+    from steerable_agent_runtime.hooks import ChainHooks
+
+    calls: list[str] = []
+    router = ToolRouter()
+
+    @tool(router=router, name="get_data", description="fetch", mode="read")
+    async def get_data(source: str = "default") -> dict[str, Any]:
+        calls.append(f"get_data:{source}")
+        return {"value": 42}
+
+    @tool(router=router, name="write_report", description="write", mode="write")
+    async def write_report(title: str = "report") -> dict[str, Any]:
+        calls.append(f"write_report:{title}")
+        return {"written": True}
+
+    tools = [
+        *TOOLS,
+        {
+            "type": "function",
+            "function": {
+                "name": "write_report",
+                "description": "write",
+                "parameters": {"type": "object", "properties": {"title": {"type": "string"}}},
+            },
+        },
+    ]
+    provider = make_provider(
+        [
+            {"content": "", "tool_calls": [tc("get_data", {"source": "a"}, "c1")]},
+            # Mid-task empty turn (like round 4 after 6 successful tools)
+            {"content": ""},
+            # After empty_turn_recovery retry, tools stay enabled so work continues
+            {"content": "", "tool_calls": [tc("write_report", {"title": "ppt"}, "c2")]},
+            {"content": "报告已生成。"},
+        ]
+    )
+    # Match production defaults: enable_routing=False and a short user reply
+    # that does not contain keyword-regex triggers.
     hooks = AntiHallucinationHooks(
-        make_provider([]),
-        AntiHallucinationConfig(user_question="执行这个命令"),
+        provider,
+        AntiHallucinationConfig(user_question="按照方案开始实施", enable_routing=False),
+    )
+    chain = ChainHooks(hooks)
+    loop = CoreLoop(provider, RouterToolExecutor(router), hooks=chain)
+    events = await collect(
+        loop.run([LLMMessage.text_of("user", "按照方案开始实施")], tools=tools)
     )
 
-    action = await hooks.before_completion(empty_draft(tool_successes=1), None)
+    assert final_completion(events)["status"] == "completed"
+    assert calls == ["get_data:a", "write_report:ppt"]
+    retries = [
+        e for e in events
+        if e.kind == "hook_action" and e.data.get("reason") == "empty_turn_recovery"
+    ]
+    narrations = [
+        e for e in events
+        if e.kind == "hook_action" and e.data.get("action") == "narrate"
+    ]
+    assert len(retries) == 1
+    assert len(narrations) == 0
+    assert chain.wall_status() is None
+    assert chain.wall_failure_kind() is None
 
-    assert action.kind == "accept"
+
+@pytest.mark.asyncio
+async def test_mid_task_empty_turn_exhausts_retries_then_narrates_with_failure_kind() -> None:
+    """When mid-task empty-turn retries are exhausted, narration summarizes
+    progress and records BOTH wall_status and wall_failure_kind."""
+    from steerable_agent_runtime.hooks import ChainHooks
+
+    provider = make_provider(
+        [
+            {"content": "", "tool_calls": [tc("get_data", {"source": "a"}, "c1")]},
+            # Initial empty turn + 2 empty_turn_recovery retries still empty
+            {"content": ""},
+            {"content": ""},
+            {"content": ""},
+            # Narration wrap-up summarizes what happened
+            {"content": "已完成前期检查，尚未生成最终文件。"},
+        ]
+    )
+    hooks = AntiHallucinationHooks(
+        provider,
+        AntiHallucinationConfig(user_question="按照方案开始实施", enable_routing=False),
+    )
+    chain = ChainHooks(hooks)
+    loop = CoreLoop(provider, RouterToolExecutor(make_router_with_tool()), hooks=chain)
+    events = await collect(
+        loop.run([LLMMessage.text_of("user", "按照方案开始实施")], tools=TOOLS)
+    )
+
+    retries = [
+        e for e in events
+        if e.kind == "hook_action" and e.data.get("reason") == "empty_turn_recovery"
+    ]
+    narrations = [
+        e for e in events
+        if e.kind == "hook_action" and e.data.get("action") == "narrate"
+    ]
+    assert len(retries) == 2
+    assert len(narrations) == 1
+    assert chain.wall_status() == "failed"
+    assert chain.wall_failure_kind() == "empty_model_turn"
 
 
 @pytest.mark.asyncio

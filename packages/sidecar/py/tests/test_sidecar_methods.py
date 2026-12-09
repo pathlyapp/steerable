@@ -826,13 +826,54 @@ async def test_executing_completion_forwards_round_end_notice() -> None:
 
 
 class _WallHooks:
-    """Minimal stand-in for AntiHallucinationHooks.wall_status."""
+    """Minimal stand-in for AntiHallucinationHooks.wall_status / wall_failure_kind."""
 
-    def __init__(self, status: str | None) -> None:
+    def __init__(self, status: str | None, failure_kind: str | None = None) -> None:
         self._status = status
+        self._failure_kind = failure_kind
 
     def wall_status(self) -> str | None:
         return self._status
+
+    def wall_failure_kind(self) -> str | None:
+        return self._failure_kind
+
+
+@pytest.mark.asyncio
+async def test_terminal_keeps_wall_failure_kind_when_narration_swallowed_it() -> None:
+    """Narration round produces text with failureKind=None, so sidecar must
+    restore wall_failure_kind alongside wall_status to avoid unknown cards."""
+    from steerable_agent_runtime.loop import LoopEvent
+    from steerable_sidecar.sidecar import Sidecar as SidecarCls
+
+    class Capture:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict]] = []
+
+        async def emit_notification(self, method: str, params: dict | None = None) -> None:
+            self.events.append((method, params or {}))
+
+    transport = Capture()
+    await SidecarCls._emit_loop_event(
+        transport,  # type: ignore[arg-type]
+        "s1",
+        LoopEvent(
+            "completion",
+            {
+                "status": "completed",
+                "reason": "assistant produced final response with no pending tools",
+                "failureKind": None,
+            },
+        ),
+        hooks=_WallHooks("failed", failure_kind="empty_model_turn"),
+    )
+
+    method, done = transport.events[-1]
+    assert method == "stream.done"
+    assert done["status"] == "failed"
+    assert done["ok"] is False
+    assert done["failure"] == {"errorKind": "empty_model_turn"}
+    assert "wall=failed" in done["reason"]
 
 
 @pytest.mark.asyncio

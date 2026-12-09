@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.29](https://github.com/pathlyapp/steerable/compare/v0.14.28...v0.14.29) - 2026-12-09
+
+### Fixed
+
+- **runtime:** Continue after an empty mid-task turn.
+
 ## [0.14.28](https://github.com/pathlyapp/steerable/compare/v0.14.27...v0.14.28) - 2026-12-09
 
 ### Added

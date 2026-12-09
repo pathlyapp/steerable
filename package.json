@@ -1,6 +1,6 @@
 {
   "name": "@steerable/monorepo",
-  "version": "0.14.28",
+  "version": "0.14.29",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.23.0",
