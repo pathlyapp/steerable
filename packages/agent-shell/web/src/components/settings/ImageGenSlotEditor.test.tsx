@@ -4,6 +4,7 @@ import type { LlmSettingsDocument } from '@/lib/local-api';
 import { FALLBACK_VENDORS, mergeVendorOptions } from './llm-vendors';
 import { LlmConnectionList } from './LlmConnectionList';
 import { ImageGenSlotEditor } from './ImageGenSlotEditor';
+import { ProviderLogo } from './ProviderLogo';
 import {
   connectionRoleLabels,
   findClientCapabilityReferences,
@@ -211,5 +212,21 @@ describe('Phase 30 Plan A — LlmConnectionList & capability slots', () => {
     const cleaned = removeConnectionWithClientCleanup(doc, 'conn_img');
     expect(cleaned.connections.map((c) => c.id)).toEqual(['conn_chat']);
     expect(cleaned.capabilities?.imageGen).toBeUndefined();
+  });
+
+  it('renders real SVG brand logos for featured providers and monogram fallback for unknown vendors', () => {
+    render(
+      <div>
+        <ProviderLogo vendorId="deepseek" label="DeepSeek" />
+        <ProviderLogo vendorId="openai" label="OpenAI" />
+        <ProviderLogo vendorId="ollama" label="Ollama" />
+        <ProviderLogo vendorId="my-private-gateway" label="Magpie" />
+      </div>,
+    );
+
+    expect(screen.getByTestId('provider-logo-deepseek').querySelector('svg')).toBeTruthy();
+    expect(screen.getByTestId('provider-logo-openai').querySelector('svg')).toBeTruthy();
+    expect(screen.getByTestId('provider-logo-ollama').querySelector('svg')).toBeTruthy();
+    expect(screen.getByTestId('provider-logo-my-private-gateway').textContent).toBe('M');
   });
 });

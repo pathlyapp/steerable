@@ -17,6 +17,7 @@ import type { VendorOption } from './llm-vendors';
 import { ModelCatalogStatusCard } from './ModelCatalogStatusCard';
 import { CAPABILITY_SLOT_REGISTRY, connectionRoleLabels } from './capability-slots';
 import { ImageGenSlotEditor } from './ImageGenSlotEditor';
+import { ProviderLogo } from './ProviderLogo';
 
 export const KEEP_AVAILABLE = 'Keep at least one connection available in chat.';
 
@@ -262,8 +263,13 @@ export function LlmConnectionList({
                   type="button"
                   data-testid="llm-connection-row"
                   onClick={() => onNavigate(connection.id)}
-                  className="flex w-full items-center justify-between gap-2 p-2.5 text-left"
+                  className="flex w-full items-center justify-between gap-2.5 p-2.5 text-left"
                 >
+                  <ProviderLogo
+                    vendorId={connection.vendorId || connection.provider}
+                    label={vendorName(connection, vendors)}
+                    size={18}
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-xs font-medium text-agent-foreground">
