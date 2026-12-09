@@ -415,6 +415,11 @@ _EMPTY_TURN_RETRY_NOTICE = "\n".join([
     "请立即调用完成任务所需的工具，或者直接说明无法完成的原因。",
     "不要只输出思考过程，也不要声称尚未执行的操作已经完成。",
 ])
+_EMPTY_TURN_CONTINUE_NOTICE = "\n".join([
+    "本轮没有产生工具调用，也没有生成面向用户的最终答复。",
+    "请基于已获得的工具结果继续执行下一步：调用完成任务所需的下一个工具，或者直接向用户给出最终答复。",
+    "不要重复执行已经成功的工具，不要只输出思考过程，也不要声称尚未执行的操作已经完成。",
+])
 _EMPTY_TURN_FAILURE_KINDS = {"empty_model_turn", "provider_empty_stream"}
 
 
@@ -501,10 +506,18 @@ class AntiHallucinationHooks(NoopHooks):
         #: reports ``completed`` once the narration round answers, which the
         #: host would otherwise read as "the model decided it was done".
         self._wall_status: str | None = None
+        #: Structured failure kind paired with ``_wall_status`` when the wall
+        #: was ``failed`` (e.g. ``empty_model_turn``). Preserved so the host
+        #: does not lose the classification after a narration wrap-up.
+        self._wall_failure_kind: str | None = None
 
     def wall_status(self) -> str | None:
         """Pre-wrap-up terminal status, for the host's completion mapping."""
         return self._wall_status
+
+    def wall_failure_kind(self) -> str | None:
+        """Pre-wrap-up failure kind, for the host's failure card classification."""
+        return self._wall_failure_kind
 
     # -- pre_step: data-need routing → tool_choice on the first round ------
 
@@ -575,25 +588,34 @@ class AntiHallucinationHooks(NoopHooks):
         content = draft.content.strip()
 
         failure_kind = draft.failure_kind
-        empty_turn_recovery = (
-            cfg.enable_deferred
-            and cfg.tools_available
-            and not content
-            and not draft.had_tool_calls
-            and draft.tool_calls_used == 0
+        mid_task_execution = draft.tool_calls_used > 0
+        initial_execution = (
+            draft.tool_calls_used == 0
             and draft.tool_successes == 0
-            and failure_kind in _EMPTY_TURN_FAILURE_KINDS
-            and self._empty_turn_retries < 2
             and (
                 detect_execution_intent_in_user_message(cfg.user_question)
                 or self._route == "require_tool"
             )
         )
+        empty_turn_recovery = (
+            cfg.enable_deferred
+            and cfg.tools_available
+            and self._narrations == 0
+            and not content
+            and not draft.had_tool_calls
+            and failure_kind in _EMPTY_TURN_FAILURE_KINDS
+            and self._empty_turn_retries < 2
+            and (mid_task_execution or initial_execution)
+        )
         if empty_turn_recovery:
             self._empty_turn_retries += 1
             return CompletionAction(
                 kind="retry",
-                message=_EMPTY_TURN_RETRY_NOTICE,
+                message=(
+                    _EMPTY_TURN_CONTINUE_NOTICE
+                    if mid_task_execution
+                    else _EMPTY_TURN_RETRY_NOTICE
+                ),
                 reason="empty_turn_recovery",
             )
 
@@ -611,9 +633,11 @@ class AntiHallucinationHooks(NoopHooks):
             self._narrations += 1
             # Remember the wall the narration is papering over — the loop
             # reports ``completed`` after this round, and the host needs the
-            # original status to know the task did not actually finish.
+            # original status (and failure kind) to know the task did not
+            # actually finish.
             if self._wall_status is None:
                 self._wall_status = draft.status
+                self._wall_failure_kind = draft.failure_kind
             return CompletionAction(
                 kind="narrate",
                 message=(

@@ -3612,8 +3612,10 @@ class Sidecar:
             status = data["status"]
             reason = data["reason"]
             wall_status = _hook_wall_status(hooks)
+            wall_failure_kind: str | None = None
             if status == "completed" and wall_status is not None:
                 status = wall_status
+                wall_failure_kind = _hook_wall_failure_kind(hooks)
                 reason = (
                     f"{reason or 'wrapped up'} [wall={wall_status}; "
                     "narration round answered, task not finished]"
@@ -3625,7 +3627,7 @@ class Sidecar:
                 "reason": reason,
                 **({"traceId": trace_id} if trace_id else {}),
             }
-            failure_kind = data.get("failureKind")
+            failure_kind = data.get("failureKind") or wall_failure_kind
             if status == "failed" and isinstance(failure_kind, str) and failure_kind:
                 done["failure"] = {"errorKind": failure_kind}
             if status == "cancelled":
@@ -4129,6 +4131,20 @@ def _hook_wall_status(hooks: Any | None) -> str | None:
         logger.exception("hook_wall_status_failed")
         return None
     return status if isinstance(status, str) and status else None
+
+
+def _hook_wall_failure_kind(hooks: Any | None) -> str | None:
+    """Pre-wrap-up failure kind paired with ``_hook_wall_status``, or None."""
+
+    probe = getattr(hooks, "wall_failure_kind", None)
+    if not callable(probe):
+        return None
+    try:
+        kind = probe()
+    except Exception:  # noqa: BLE001 — reporting must never break the stream
+        logger.exception("hook_wall_failure_kind_failed")
+        return None
+    return kind if isinstance(kind, str) and kind else None
 
 
 #: ``trace.fetch`` event cap. ~50k events ≈ 12 MB of JSON — comfortably inside
