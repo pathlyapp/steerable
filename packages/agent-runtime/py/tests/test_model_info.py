@@ -77,7 +77,10 @@ def test_catalog_scoped_hit_via_base_url_gateway() -> None:
         provider="openai_compat",
         base_url="https://openrouter.ai/api/v1",
     )
-    assert info.context_window == 1_310_720  # not the legacy 202,752
+    # Catalog hit, not the legacy prefix: upstream now lists this deployment
+    # at 1,048,576 (the 2026-09-09 snapshot said 1,310,720).
+    assert info.pattern == "openrouter/z-ai/glm-5.3-flash"
+    assert info.context_window == 1_048_576
 
 
 def test_legacy_prefix_fallback_is_observable() -> None:

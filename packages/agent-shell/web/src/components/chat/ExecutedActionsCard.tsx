@@ -767,11 +767,16 @@ function resolveActionPresentation(
   const imgPreview = parseImageAction(action);
   if (imgPreview) {
     return {
-      label: imgPreview.isCapture
-        ? t('Captured screenshot')
-        : isRunning
-          ? t('Viewing image')
-          : t('Viewed image'),
+      label:
+        action.tool === 'generate_image'
+          ? isRunning
+            ? t('Generating image…')
+            : t('Generated image')
+          : imgPreview.isCapture
+            ? t('Captured screenshot')
+            : isRunning
+              ? t('Viewing image')
+              : t('Viewed image'),
       lead: <CardLeadIcon icon={LuImage} />,
       summary: imgPreview.displayName,
       tooltip: imgPreview.path ?? imgPreview.displayName,

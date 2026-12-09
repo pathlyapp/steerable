@@ -54,6 +54,10 @@ import {
   executePresentFiles,
 } from './present-files.js';
 import {
+  GENERATE_IMAGE_TOOL_NAME,
+  GENERATE_IMAGE_TOOL_SCHEMA,
+} from './capabilities/index.js';
+import {
   UI_SURFACE_RENDER_SCHEMA,
   UI_SURFACE_RENDER_TOOL_NAME,
   renderAndPersistUiSurface,
@@ -121,6 +125,8 @@ export interface ToolExecContext {
    * toolContext.chatId 透传。缺省（CLI/直接 exec 场景）时任务工具拒绝服务。
    */
   chatId?: string;
+  /** Optional cancellation signal for long-running host tools (e.g. generate_image). */
+  signal?: AbortSignal;
   /**
    * 本轮智能体的工具准入策略（「智能体管理」页配置，router 按本轮生效的
    * 智能体解析后随 toolContext 下发）。分发层按它复检：被拒的工具即使模型
@@ -307,6 +313,25 @@ export class ToolRouter {
   private taskService: TaskService | null = null;
   private worktreeService: WorktreeService | null = null;
   private loopMonitor: Pick<LoopPtyMonitor, 'start' | 'list' | 'stop'> | null = null;
+  private imageGenHost: {
+    isConfigured: () => boolean;
+    execute: (
+      args: Record<string, unknown>,
+      ctx: { projectRoot: string | null; chatId?: string; signal?: AbortSignal },
+    ) => Promise<unknown>;
+  } | null = null;
+
+  setImageGenHost(
+    host: {
+      isConfigured: () => boolean;
+      execute: (
+        args: Record<string, unknown>,
+        ctx: { projectRoot: string | null; chatId?: string; signal?: AbortSignal },
+      ) => Promise<unknown>;
+    } | null,
+  ): void {
+    this.imageGenHost = host;
+  }
 
   setTaskServices(services: { taskService: TaskService; worktreeService: WorktreeService } | null): void {
     this.taskService = services?.taskService ?? null;
@@ -731,6 +756,7 @@ export class ToolRouter {
       // ─── 4.6a/4.6b 跨 turn 后台任务 + git worktree 隔离 ─────────────
       // 服务未接线（CLI/test）时一个 schema 都不出——模型看不到不可用的工具。
       ...this.listTaskAndWorktreeSchemas(),
+      ...this.listImageGenToolSchemas(),
       ...this.listWebToolSchemas(),
       ...this.listRegisteredMcpToolSchemas(),
       ...this.listPluginToolSchemas(),
@@ -760,6 +786,11 @@ export class ToolRouter {
    * tool_search 发现，命中即调。写操作（enable/disable/reload）标
    * destructive，走宿主审批链。
    */
+  private listImageGenToolSchemas(): ToolSchema[] {
+    if (!this.imageGenHost?.isConfigured()) return [];
+    return [GENERATE_IMAGE_TOOL_SCHEMA];
+  }
+
   private listPluginToolSchemas(): ToolSchema[] {
     if (!this.pluginRpc) return [];
     const nameParam = {
@@ -1375,6 +1406,21 @@ export class ToolRouter {
           store: context?.store ?? this.phase9Store ?? undefined,
           chatId: context?.chatId,
           principal: context?.principal,
+        });
+      case GENERATE_IMAGE_TOOL_NAME:
+        if (!this.imageGenHost) {
+          return {
+            success: false,
+            code: 'CAPABILITY_NOT_CONFIGURED',
+            capability: 'image_gen',
+            error:
+              'Image generation model is not configured. Open Settings -> Model services -> Image generation to configure one.',
+          };
+        }
+        return await this.imageGenHost.execute(args, {
+          projectRoot,
+          chatId: context?.chatId,
+          signal: context?.signal,
         });
       case UI_SURFACE_RENDER_TOOL_NAME: {
         const activeStore = context?.store ?? this.phase9Store;

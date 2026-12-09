@@ -830,6 +830,7 @@ export interface GatewayModelEntry {
   name: string | null;
   window: number | null;
   modalities: string[];
+  outputModalities?: string[];
   reasoningLevels: string[];
   pricing: {
     promptPerMtok: number | null;
@@ -865,6 +866,63 @@ export async function getCatalogProviders() {
   });
 }
 
+export interface ModelCatalogSyncResult {
+  outcome: 'updated' | 'not_modified' | 'skipped' | 'failed';
+  reason?: string;
+  modelCount?: number;
+  providerCount?: number;
+  generatedAt?: string;
+  error?: string;
+}
+
+export interface ModelCatalogStatus {
+  source: 'bundled' | 'cache';
+  generatedAt: string | null;
+  modelCount: number | null;
+  providerCount: number | null;
+  overrideCount: number;
+  fallbackReason: string | null;
+  autoUpdate: boolean;
+  autoUpdateLockedByEnv: boolean;
+  sourceUrl: string;
+  customSourceUrl: string | null;
+  ttlHours: number;
+  syncState: 'idle' | 'syncing' | 'error';
+  checkedAt: string | null;
+  updatedAt: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  cacheExists: boolean;
+}
+
+export async function getModelCatalogStatus() {
+  return bridge().localBackend.request<ModelCatalogStatus>({
+    method: 'GET',
+    path: '/api/v2/llm/catalog/status',
+  });
+}
+
+export async function refreshModelCatalog() {
+  return bridge().localBackend.request<{
+    result: ModelCatalogSyncResult;
+    status: ModelCatalogStatus;
+  }>({
+    method: 'POST',
+    path: '/api/v2/llm/catalog/refresh',
+  });
+}
+
+export async function updateModelCatalogSettings(patch: {
+  autoUpdate?: boolean;
+  sourceUrl?: string | null;
+}) {
+  return bridge().localBackend.request<ModelCatalogStatus>({
+    method: 'PATCH',
+    path: '/api/v2/llm/catalog/settings',
+    body: patch,
+  });
+}
+
 /** 聊天输入框 / 设置页的模型目录。设置页可带尚未保存的 draft 凭证。 */
 export async function getLlmModels(draft?: {
   connectionId?: string;
@@ -872,6 +930,7 @@ export async function getLlmModels(draft?: {
   apiKey?: string;
   provider?: LlmProvider;
   refresh?: boolean;
+  capability?: 'chat' | 'image_gen' | 'all';
 }) {
   const query = new URLSearchParams();
   if (draft?.connectionId) query.set('connectionId', draft.connectionId);
@@ -879,6 +938,7 @@ export async function getLlmModels(draft?: {
   if (draft?.apiKey) query.set('apiKey', draft.apiKey);
   if (draft?.provider) query.set('provider', draft.provider);
   if (draft?.refresh) query.set('refresh', '1');
+  if (draft?.capability) query.set('capability', draft.capability);
   const qs = query.toString();
   const suffix = qs ? `?${qs}` : '';
   return bridge().localBackend.request<GatewayModelCatalog>({
@@ -998,9 +1058,85 @@ export interface LlmConnection extends Omit<LlmSettings, 'systemPrompt' | 'execT
   label?: string;
 }
 
+export type CapabilityKind =
+  | 'chat'
+  | 'image_gen'
+  | 'helper'
+  | 'tts'
+  | 'asr'
+  | 'video_gen'
+  | 'embedding';
+
+export type ImageGenProtocol =
+  | 'auto'
+  | 'openai-images'
+  | 'gemini-native'
+  | 'openai-chat-image';
+
+export type ImageGenAspectRatio = 'auto' | '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+export type ImageGenQuality = 'auto' | 'standard' | 'high';
+export type ImageGenOutputFormat = 'png' | 'jpeg' | 'webp';
+
+export interface ImageGenDefaults {
+  aspectRatio?: ImageGenAspectRatio;
+  size?: string;
+  quality?: ImageGenQuality;
+  outputFormat?: ImageGenOutputFormat;
+  count?: number;
+}
+
+export interface ImageGenCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: ImageGenProtocol;
+  defaults?: ImageGenDefaults;
+}
+
+export interface HelperCapabilityBinding {
+  mode: 'follow_chat' | 'custom';
+  connectionId?: string;
+  model?: string;
+}
+
+export interface LlmCapabilitiesConfig {
+  imageGen?: ImageGenCapabilityBinding;
+  helper?: HelperCapabilityBinding;
+  [extra: string]: unknown;
+}
+
+export interface ImageGenTestResult {
+  ok: boolean;
+  protocol: Exclude<ImageGenProtocol, 'auto'>;
+  durationMs: number;
+  width?: number | null;
+  height?: number | null;
+  mimeType?: string;
+  previewDataUrl?: string;
+  revisedPrompt?: string;
+  error?: string;
+}
+
 export interface LlmSettingsDocument extends Pick<LlmSettings, 'systemPrompt' | 'execTimeoutSeconds'> {
+  catalogSync?: { autoUpdate?: boolean; sourceUrl?: string };
   defaultConnectionId: string;
   connections: LlmConnection[];
+  capabilities?: LlmCapabilitiesConfig;
+}
+
+export async function testImageGenCapability(draft: {
+  connectionId?: string;
+  provider?: LlmProvider;
+  baseUrl?: string;
+  apiKey?: string;
+  model: string;
+  protocol?: ImageGenProtocol;
+}) {
+  return bridge().localBackend.request<ImageGenTestResult>({
+    method: 'POST',
+    path: '/api/v2/llm/capabilities/image-gen/test',
+    body: draft,
+  });
 }
 
 const connectionsPath = '/api/v2/local-settings/llm/connections';

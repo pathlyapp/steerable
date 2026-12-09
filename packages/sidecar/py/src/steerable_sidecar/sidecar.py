@@ -424,6 +424,8 @@ class Sidecar:
         register("presets.describe", self._handle_presets_describe)
         register("presets.resolve", self._handle_presets_resolve)
         register("catalog.describe", self._handle_catalog_describe)
+        register("catalog.status", self._handle_catalog_status)
+        register("catalog.reload", self._handle_catalog_reload)
         register("models.list", self._handle_models_list)
         register("harness.describe", self._handle_harness_describe)
         register("agent.chat.stream", self._handle_chat_stream)
@@ -1098,6 +1100,33 @@ class Sidecar:
 
         return {"providers": describe_catalog_providers()}
 
+    async def _handle_catalog_status(
+        self, _params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Return provenance metadata for the active model capability catalog."""
+        from steerable_agent_runtime.model_resolve import get_catalog_provenance
+
+        return get_catalog_provenance().to_dict()
+
+    async def _handle_catalog_reload(
+        self, params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Hot-reload the active model capability catalog from disk."""
+        from steerable_agent_runtime.model_resolve import reload_model_catalog
+
+        params = params or {}
+        cache_path = params.get("cachePath")
+        overrides_path = params.get("overridesPath")
+        provenance = reload_model_catalog(
+            cache_path=str(cache_path) if isinstance(cache_path, str) and cache_path else None,
+            overrides_path=(
+                str(overrides_path)
+                if isinstance(overrides_path, str) and overrides_path
+                else None
+            ),
+        )
+        return provenance.to_dict()
+
     async def _handle_models_list(
         self, params: dict[str, Any] | None
     ) -> dict[str, Any]:
@@ -1125,6 +1154,7 @@ class Sidecar:
         from steerable_agent_runtime.gateway_catalog import (
             GatewayCatalogError,
             fetch_gateway_models,
+            filter_catalog_rows_by_capability,
             merge_with_catalog,
         )
 
@@ -1132,6 +1162,7 @@ class Sidecar:
         base_url = params.get("baseUrl") or os.environ.get("STEERABLE_BASE_URL", "")
         api_key = params.get("apiKey") or os.environ.get("STEERABLE_API_KEY", "")
         provider = params.get("provider")
+        capability = params.get("capability")
         if not base_url:
             raise JsonRpcError(
                 "models.list requires baseUrl (or STEERABLE_BASE_URL)",
@@ -1150,6 +1181,9 @@ class Sidecar:
             return {"models": [], "catalogStatus": "offline", "error": str(exc)}
         rows = merge_with_catalog(listing.entries, base_url=str(base_url))
         register_gateway_models(row.info for row in rows)
+        filtered = filter_catalog_rows_by_capability(
+            rows, str(capability) if isinstance(capability, str) else None
+        )
         return {
             "models": [
                 {
@@ -1157,6 +1191,7 @@ class Sidecar:
                     "name": row.name,
                     "window": row.info.context_window,
                     "modalities": sorted(row.info.modalities),
+                    "outputModalities": sorted(row.info.output_modalities),
                     "reasoningLevels": [
                         level
                         for level in REASONING_EFFORT_ORDER
@@ -1176,7 +1211,7 @@ class Sidecar:
                         "known" if row.joined_from is not None else "unknown"
                     ),
                 }
-                for row in rows
+                for row in filtered
             ],
             "catalogStatus": "stale" if listing.stale else "live",
             "fetchedAt": listing.fetched_at,

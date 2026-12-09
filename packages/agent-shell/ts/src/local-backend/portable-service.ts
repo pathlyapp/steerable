@@ -249,6 +249,7 @@ async function applyLlm(
       systemPrompt: section.systemPrompt,
       execTimeoutSeconds: section.execTimeoutSeconds,
       defaultConnectionId: section.defaultConnectionId,
+      ...(section.capabilities ? { capabilities: section.capabilities } : {}),
       connections,
     }));
     await publishLlm(store, saved);

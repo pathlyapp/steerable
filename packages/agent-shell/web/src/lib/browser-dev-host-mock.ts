@@ -800,6 +800,101 @@ async function request<T>(input: LocalBackendRequestInput): Promise<T> {
     return { providers: DEMO_CATALOG_PROVIDERS } as T;
   }
 
+  if (method === 'GET' && cleanPath === '/api/v2/llm/catalog/status') {
+    return {
+      source: 'bundled',
+      generatedAt: '2026-12-09T03:37:13.000Z',
+      modelCount: 9887,
+      providerCount: 329,
+      overrideCount: 0,
+      fallbackReason: null,
+      autoUpdate: true,
+      autoUpdateLockedByEnv: false,
+      sourceUrl: 'https://models.dev/api.json',
+      customSourceUrl: null,
+      ttlHours: 24,
+      syncState: 'idle',
+      checkedAt: new Date().toISOString(),
+      updatedAt: null,
+      lastAttemptAt: null,
+      lastError: null,
+      cacheExists: false,
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/llm/catalog/refresh') {
+    return {
+      result: { outcome: 'not_modified' },
+      status: {
+        source: 'bundled',
+        generatedAt: '2026-12-09T03:37:13.000Z',
+        modelCount: 9887,
+        providerCount: 329,
+        overrideCount: 0,
+        fallbackReason: null,
+        autoUpdate: true,
+        autoUpdateLockedByEnv: false,
+        sourceUrl: 'https://models.dev/api.json',
+        customSourceUrl: null,
+        ttlHours: 24,
+        syncState: 'idle',
+        checkedAt: new Date().toISOString(),
+        updatedAt: null,
+        lastAttemptAt: new Date().toISOString(),
+        lastError: null,
+        cacheExists: false,
+      },
+    } as T;
+  }
+
+  if (method === 'PATCH' && cleanPath === '/api/v2/llm/catalog/settings') {
+    return {
+      source: 'bundled',
+      generatedAt: '2026-12-09T03:37:13.000Z',
+      modelCount: 9887,
+      providerCount: 329,
+      overrideCount: 0,
+      fallbackReason: null,
+      autoUpdate: true,
+      autoUpdateLockedByEnv: false,
+      sourceUrl: 'https://models.dev/api.json',
+      customSourceUrl: null,
+      ttlHours: 24,
+      syncState: 'idle',
+      checkedAt: new Date().toISOString(),
+      updatedAt: null,
+      lastAttemptAt: null,
+      lastError: null,
+      cacheExists: false,
+    } as T;
+  }
+
+  if (method === 'GET' && cleanPath === '/api/v2/llm/capabilities') {
+    return {
+      descriptors: [
+        { kind: 'chat', label: 'Chat (default)', description: '', supportsTest: false },
+        { kind: 'image_gen', label: 'Image generation', description: '', supportsTest: true },
+        { kind: 'helper', label: 'Helper model', description: '', supportsTest: false },
+      ],
+      defaultConnectionId: 'llmconn_demo',
+      capabilities: {},
+      resolved: { imageGen: null, helper: { mode: 'follow_chat', connectionId: null, model: null } },
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/llm/capabilities/image-gen/test') {
+    return {
+      ok: true,
+      protocol: 'openai-images',
+      durationMs: 420,
+      width: 1024,
+      height: 1024,
+      mimeType: 'image/png',
+      previewDataUrl:
+        'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSIjMjU2M2ViIi8+PC9zdmc+',
+    } as T;
+  }
+
   if (method === 'GET' && cleanPath === '/api/v2/llm/models') {
     return {
       models: DEMO_MODELS,

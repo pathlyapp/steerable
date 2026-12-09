@@ -6,13 +6,17 @@ import {
   EXPIRED_BAKED_API_KEY_SHA256,
   OLLAMA_DEFAULTS,
   OPENAI_COMPAT_DEFAULTS,
+  findCapabilityReferences,
   llmSettingsCarryExpiredBakedKey,
   llmSettingsCarryRetiredDeepSeekModel,
   llmSettingsMatchOllamaDefaults,
   mergeLlmSettings,
   normalizeLlmSettingsDocument,
+  removeConnectionWithCleanup,
   resolveAntiHallucinationPolicy,
   resolveConnectionSettings,
+  resolveHelperBinding,
+  resolveImageGenBinding,
   sanitizeCompatOverrides,
   sanitizeLlmProvider,
   sanitizePresetsChoice,
@@ -424,5 +428,74 @@ describe('resolveAntiHallucinationPolicy & preTurnRouting', () => {
     const resolved = resolveConnectionSettings(doc, 'c1');
     expect(resolved.preTurnRouting).toBe('auto');
     expect(resolved.compat?.supportsPromptCacheKey).toBe(true);
+  });
+
+  it('T-DATA-01: projects legacy helperConnectionId and preserves defaults without capabilities', () => {
+    const doc = normalizeLlmSettingsDocument({
+      defaultConnectionId: 'c1',
+      connections: [
+        { id: 'c1', provider: 'openai-compat', model: 'kimi/k3.1-pro', helperConnectionId: 'c2', enabled: true },
+        { id: 'c2', provider: 'ollama', model: 'qwen3:8b', enabled: false },
+      ],
+    });
+    expect(doc.defaultConnectionId).toBe('c1');
+    expect(doc.capabilities?.helper).toEqual({ mode: 'custom', connectionId: 'c2', model: 'qwen3:8b' });
+    expect(resolveHelperBinding(doc).connection?.id).toBe('c2');
+  });
+
+  it('T-DATA-02: allows disabled image-only providers alongside an enabled chat provider', () => {
+    const doc = normalizeLlmSettingsDocument({
+      defaultConnectionId: 'chat1',
+      connections: [
+        { id: 'chat1', provider: 'openai-compat', model: 'deepseek-flash', enabled: true },
+        { id: 'img1', provider: 'openai-compat', model: 'gpt-image-1', baseUrl: 'http://127.0.0.1:3425/v1', enabled: false },
+      ],
+      capabilities: {
+        imageGen: {
+          enabled: true,
+          connectionId: 'img1',
+          model: 'gpt-image-1',
+          protocol: 'openai-images',
+          defaults: { aspectRatio: '16:9', quality: 'high', count: 9 },
+        },
+      },
+    });
+    expect(doc.connections.find((c) => c.id === 'img1')?.enabled).toBe(false);
+    const resolved = resolveImageGenBinding(doc);
+    expect(resolved?.connection.id).toBe('img1');
+    expect(resolved?.binding.defaults?.count).toBe(4);
+    expect(resolved?.binding.defaults?.aspectRatio).toBe('16:9');
+  });
+
+  it('T-DATA-03: reports capability references and unbinds cleanly when removing a provider', () => {
+    const doc = normalizeLlmSettingsDocument({
+      defaultConnectionId: 'c1',
+      connections: [
+        { id: 'c1', provider: 'openai-compat', model: 'deepseek-flash', enabled: true },
+        { id: 'c2', provider: 'openai-compat', model: 'gpt-image-1', enabled: false },
+      ],
+      capabilities: {
+        imageGen: { enabled: true, connectionId: 'c2', model: 'gpt-image-1' },
+        helper: { mode: 'custom', connectionId: 'c2', model: 'mini-helper' },
+      },
+    });
+    expect(findCapabilityReferences(doc, 'c2')).toEqual(['image_gen', 'helper']);
+    const after = removeConnectionWithCleanup(doc, 'c2');
+    expect(after.connections.map((c) => c.id)).toEqual(['c1']);
+    expect(after.capabilities?.imageGen).toBeUndefined();
+    expect(after.capabilities?.helper).toEqual({ mode: 'follow_chat' });
+  });
+
+  it('T-DATA-04: passes unknown future capability keys through verbatim', () => {
+    const doc = normalizeLlmSettingsDocument({
+      defaultConnectionId: 'c1',
+      connections: [{ id: 'c1', provider: 'openai-compat', model: 'deepseek-flash', enabled: true }],
+      capabilities: {
+        tts: { enabled: true, connectionId: 'c1', voice: 'nova' },
+        embedding: { model: 'text-embedding-3-large' },
+      },
+    });
+    expect(doc.capabilities?.tts).toEqual({ enabled: true, connectionId: 'c1', voice: 'nova' });
+    expect(doc.capabilities?.embedding).toEqual({ model: 'text-embedding-3-large' });
   });
 });

@@ -194,7 +194,7 @@ export function buildSettingsNavEntries(
     entries.push({
       id: 'skills',
       group: 'capabilities',
-      label: 'Skills',
+      label: t('Skills'),
       description: t('Import local skill folders and inspect loaded workspace skills.'),
       keywords: [t('Skills'), t('Local skills'), t('Loaded skills'), t('Import local skill directory')],
       showInNav: false,

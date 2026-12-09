@@ -266,6 +266,11 @@ const PRESENTERS: Record<string, Presenter> = {
   },
 
   present_files: { card: 'generic', kind: 'other', title: () => '交付文件' },
+  generate_image: {
+    card: 'generic',
+    kind: 'other',
+    title: (args) => clip(str(args, 'prompt'), 48) || '生成图像',
+  },
   ui_surface_render: {
     card: 'generic',
     kind: 'other',

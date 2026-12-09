@@ -17,6 +17,30 @@ const getProviderPresets = vi.fn();
 const resolveProviderPreset = vi.fn();
 const getCatalogProviders = vi.fn();
 const getLlmModels = vi.fn();
+const getModelCatalogStatus = vi.fn(async () => ({
+  source: 'bundled',
+  generatedAt: '2026-12-09T03:37:13.000Z',
+  modelCount: 9887,
+  providerCount: 329,
+  overrideCount: 0,
+  fallbackReason: null,
+  autoUpdate: true,
+  autoUpdateLockedByEnv: false,
+  sourceUrl: 'https://models.dev/api.json',
+  customSourceUrl: null,
+  ttlHours: 24,
+  syncState: 'idle',
+  checkedAt: null,
+  updatedAt: null,
+  lastAttemptAt: null,
+  lastError: null,
+  cacheExists: false,
+}));
+const refreshModelCatalog = vi.fn(async () => ({
+  result: { outcome: 'updated', modelCount: 9900 },
+  status: await getModelCatalogStatus(),
+}));
+const updateModelCatalogSettings = vi.fn(async (_patch?: unknown) => await getModelCatalogStatus());
 
 vi.mock('@/lib/host-bridge', () => ({
   hasHostBridge: () => true,
@@ -72,6 +96,9 @@ vi.mock('@/lib/local-api', () => ({
     provider?: string;
     refresh?: boolean;
   }) => getLlmModels(draft),
+  getModelCatalogStatus: () => getModelCatalogStatus(),
+  refreshModelCatalog: () => refreshModelCatalog(),
+  updateModelCatalogSettings: (patch: unknown) => updateModelCatalogSettings(patch),
 }));
 
 const { LocalLlmSettingsModal } = await import('./LocalLlmSettingsModal');
@@ -428,6 +455,28 @@ describe('LocalLlmSettingsModal — 厂商参数预制', () => {
       expect(screen.getByTestId('llm-model-capabilities').textContent).toContain('Unrecognized'),
     );
     expect(screen.getByTestId('llm-model-capabilities').textContent).not.toContain('131K');
+
+    // Inline "Update capability catalog" refreshes the catalog and reloads gateway models.
+    getLlmModels.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'deepseek-flash',
+          name: 'DeepSeek Flash',
+          window: 262_144,
+          modalities: ['text'],
+          reasoningLevels: ['low', 'high'],
+          pricing: null,
+          joinedFrom: 'deepseek/deepseek-flash',
+          capabilities: 'known',
+        },
+      ],
+      catalogStatus: 'live',
+    });
+    fireEvent.click(screen.getByTestId('llm-model-catalog-sync-inline'));
+    await waitFor(() => {
+      expect(refreshModelCatalog).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('llm-model-capabilities').textContent).toContain('262K');
+    });
   });
 });
 

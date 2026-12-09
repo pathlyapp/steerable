@@ -76,7 +76,8 @@ import {
 import { getBrand } from '../brand.js';
 import { recordInsightEvent, recordInsightTurn, recordInsightProfile } from '../insights/record.js';
 import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle } from '../insights/flush.js';
-import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, isLegacyFactorySystemPrompt, normalizeLlmSettingsDocument, resolveConnectionSettings } from '../storage/llm-settings.js';
+import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, isLegacyFactorySystemPrompt, normalizeLlmSettingsDocument, resolveConnectionSettings, resolveImageGenBinding, resolveHelperBinding, type ImageGenProtocol } from '../storage/llm-settings.js';
+import { defaultCapabilityRegistry, executeGenerateImageTool, ImageGenService } from '../capabilities/index.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
 import { ensureCodeScratchDir } from '../code-scratch.js';
@@ -211,6 +212,12 @@ import {
   MEMORY_PROPOSE_TOOL_NAME,
   MEMORY_TOOL_NAME_SET,
 } from '../memory/tools.js';
+import {
+  ModelCatalogSyncService,
+  resolveModelCatalogCachePath,
+  resolveModelCatalogOverridesPath,
+  validateCatalogSourceUrl,
+} from './model-catalog-sync.js';
 
 export interface LocalBackendRequest {
   method: string;
@@ -686,6 +693,9 @@ export class LocalBackendRouter {
   private readonly broadcast: LocalBackendBroadcast | null;
   /** 4.6a/4.6c：任务面板的路由入口（列表 + 合并/丢弃）。未注入时任务路由 503。 */
   private readonly taskService: TaskService | null;
+  private readonly modelCatalogSync: ModelCatalogSyncService;
+  private readonly imageGenService: ImageGenService;
+  private imageGenConfigured = false;
   private takeAskReplay: ((chatId: string) => ResolvedAsk | undefined) | null = null;
   private readonly activeTurnRuns = new Map<
     string,
@@ -699,15 +709,58 @@ export class LocalBackendRouter {
       resolveStore?: (principal?: Principal) => ScopedStore;
       broadcast?: LocalBackendBroadcast;
       taskService?: TaskService;
+      modelCatalogSync?: ModelCatalogSyncService;
+      imageGenService?: ImageGenService;
     },
   ) {
     this.defaultStore = options.store;
     this.resolveStore = options.resolveStore ?? (() => options.store);
     this.broadcast = options.broadcast ?? null;
     this.taskService = options.taskService ?? null;
+    this.imageGenService = options.imageGenService ?? new ImageGenService();
+    this.modelCatalogSync =
+      options.modelCatalogSync ??
+      new ModelCatalogSyncService({
+        cachePath: resolveModelCatalogCachePath(getUserDataDir()),
+        overridesPath: resolveModelCatalogOverridesPath(getUserDataDir()),
+        getSettings: async () => (await this.defaultStore.getLlmSettingsDocument?.())?.catalogSync,
+        onUpdated: async ({ cachePath, overridesPath }) => {
+          const supervisor = await whenSidecarSupervisor();
+          if (supervisor) {
+            await supervisor
+              .call('catalog.reload', { cachePath, overridesPath }, { timeoutMs: 10_000 })
+              .catch(() => {});
+          }
+        },
+      });
     (this.toolRouter as ToolRouter & { setPhase9Store?: (s: ScopedStore) => void }).setPhase9Store?.(
       options.store,
     );
+    (this.toolRouter as ToolRouter & {
+      setImageGenHost?: (
+        host: {
+          isConfigured: () => boolean;
+          execute: (
+            args: Record<string, unknown>,
+            ctx: { projectRoot: string | null; chatId?: string; signal?: AbortSignal },
+          ) => Promise<unknown>;
+        } | null,
+      ) => void;
+    }).setImageGenHost?.({
+      isConfigured: () => this.imageGenConfigured,
+      execute: async (args, ctx) => {
+        const doc = await this.store.getLlmSettingsDocument?.();
+        return await executeGenerateImageTool(args, {
+          document: doc,
+          service: this.imageGenService,
+          userDataDir: getUserDataDir(),
+          projectRoot: ctx.projectRoot,
+          chatId: ctx.chatId,
+          signal: ctx.signal,
+        });
+      },
+    });
+    void this.syncImageGenFlag(options.store);
     const goals = (this.toolRouter as ToolRouter & {
       goals?: () => { onChange(listener: (chatId: string, goal: unknown) => void): () => void };
     }).goals?.();
@@ -716,9 +769,23 @@ export class LocalBackendRouter {
     });
   }
 
+  private async syncImageGenFlag(store: ScopedStore = this.store): Promise<void> {
+    try {
+      const doc = await store.getLlmSettingsDocument?.();
+      this.imageGenConfigured = Boolean(resolveImageGenBinding(doc));
+    } catch {
+      this.imageGenConfigured = false;
+    }
+  }
+
   /** The host records each answered ask; the following tool row stores that text. */
   setAskReplay(take: (chatId: string) => ResolvedAsk | undefined): void {
     this.takeAskReplay = take;
+  }
+
+  /** Phase 29: non-blocking background ETag sync for the model capability catalog. */
+  async triggerBackgroundCatalogSync(): Promise<void> {
+    await this.modelCatalogSync.maybeSyncInBackground();
   }
 
   private get store(): ScopedStore {
@@ -2784,6 +2851,256 @@ export class LocalBackendRouter {
       }
     }
 
+    if (method === 'GET' && pathname === '/api/v2/llm/catalog/status') {
+      const syncStatus = await this.modelCatalogSync.getStatus();
+      let runtimeStatus: Record<string, unknown> | null = null;
+      const supervisor = await whenSidecarSupervisor();
+      if (supervisor) {
+        try {
+          runtimeStatus = await supervisor.call<Record<string, unknown>>(
+            'catalog.status',
+            null,
+            { timeoutMs: 5_000 },
+          );
+        } catch {
+          runtimeStatus = null;
+        }
+      }
+      return {
+        status: 200,
+        data: {
+          source: runtimeStatus?.source ?? (syncStatus.cacheExists ? 'cache' : 'bundled'),
+          generatedAt:
+            (typeof runtimeStatus?.generatedAt === 'string' ? runtimeStatus.generatedAt : null) ??
+            syncStatus.cacheGeneratedAt,
+          modelCount:
+            (typeof runtimeStatus?.modelCount === 'number' ? runtimeStatus.modelCount : null) ??
+            syncStatus.cacheModelCount,
+          providerCount:
+            (typeof runtimeStatus?.providerCount === 'number'
+              ? runtimeStatus.providerCount
+              : null) ?? syncStatus.cacheProviderCount,
+          overrideCount:
+            typeof runtimeStatus?.overrideCount === 'number' ? runtimeStatus.overrideCount : 0,
+          fallbackReason:
+            typeof runtimeStatus?.fallbackReason === 'string'
+              ? runtimeStatus.fallbackReason
+              : null,
+          ...syncStatus,
+        },
+      };
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/llm/catalog/refresh') {
+      const result = await this.modelCatalogSync.sync({ force: true });
+      const syncStatus = await this.modelCatalogSync.getStatus();
+      let runtimeStatus: Record<string, unknown> | null = null;
+      const supervisor = await whenSidecarSupervisor();
+      if (supervisor) {
+        try {
+          runtimeStatus = await supervisor.call<Record<string, unknown>>(
+            'catalog.status',
+            null,
+            { timeoutMs: 5_000 },
+          );
+        } catch {
+          runtimeStatus = null;
+        }
+      }
+      return {
+        status: 200,
+        data: {
+          result,
+          status: {
+            source: runtimeStatus?.source ?? (syncStatus.cacheExists ? 'cache' : 'bundled'),
+            generatedAt:
+              (typeof runtimeStatus?.generatedAt === 'string' ? runtimeStatus.generatedAt : null) ??
+              syncStatus.cacheGeneratedAt,
+            modelCount:
+              (typeof runtimeStatus?.modelCount === 'number' ? runtimeStatus.modelCount : null) ??
+              syncStatus.cacheModelCount,
+            providerCount:
+              (typeof runtimeStatus?.providerCount === 'number'
+                ? runtimeStatus.providerCount
+                : null) ?? syncStatus.cacheProviderCount,
+            overrideCount:
+              typeof runtimeStatus?.overrideCount === 'number' ? runtimeStatus.overrideCount : 0,
+            fallbackReason:
+              typeof runtimeStatus?.fallbackReason === 'string'
+                ? runtimeStatus.fallbackReason
+                : null,
+            ...syncStatus,
+          },
+        },
+      };
+    }
+
+    if (method === 'PATCH' && pathname === '/api/v2/llm/catalog/settings') {
+      const payload = this.toRecord(request.body);
+      const current = (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument();
+      const nextSync: { autoUpdate?: boolean; sourceUrl?: string } = {
+        ...(current.catalogSync ?? {}),
+      };
+      if ('autoUpdate' in payload) {
+        if (typeof payload.autoUpdate !== 'boolean') {
+          return { status: 400, data: { error: 'autoUpdate must be a boolean' } };
+        }
+        nextSync.autoUpdate = payload.autoUpdate;
+      }
+      if ('sourceUrl' in payload) {
+        const raw = payload.sourceUrl;
+        if (raw === null || raw === '' || raw === undefined) {
+          delete nextSync.sourceUrl;
+        } else if (typeof raw === 'string') {
+          try {
+            nextSync.sourceUrl = validateCatalogSourceUrl(raw);
+          } catch (err) {
+            return {
+              status: 400,
+              data: { error: err instanceof Error ? err.message : String(err) },
+            };
+          }
+        } else {
+          return { status: 400, data: { error: 'sourceUrl must be a string or null' } };
+        }
+      }
+      const updatedDoc = normalizeLlmSettingsDocument({
+        ...current,
+        catalogSync: Object.keys(nextSync).length > 0 ? nextSync : undefined,
+      });
+      await this.store.setLlmSettingsDocument(updatedDoc);
+      const status = await this.modelCatalogSync.getStatus();
+      return { status: 200, data: status };
+    }
+
+    // Phase 30: multi-capability model routing & image generation test endpoints.
+    if (method === 'GET' && pathname === '/api/v2/llm/capabilities') {
+      const doc = normalizeLlmSettingsDocument(
+        (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
+      );
+      this.imageGenConfigured = Boolean(resolveImageGenBinding(doc));
+      const imageGenResolved = resolveImageGenBinding(doc);
+      const helperResolved = resolveHelperBinding(doc);
+      return {
+        status: 200,
+        data: {
+          descriptors: defaultCapabilityRegistry.list(),
+          defaultConnectionId: doc.defaultConnectionId,
+          capabilities: doc.capabilities ?? {},
+          resolved: {
+            imageGen: imageGenResolved
+              ? {
+                  enabled: imageGenResolved.binding.enabled,
+                  connectionId: imageGenResolved.connection.id,
+                  model: imageGenResolved.binding.model,
+                  protocol: imageGenResolved.binding.protocol ?? 'auto',
+                }
+              : null,
+            helper: {
+              mode: helperResolved.binding.mode,
+              connectionId: helperResolved.connection?.id ?? null,
+              model: helperResolved.binding.model ?? helperResolved.connection?.model ?? null,
+            },
+          },
+        },
+      };
+    }
+
+    if (method === 'PATCH' && pathname === '/api/v2/llm/capabilities') {
+      if (isProductLlmLocked()) {
+        return { status: 403, data: { error: 'LLM settings are product-locked' } };
+      }
+      const payload = this.toRecord(request.body);
+      const current = normalizeLlmSettingsDocument(
+        (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
+      );
+      const connIds = new Set(current.connections.map((c) => c.id));
+      const nextCaps: Record<string, unknown> = { ...(current.capabilities ?? {}) };
+
+      if ('imageGen' in payload) {
+        const raw = payload.imageGen;
+        if (raw === null) {
+          delete nextCaps.imageGen;
+        } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const obj = raw as Record<string, unknown>;
+          const cid = typeof obj.connectionId === 'string' ? obj.connectionId.trim() : '';
+          const model = typeof obj.model === 'string' ? obj.model.trim() : '';
+          if (!cid || !connIds.has(cid)) {
+            return { status: 400, data: { error: 'imageGen.connectionId must reference an existing provider' } };
+          }
+          if (!model) {
+            return { status: 400, data: { error: 'imageGen.model is required' } };
+          }
+          nextCaps.imageGen = raw;
+        } else {
+          return { status: 400, data: { error: 'imageGen must be an object or null' } };
+        }
+      }
+
+      if ('helper' in payload) {
+        const raw = payload.helper;
+        if (raw === null) {
+          delete nextCaps.helper;
+        } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const obj = raw as Record<string, unknown>;
+          if (obj.mode === 'custom') {
+            const cid = typeof obj.connectionId === 'string' ? obj.connectionId.trim() : '';
+            if (!cid || !connIds.has(cid)) {
+              return { status: 400, data: { error: 'helper.connectionId must reference an existing provider' } };
+            }
+          }
+          nextCaps.helper = raw;
+        } else {
+          return { status: 400, data: { error: 'helper must be an object or null' } };
+        }
+      }
+
+      const saved = await this.store.setLlmSettingsDocument(
+        normalizeLlmSettingsDocument({
+          ...current,
+          capabilities: Object.keys(nextCaps).length > 0 ? nextCaps : undefined,
+        }),
+      );
+      this.imageGenConfigured = Boolean(resolveImageGenBinding(saved));
+      return {
+        status: 200,
+        data: {
+          capabilities: saved.capabilities ?? {},
+          document: saved,
+        },
+      };
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/llm/capabilities/image-gen/test') {
+      const payload = this.toRecord(request.body);
+      const current = normalizeLlmSettingsDocument(
+        (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
+      );
+      const connectionId = typeof payload.connectionId === 'string' ? payload.connectionId.trim() : '';
+      const matchedConn = connectionId
+        ? current.connections.find((c) => c.id === connectionId)
+        : undefined;
+      const model = typeof payload.model === 'string' ? payload.model.trim() : '';
+      if (!model) {
+        return { status: 400, data: { ok: false, error: 'model is required' } };
+      }
+      const provider = sanitizeLlmProvider(payload.provider ?? matchedConn?.provider ?? 'openai-compat');
+      const baseUrl =
+        (typeof payload.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : undefined) ??
+        matchedConn?.baseUrl;
+      const apiKey =
+        (typeof payload.apiKey === 'string' && payload.apiKey.trim() ? payload.apiKey.trim() : undefined) ??
+        matchedConn?.apiKey;
+      const protocol =
+        typeof payload.protocol === 'string' ? (payload.protocol as ImageGenProtocol) : 'auto';
+      const result = await this.imageGenService.testConnection({
+        connection: { provider, baseUrl, apiKey },
+        model,
+        protocol,
+      });
+      return { status: 200, data: result };
+    }
+
     // 网关活模型目录：sidecar 按服务商协议 GET 厂商 /models（OpenAI 兼容
     // Bearer、Anthropic x-api-key、Google x-goog-api-key），再与 models.dev
     // 能力表 join。refresh=1 绕过 60s 缓存。凭证随设置显式下发。
@@ -2800,6 +3117,7 @@ export class LocalBackendRouter {
       const draftHostDiffers = hasDraftBase && !sameSettingsHost(draftBase || undefined, settings.baseUrl);
       const apiKey = hasDraftKey ? (draftKey || undefined) : (draftHostDiffers ? undefined : settings.apiKey);
       const refresh = url.searchParams.get('refresh') === '1';
+      const capability = url.searchParams.get('capability') || undefined;
       try {
         const wire = sidecarWireProvider(provider);
         if (baseUrl) {
@@ -2824,6 +3142,7 @@ export class LocalBackendRouter {
           apiKey,
           provider: wire,
           ...(refresh ? { refresh: true } : {}),
+          ...(capability ? { capability } : {}),
         });
         return { status: 200, data: catalog };
       } catch (err) {
@@ -3110,6 +3429,7 @@ export class LocalBackendRouter {
           return { status: 400, data: { error: 'connections required' } };
         }
         const saved = await this.store.setLlmSettingsDocument(normalizeLlmSettingsDocument(payload));
+        this.imageGenConfigured = Boolean(resolveImageGenBinding(saved));
         const flat = resolveConnectionSettings(saved);
         llmService.initialize(flat, this.store);
         setDefaultExecTimeoutMs(flat.execTimeoutSeconds ? flat.execTimeoutSeconds * 1000 : null);

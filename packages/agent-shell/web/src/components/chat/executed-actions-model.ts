@@ -1151,16 +1151,30 @@ export function parseImageAction(action: {
   const args = asObject(action.arguments);
   const env = parseToolEnvelope(action.result);
   const inlineDataUrl = extractInlineImageDataUrl(action.result, env.fields);
-  const isImageTool = action.tool === 'view_image' || action.tool === 'capture_display';
+  const isImageTool =
+    action.tool === 'view_image' ||
+    action.tool === 'capture_display' ||
+    action.tool === 'generate_image';
   if (!isImageTool && !inlineDataUrl) return null;
 
-  const isCapture = action.tool === 'capture_display' || (!isImageTool && Boolean(inlineDataUrl));
+  const isCapture =
+    action.tool === 'capture_display' ||
+    action.tool === 'generate_image' ||
+    (!isImageTool && Boolean(inlineDataUrl));
   const settled = action.result !== undefined && action.result !== null;
   const argPath = stringField(args, 'path') ?? stringField(args, 'file');
+  const firstGeneratedPath =
+    Array.isArray(env.fields.images) &&
+    env.fields.images[0] &&
+    typeof env.fields.images[0] === 'object' &&
+    typeof (env.fields.images[0] as Record<string, unknown>).path === 'string'
+      ? String((env.fields.images[0] as Record<string, unknown>).path)
+      : null;
   const resolvedSourcePath =
     stringField(env.fields, 'sourcePath') ??
     stringField(env.fields, 'path') ??
-    stringField(env.fields, 'filePath');
+    stringField(env.fields, 'filePath') ??
+    firstGeneratedPath;
   const rawPath = resolvedSourcePath ?? argPath;
   const displaySource = argPath ?? resolvedSourcePath;
   const displayName = displaySource

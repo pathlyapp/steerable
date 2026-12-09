@@ -64,7 +64,7 @@ One JSON object per line, UTF-8, terminated by `\n`. No length-prefix.
 
 ## Method catalog (v0.13.x)
 
-43 request methods. The list is frozen in `runtime-contract.json`, and a test
+45 request methods. The list is frozen in `runtime-contract.json`, and a test
 fails when a registered method drifts from it; the table below mirrors the
 contract.
 
@@ -103,6 +103,8 @@ contract.
 | `agent.children.list`   | request   | `{parentRecordId, children}` — every child agent recorded for a parent session, with a composed `status` (`running` from a live handle, `interrupted` when none and the row never settled) and `resumable`. The durable answer to "what did this session spawn", which the per-turn pool cannot give after the turn ends. Params: `{parentRecordId? | recordId?, prefix?, includeFinished?, answerPreviewChars?}` |
 | `agent.children.interrupt` | request | `{interrupted, reason?}` — cooperatively interrupt one running child of a chat's live turn (the desktop panel's stop control, not a model tool call). Params: `{chatId, childId}`. `interrupted: false` means the child is not running in this process, which is the honest answer for a row that settled between render and click |
 | `catalog.describe`      | request   | `{providers}` (bundled serving-provider catalog: default URLs, wire kinds, chat-capable model ids) |
+| `catalog.status`        | request   | `{source, generatedAt, modelCount, providerCount, overrideCount, fallbackReason}` (active model capability catalog provenance) |
+| `catalog.reload`        | request   | hot-reloads the model capability catalog from overrides/cache/bundled, clears the gateway catalog cache, and returns the new `catalog.status` payload |
 | `presets.describe`      | request   | `{presets}` (per-vendor sampling-optima table for host settings UIs) |
 | `presets.resolve`       | request   | `{preset}` the auto-matched preset for a `(baseUrl, model)` pair, or `null` |
 | `compat.describe`       | request   | `{flags}` (provider compat-flag wire vocabulary) |
@@ -300,7 +302,7 @@ pickers. The sidecar fetches `GET {baseUrl}/models` (params or
 `STEERABLE_BASE_URL`/`STEERABLE_API_KEY` env) and tolerates both listing
 shapes in the wild (OpenAI-style `data` array, models.dev-style `models`
 map) and their field variants for window / max-output / pricing. Each id
-is joined with the bundled models.dev catalog by exact cross-provider
+is joined with the active models.dev capability catalog by exact cross-provider
 final-segment match (endpoint modifiers like OpenRouter's `:free` /
 `:batch` suffixes are stripped first — they change pricing, never
 capabilities), and capability fields come from `resolve_model_info`
@@ -316,6 +318,19 @@ with `capabilities: "unknown"` rather than dropped. `catalogStatus` is
 from the 60s TTL cache), or `offline` (no listing at all; a 200 with an
 `error` string, not an RPC error — an unreachable gateway must not break
 the settings screen).
+
+The sidecar resolves its capability catalog in three tiers: local overrides
+(`STEERABLE_MODEL_CATALOG_OVERRIDES_PATH`, supporting explicit fields or
+`aliasOf` references), the host-synced `catalog_v1` cache
+(`STEERABLE_MODEL_CATALOG_CACHE_PATH`), and the bundled `model_catalog.json`
+snapshot. A synced cache is adopted only when it passes schema validation and
+its `generatedAt` timestamp is at least as recent as the bundled snapshot
+(preventing stale caches from downgrading a newer release). The sidecar never
+fetches the catalog over the network itself; the host refreshes the cache out
+of band (controlled by `STEERABLE_MODEL_CATALOG_AUTO_UPDATE`,
+`STEERABLE_MODEL_CATALOG_URL`, and `STEERABLE_MODEL_CATALOG_TTL_HOURS`) and
+calls `catalog.reload` to swap the in-memory snapshot atomically without
+restarting the sidecar.
 
 Reasoning effort is strict on the request path. `agent.chat.stream`
 accepts `reasoningEffort` (per-request, wins over

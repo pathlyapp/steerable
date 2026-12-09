@@ -389,4 +389,19 @@ describe('local-api LLM 设置与目录', () => {
     await api.diagnoseLlmConnection(input);
     expect(request).toHaveBeenCalledWith({ method: 'POST', path: '/api/v2/llm/diagnose', body: input });
   });
+
+  it('model catalog status / refresh / settings 走 /api/v2/llm/catalog/*', async () => {
+    const request = installBridge();
+    request.mockResolvedValue({});
+    await api.getModelCatalogStatus();
+    expect(request).toHaveBeenLastCalledWith({ method: 'GET', path: '/api/v2/llm/catalog/status' });
+    await api.refreshModelCatalog();
+    expect(request).toHaveBeenLastCalledWith({ method: 'POST', path: '/api/v2/llm/catalog/refresh' });
+    await api.updateModelCatalogSettings({ autoUpdate: false, sourceUrl: 'https://mirror.example/api.json' });
+    expect(request).toHaveBeenLastCalledWith({
+      method: 'PATCH',
+      path: '/api/v2/llm/catalog/settings',
+      body: { autoUpdate: false, sourceUrl: 'https://mirror.example/api.json' },
+    });
+  });
 });

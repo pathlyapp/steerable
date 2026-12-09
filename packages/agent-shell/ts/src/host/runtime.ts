@@ -452,6 +452,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
   let started = false;
   let instanceLease: InstanceLease | null = null;
   let warmTimer: ReturnType<typeof setTimeout> | null = null;
+  let catalogSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   return {
     store: defaultStore,
@@ -547,6 +548,12 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
           onLog(`[terminal] pre-warm failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }, 2_000);
+      // Phase 29: delayed non-blocking background ETag sync for model catalog.
+      catalogSyncTimer = setTimeout(() => {
+        void localBackendRouter.triggerBackgroundCatalogSync().catch((err) => {
+          onLog(`[model-catalog] background sync error: ${err instanceof Error ? err.message : String(err)}`);
+        });
+      }, 5_000);
     },
 
     async shutdown(): Promise<void> {
@@ -554,6 +561,10 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
       if (warmTimer) {
         clearTimeout(warmTimer);
         warmTimer = null;
+      }
+      if (catalogSyncTimer) {
+        clearTimeout(catalogSyncTimer);
+        catalogSyncTimer = null;
       }
       loopMonitor.dispose();
       terminalManager.killAll();

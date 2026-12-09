@@ -867,4 +867,40 @@ describe('ToolsFlow / 12th & 13th iteration UX, ghost process tree & rich artifa
     expect(screen.getAllByText('slides/dufu.py').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/cut off mid-JSON/)).toBeTruthy();
   });
+
+  it('renders generate_image tool results as inline images with workspace path', () => {
+    render(
+      <ExecutedActionsCard
+        defaultExpanded
+        actions={[
+          {
+            tool: 'generate_image',
+            arguments: { prompt: 'A red fox in snow', aspectRatio: '16:9' },
+            result: {
+              success: true,
+              data: {
+                path: '.steerable/generated/img-fox.png',
+                width: 1024,
+                height: 576,
+                images: [
+                  {
+                    path: '.steerable/generated/img-fox.png',
+                    mimeType: 'image/png',
+                    width: 1024,
+                    height: 576,
+                  },
+                ],
+              },
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('Generated image')).toBeTruthy();
+    expect(screen.getByTestId('image-tool-preview').textContent).toContain(
+      '.steerable/generated/img-fox.png',
+    );
+    expect(screen.getByText('1024×576')).toBeTruthy();
+  });
 });

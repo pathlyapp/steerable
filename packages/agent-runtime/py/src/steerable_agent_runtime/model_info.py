@@ -70,6 +70,8 @@ class ModelInfo:
     #: False when neither the catalog nor a verified entry knows the model's
     #: reasoning capabilities (fallback default or uncatalogued gateway row).
     capabilities_known: bool = True
+    #: Output modalities supported by the model (e.g. ``{"text"}``, ``{"image"}``).
+    output_modalities: frozenset[str] = frozenset({"text"})
 
     @property
     def supports_tools(self) -> bool:
@@ -78,6 +80,16 @@ class ModelInfo:
     @property
     def supports_vision(self) -> bool:
         return "image" in self.modalities
+
+    @property
+    def supports_image_output(self) -> bool:
+        return "image" in self.output_modalities
+
+    @property
+    def supports_chat(self) -> bool:
+        return "text" in self.output_modalities and (
+            self.context_window > 0 or not self.capabilities_known
+        )
 
 
 #: Built-in capability table. ``context_window`` values mirror the
@@ -283,6 +295,7 @@ def _info_from_hit(hit: Any, *, reasoning_levels: frozenset[str] | None = None) 
             if reasoning_levels is not None
             else frozenset(hit.reasoning_levels)
         ),
+        output_modalities=frozenset(getattr(hit, "output_modalities", ("text",))),
     )
 
 

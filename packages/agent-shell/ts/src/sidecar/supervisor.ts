@@ -207,6 +207,7 @@ export class SidecarSupervisor extends EventEmitter {
     apiKey?: string;
     refresh?: boolean;
     provider?: string;
+    capability?: string;
   } = {}): Promise<SidecarModelCatalog> {
     return await this.call<SidecarModelCatalog>('models.list', params, {
       // The sidecar fetches the gateway's /models over the network; clear

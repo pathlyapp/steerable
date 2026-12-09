@@ -619,11 +619,66 @@ export interface LlmConnection {
   enabled: boolean;
 }
 
+export interface ModelCatalogSyncSettings {
+  autoUpdate?: boolean;
+  sourceUrl?: string;
+}
+
+export type CapabilityKind =
+  | 'chat'
+  | 'image_gen'
+  | 'helper'
+  | 'tts'
+  | 'asr'
+  | 'video_gen'
+  | 'embedding';
+
+export type ImageGenProtocol =
+  | 'auto'
+  | 'openai-images'
+  | 'gemini-native'
+  | 'openai-chat-image';
+
+export type ImageGenAspectRatio = 'auto' | '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+export type ImageGenQuality = 'auto' | 'standard' | 'high';
+export type ImageGenOutputFormat = 'png' | 'jpeg' | 'webp';
+
+export interface ImageGenDefaults {
+  aspectRatio?: ImageGenAspectRatio;
+  size?: string;
+  quality?: ImageGenQuality;
+  outputFormat?: ImageGenOutputFormat;
+  count?: number;
+}
+
+export interface ImageGenCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: ImageGenProtocol;
+  defaults?: ImageGenDefaults;
+}
+
+export interface HelperCapabilityBinding {
+  mode: 'follow_chat' | 'custom';
+  connectionId?: string;
+  model?: string;
+}
+
+export interface LlmCapabilitiesConfig {
+  imageGen?: ImageGenCapabilityBinding;
+  helper?: HelperCapabilityBinding;
+  /** Unknown future capability slots pass through verbatim on read/write. */
+  [extra: string]: unknown;
+}
+
 export interface LlmSettingsDocument {
   systemPrompt?: string;
   execTimeoutSeconds?: number;
+  catalogSync?: ModelCatalogSyncSettings;
   defaultConnectionId: string;
   connections: LlmConnection[];
+  capabilities?: LlmCapabilitiesConfig;
 }
 
 /** 新建连接的 id。只保证唯一，改名和改 Key 都不换。 */
@@ -698,14 +753,143 @@ function connectionFromRecord(raw: Record<string, unknown>, id: string): LlmConn
   return connection;
 }
 
+function sanitizeCatalogSyncSettings(raw: unknown): ModelCatalogSyncSettings | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: ModelCatalogSyncSettings = {};
+  if (typeof raw.autoUpdate === 'boolean') {
+    out.autoUpdate = raw.autoUpdate;
+  }
+  const sourceUrl = optionalText(raw.sourceUrl);
+  if (sourceUrl) {
+    out.sourceUrl = sourceUrl;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const IMAGE_GEN_PROTOCOLS: ReadonlySet<string> = new Set([
+  'auto',
+  'openai-images',
+  'gemini-native',
+  'openai-chat-image',
+]);
+const IMAGE_GEN_ASPECTS: ReadonlySet<string> = new Set([
+  'auto',
+  '1:1',
+  '16:9',
+  '9:16',
+  '4:3',
+  '3:4',
+]);
+const IMAGE_GEN_QUALITIES: ReadonlySet<string> = new Set(['auto', 'standard', 'high']);
+const IMAGE_GEN_FORMATS: ReadonlySet<string> = new Set(['png', 'jpeg', 'webp']);
+
+function sanitizeImageGenDefaults(raw: unknown): ImageGenDefaults | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: ImageGenDefaults = {};
+  if (typeof raw.aspectRatio === 'string' && IMAGE_GEN_ASPECTS.has(raw.aspectRatio)) {
+    out.aspectRatio = raw.aspectRatio as ImageGenAspectRatio;
+  }
+  const size = optionalText(raw.size);
+  if (size) out.size = size;
+  if (typeof raw.quality === 'string' && IMAGE_GEN_QUALITIES.has(raw.quality)) {
+    out.quality = raw.quality as ImageGenQuality;
+  }
+  if (typeof raw.outputFormat === 'string' && IMAGE_GEN_FORMATS.has(raw.outputFormat)) {
+    out.outputFormat = raw.outputFormat as ImageGenOutputFormat;
+  }
+  if (typeof raw.count === 'number' && Number.isFinite(raw.count)) {
+    out.count = Math.max(1, Math.min(4, Math.floor(raw.count)));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeImageGenBinding(
+  raw: unknown,
+  connectionMap: ReadonlyMap<string, LlmConnection>,
+): ImageGenCapabilityBinding | undefined {
+  if (!isRecord(raw)) return undefined;
+  const connectionId = optionalText(raw.connectionId);
+  const model = optionalText(raw.model);
+  if (!connectionId || !model || !connectionMap.has(connectionId)) return undefined;
+  const out: ImageGenCapabilityBinding = {
+    enabled: raw.enabled !== false,
+    connectionId,
+    model,
+  };
+  if (typeof raw.protocol === 'string' && IMAGE_GEN_PROTOCOLS.has(raw.protocol)) {
+    out.protocol = raw.protocol as ImageGenProtocol;
+  }
+  const defaults = sanitizeImageGenDefaults(raw.defaults);
+  if (defaults) out.defaults = defaults;
+  return out;
+}
+
+function sanitizeHelperBinding(
+  raw: unknown,
+  connectionMap: ReadonlyMap<string, LlmConnection>,
+  defaultConnection: LlmConnection | undefined,
+): HelperCapabilityBinding | undefined {
+  if (isRecord(raw)) {
+    if (raw.mode === 'follow_chat') {
+      return { mode: 'follow_chat' };
+    }
+    if (raw.mode === 'custom') {
+      const connectionId = optionalText(raw.connectionId);
+      if (connectionId && connectionMap.has(connectionId)) {
+        const target = connectionMap.get(connectionId)!;
+        const model = optionalText(raw.model) ?? target.model;
+        return { mode: 'custom', connectionId, model };
+      }
+      return { mode: 'follow_chat' };
+    }
+  }
+  // Legacy projection: map defaultConnection.helperConnectionId into capabilities.helper.
+  const legacyId = defaultConnection?.helperConnectionId;
+  if (legacyId && connectionMap.has(legacyId)) {
+    const target = connectionMap.get(legacyId)!;
+    return { mode: 'custom', connectionId: legacyId, model: target.model };
+  }
+  return undefined;
+}
+
+function sanitizeCapabilities(
+  raw: unknown,
+  connections: readonly LlmConnection[],
+  defaultConnectionId: string,
+): LlmCapabilitiesConfig | undefined {
+  const connectionMap = new Map(connections.map((c) => [c.id, c]));
+  const defaultConnection = connectionMap.get(defaultConnectionId);
+  const out: LlmCapabilitiesConfig = {};
+
+  if (isRecord(raw)) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (key === 'imageGen' || key === 'helper') continue;
+      if (value !== undefined) out[key] = value;
+    }
+    const imageGen = sanitizeImageGenBinding(raw.imageGen, connectionMap);
+    if (imageGen) out.imageGen = imageGen;
+  }
+
+  const helper = sanitizeHelperBinding(
+    isRecord(raw) ? raw.helper : undefined,
+    connectionMap,
+    defaultConnection,
+  );
+  if (helper) out.helper = helper;
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function documentGlobals(
   raw: Record<string, unknown>,
-): Pick<LlmSettingsDocument, 'systemPrompt' | 'execTimeoutSeconds'> {
+): Pick<LlmSettingsDocument, 'systemPrompt' | 'execTimeoutSeconds' | 'catalogSync'> {
   const systemPrompt = optionalText(raw.systemPrompt);
   const execTimeoutSeconds = optionalTimeout(raw.execTimeoutSeconds);
+  const catalogSync = sanitizeCatalogSyncSettings(raw.catalogSync);
   return {
     ...(systemPrompt ? { systemPrompt } : {}),
     ...(execTimeoutSeconds ? { execTimeoutSeconds } : {}),
+    ...(catalogSync ? { catalogSync } : {}),
   };
 }
 
@@ -748,11 +932,106 @@ export function normalizeLlmSettingsDocument(input: unknown): LlmSettingsDocumen
     ? connections.find((connection) => connection.id === requested && connection.enabled)
     : undefined;
   const fallback = connections.find((connection) => connection.enabled);
+  const defaultConnectionId = requestedConnection?.id ?? fallback?.id ?? connections[0].id;
+  const capabilities = sanitizeCapabilities(input.capabilities, connections, defaultConnectionId);
   return {
     ...globals,
-    defaultConnectionId: requestedConnection?.id ?? fallback?.id ?? connections[0].id,
+    defaultConnectionId,
     connections,
+    ...(capabilities ? { capabilities } : {}),
   };
+}
+
+/**
+ * 列出引用了某条供应商连接的全部能力槽位（供删除前影响提示使用）。
+ */
+export function findCapabilityReferences(
+  document: LlmSettingsDocument,
+  connectionId: string,
+): CapabilityKind[] {
+  const normalized = normalizeLlmSettingsDocument(document);
+  const refs: CapabilityKind[] = [];
+  if (normalized.defaultConnectionId === connectionId) {
+    refs.push('chat');
+  }
+  if (normalized.capabilities?.imageGen?.connectionId === connectionId) {
+    refs.push('image_gen');
+  }
+  if (
+    normalized.capabilities?.helper?.mode === 'custom' &&
+    normalized.capabilities.helper.connectionId === connectionId
+  ) {
+    refs.push('helper');
+  }
+  return refs;
+}
+
+/**
+ * 删除指定供应商连接并自动解绑所有依赖它的能力槽位，确保不留下悬空引用。
+ */
+export function removeConnectionWithCleanup(
+  document: LlmSettingsDocument,
+  connectionId: string,
+): LlmSettingsDocument {
+  const normalized = normalizeLlmSettingsDocument(document);
+  const remaining = normalized.connections
+    .filter((item) => item.id !== connectionId)
+    .map((item) =>
+      item.helperConnectionId === connectionId
+        ? (() => {
+            const { helperConnectionId: _dropped, ...rest } = item;
+            return rest;
+          })()
+        : item,
+    );
+  const nextCapabilities: LlmCapabilitiesConfig | undefined = normalized.capabilities
+    ? { ...normalized.capabilities }
+    : undefined;
+  if (nextCapabilities?.imageGen?.connectionId === connectionId) {
+    delete nextCapabilities.imageGen;
+  }
+  if (
+    nextCapabilities?.helper?.mode === 'custom' &&
+    nextCapabilities.helper.connectionId === connectionId
+  ) {
+    nextCapabilities.helper = { mode: 'follow_chat' };
+  }
+  return normalizeLlmSettingsDocument({
+    ...normalized,
+    connections: remaining,
+    ...(nextCapabilities ? { capabilities: nextCapabilities } : {}),
+  });
+}
+
+/**
+ * 解析当前已启用的图像生成能力绑定及其目标连接；未配置或停用时返回 null。
+ */
+export function resolveImageGenBinding(
+  document: LlmSettingsDocument | null | undefined,
+): { binding: ImageGenCapabilityBinding; connection: LlmConnection } | null {
+  if (!document) return null;
+  const normalized = normalizeLlmSettingsDocument(document);
+  const binding = normalized.capabilities?.imageGen;
+  if (!binding || !binding.enabled) return null;
+  const connection = normalized.connections.find((c) => c.id === binding.connectionId);
+  if (!connection) return null;
+  return { binding, connection };
+}
+
+/**
+ * 解析当前轻量辅助模型能力绑定。
+ */
+export function resolveHelperBinding(
+  document: LlmSettingsDocument | null | undefined,
+): { binding: HelperCapabilityBinding; connection: LlmConnection | null } {
+  if (!document) return { binding: { mode: 'follow_chat' }, connection: null };
+  const normalized = normalizeLlmSettingsDocument(document);
+  const binding = normalized.capabilities?.helper ?? { mode: 'follow_chat' };
+  if (binding.mode === 'custom' && binding.connectionId) {
+    const connection = normalized.connections.find((c) => c.id === binding.connectionId) ?? null;
+    if (connection) return { binding, connection };
+  }
+  return { binding: { mode: 'follow_chat' }, connection: null };
 }
 
 /**
@@ -845,6 +1124,8 @@ export function patchDefaultConnection(
   return normalizeLlmSettingsDocument({
     systemPrompt: optionalText(flat.systemPrompt),
     execTimeoutSeconds: flat.execTimeoutSeconds,
+    catalogSync: normalized.catalogSync,
+    capabilities: normalized.capabilities,
     defaultConnectionId: normalized.defaultConnectionId,
     connections,
   });
