@@ -34,8 +34,7 @@ EQUIVALENCE_TABLE: tuple[tuple[str, str, str, str], ...] = (
         "z-ai/glm",
         "openrouter",
         "z-ai/glm-5.3-flash",
-        "old table stale: 202,752 was a glm-4 era figure; glm-5.3-flash "
-        "serves 1,310,720 via openrouter",
+        "",
     ),
     (
         "glm-5",
@@ -174,9 +173,11 @@ async def test_compaction_threshold_follows_the_catalog() -> None:
     # ~10k tokens by the chars/4 heuristic.
     transcript = [LLMMessage.text_of("user", "x" * 40_000)]
 
+    # qwen-math-plus left the 2026-12-09 snapshot. This row is a current
+    # 4,096-token chat model, so ~10k tokens still cross the compaction line.
     small = CompactionHooks(
         max_context_tokens=resolve_context_window(
-            "qwen-math-plus", provider="alibaba-cn"
+            "mythomax-l2-13b", provider="edenai"
         )
     )
     big = CompactionHooks(

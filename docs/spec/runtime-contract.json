@@ -125,6 +125,8 @@
     "presets.describe",
     "presets.resolve",
     "catalog.describe",
+    "catalog.status",
+    "catalog.reload",
     "models.list",
     "harness.describe",
     "agent.chat.stream",

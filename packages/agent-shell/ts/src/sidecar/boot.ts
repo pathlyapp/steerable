@@ -16,6 +16,11 @@ import {
 import { setSidecarSupervisor, setSidecarSupervisorPending, llmService } from '../llm/index.js';
 import type { ScopedStore } from '../storage/scoped-store.js';
 import { resolveSidecarStoragePath } from './storage-path.js';
+import { getUserDataDir } from '../runtime.js';
+import {
+  resolveModelCatalogCachePath,
+  resolveModelCatalogOverridesPath,
+} from '../local-backend/model-catalog-sync.js';
 import {
   deriveEgressAllowListFromBaseUrl,
   probeExecSandboxCapability,
@@ -525,6 +530,10 @@ export async function startHostSidecar(deps: HostSidecarDeps): Promise<void> {
           // executable by the sidecar.
           STEERABLE_PTC_JS: '1',
           STEERABLE_PTC_NODE: process.execPath,
+          // Phase 29: read-only local paths for host-synced model catalog cache
+          // and optional user overrides. Sidecar never fetches models.dev directly.
+          STEERABLE_MODEL_CATALOG_CACHE_PATH: resolveModelCatalogCachePath(getUserDataDir()),
+          STEERABLE_MODEL_CATALOG_OVERRIDES_PATH: resolveModelCatalogOverridesPath(getUserDataDir()),
         },
         onLogLine: (line) => (deps.onLogLine ?? ((l) => log.info('[sidecar]', l)))(line),
       }, (created) => {

@@ -46,10 +46,13 @@ def test_model_entry_rows_match_the_resolver_contract() -> None:
     assert model_catalog.MODEL_ENTRIES, "catalog must not be empty"
     valid_tool_formats = {TOOL_FORMAT_OPENAI, TOOL_FORMAT_ANTHROPIC, TOOL_FORMAT_NONE}
     valid_levels = set(REASONING_EFFORT_ORDER)
+    bundled = model_catalog.load_bundled_catalog()
     for key, row in model_catalog.MODEL_ENTRIES.items():
         assert "/" in key, f"key must be provider-qualified: {key!r}"
         context, modalities, tool_format, reasoning = row
-        assert isinstance(context, int) and context > 0, key
+        out_mods = bundled.output_modalities.get(key, ("text",))
+        has_non_text_out = any(m != "text" for m in out_mods)
+        assert isinstance(context, int) and (context > 0 or (context == 0 and has_non_text_out)), key
         # Non-text-only inputs exist upstream (ASR models are audio-only), so
         # the contract is non-empty, not "contains text".
         assert modalities, key
@@ -69,10 +72,14 @@ def test_provider_entries_cover_model_prefixes() -> None:
 
 
 def test_known_entries_match_upstream_facts() -> None:
-    """Spot-checks against models.dev (2026-08-31 snapshot). If upstream
-    corrects these, regenerate and update the expectations together."""
+    """Spot-checks against models.dev (2026-12-09 snapshot). If upstream
+    corrects these, regenerate and update the expectations together.
+
+    First-party ``claude-sonnet-4-5`` left the Anthropic namespace; 4-6 is
+    the current sonnet row.
+    """
     context, modalities, tool_format, _ = model_catalog.MODEL_ENTRIES[
-        "anthropic/claude-sonnet-4-5"
+        "anthropic/claude-sonnet-4-6"
     ]
     assert context == 1_000_000
     assert "image" in modalities
@@ -134,6 +141,7 @@ def test_build_entries_projects_and_skips() -> None:
         ("image", "text"),
         TOOL_FORMAT_OPENAI,
         ("low", "high", "xhigh"),  # upstream effort values flow through verbatim
+        ("text",),
     )
     # The anthropic AI-SDK package implies the anthropic wire format.
     assert models["anthropic/claude-test"][2] == TOOL_FORMAT_ANTHROPIC

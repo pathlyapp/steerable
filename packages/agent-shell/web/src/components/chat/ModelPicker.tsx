@@ -234,7 +234,7 @@ export function ModelPicker({
           enabled.map(async (connection) => {
             let nextCatalog: GatewayModelCatalog | null = null;
             try {
-              nextCatalog = await getLlmModels({ connectionId: connection.id });
+              nextCatalog = await getLlmModels({ connectionId: connection.id, capability: 'chat' });
             } catch {
               nextCatalog = { models: [], catalogStatus: 'offline' };
             }
@@ -258,7 +258,7 @@ export function ModelPicker({
         return;
       }
       const [modelsResult, settingsResult] = await Promise.all([
-        getLlmModels(),
+        getLlmModels({ capability: 'chat' }),
         getLlmSettings(),
       ]);
       setGroups(null);

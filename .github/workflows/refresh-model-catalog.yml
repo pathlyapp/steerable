@@ -1,0 +1,65 @@
+name: Refresh model capability catalog
+
+on:
+  schedule:
+    # Weekly Monday 04:00 UTC.
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Python test dependencies
+        run: uv sync
+      - name: Regenerate bundled model_catalog.json from models.dev
+        run: uv run python scripts/generate_model_catalog.py --no-keel
+      - name: Check for structural catalog changes
+        id: diff
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          path = "packages/agent-runtime/py/src/steerable_agent_runtime/model_catalog.json"
+          head_raw = subprocess.check_output(["git", "show", f"HEAD:{path}"], text=True)
+          head_doc = json.loads(head_raw)
+          curr_doc = json.loads(open(path, encoding="utf-8").read())
+          changed = (
+              head_doc.get("models") != curr_doc.get("models")
+              or head_doc.get("providers") != curr_doc.get("providers")
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"changed={'true' if changed else 'false'}\n")
+              fh.write(f"models={len(curr_doc.get('models', {}))}\n")
+              fh.write(f"providers={len(curr_doc.get('providers', {}))}\n")
+          PY
+      - name: Run model catalog and sidecar tests
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          uv run pytest \
+            packages/agent-runtime/py/tests/test_model_resolve.py \
+            packages/agent-runtime/py/tests/test_gateway_catalog.py \
+            packages/agent-runtime/py/tests/test_model_catalog_reload.py \
+            packages/sidecar/py/tests/test_sidecar_methods.py \
+            packages/sidecar/py/tests/test_rpc_method_contract.py \
+            packages/sidecar/py/tests/test_gateway_catalog_confined.py
+      - name: Create Pull Request
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore(catalog): refresh bundled models.dev snapshot"
+          branch: chore/refresh-model-catalog
+          delete-branch: true
+          title: "chore(catalog): refresh bundled models.dev snapshot"
+          body: |
+            Automated weekly refresh of `packages/agent-runtime/py/src/steerable_agent_runtime/model_catalog.json` from `https://models.dev/api.json`.
+
+            - Models: `${{ steps.diff.outputs.models }}`
+            - Providers: `${{ steps.diff.outputs.providers }}`
+
+            **Follow-up:** after merging, sync the matching snapshot to `keel/packages/agent-runtime/rs/src/model_catalog.json` via `python3 scripts/generate_rust_model_catalog.py`.

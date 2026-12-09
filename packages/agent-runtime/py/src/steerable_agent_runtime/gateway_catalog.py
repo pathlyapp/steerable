@@ -65,6 +65,7 @@ class GatewayModel:
     #: OpenRouter-style ``supported_parameters`` (``"reasoning"`` present
     #: means the endpoint accepts a reasoning knob, levels unknown).
     supported_parameters: tuple[str, ...]
+    output_modalities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +176,7 @@ def _parse_entry(entry: Any, *, key_hint: str | None) -> GatewayModel | None:
             limit.get("output"),
         ),
         input_modalities=_first_str_list(architecture.get("input_modalities")),
+        output_modalities=_first_str_list(architecture.get("output_modalities")),
         prompt_price_per_mtok=_price_per_mtok(entry.get("pricing"), "prompt"),
         completion_price_per_mtok=_price_per_mtok(entry.get("pricing"), "completion"),
         supported_parameters=_first_str_list(entry.get("supported_parameters")),
@@ -252,12 +254,17 @@ def merge_with_catalog(
         context_window = (
             model.context_window
             if model.context_window is not None
-            else base.context_window
+            else (0 if hit is not None and hit.context_window == 0 else base.context_window)
         )
         modalities = (
             frozenset(model.input_modalities)
             if model.input_modalities
-            else base.modalities
+            else (frozenset(hit.input_modalities) if hit is not None else base.modalities)
+        )
+        output_modalities = (
+            frozenset(model.output_modalities)
+            if model.output_modalities
+            else (frozenset(hit.output_modalities) if hit is not None else base.output_modalities)
         )
         rows.append(
             GatewayCatalogRow(
@@ -270,12 +277,74 @@ def merge_with_catalog(
                     tool_format=TOOL_FORMAT_OPENAI,
                     reasoning_levels=base.reasoning_levels,
                     capabilities_known=hit is not None or bool(base.reasoning_levels),
+                    output_modalities=output_modalities,
                 ),
                 joined_from=hit.key if hit is not None else None,
                 prompt_price_per_mtok=model.prompt_price_per_mtok,
                 completion_price_per_mtok=model.completion_price_per_mtok,
             )
         )
+    return rows
+
+
+_IMAGE_GEN_NAME_PATTERNS = (
+    "gpt-image",
+    "dall-e",
+    "imagen",
+    "flux",
+    "stable-diffusion",
+    "sdxl",
+    "sd3",
+    "qwen-image",
+    "wan",
+    "seedream",
+    "kolors",
+    "cogview",
+    "ideogram",
+    "recraft",
+    "midjourney",
+    "-image",
+    "-t2i",
+    "-i2i",
+)
+
+
+def is_likely_image_gen_model_id(model_id: str) -> bool:
+    """Heuristic name check used only for ranking image-gen candidates."""
+    leaf = model_id.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+    return any(token in leaf for token in _IMAGE_GEN_NAME_PATTERNS)
+
+
+def filter_catalog_rows_by_capability(
+    rows: list[GatewayCatalogRow],
+    capability: str | None = None,
+) -> list[GatewayCatalogRow]:
+    """Filter or prioritize joined gateway catalog rows for a capability slot.
+
+    - ``"chat"``: excludes models verified as non-text-output (e.g. dedicated
+      image-only / embedding / audio-only models) while preserving unknown IDs.
+    - ``"image_gen"``: prioritizes verified image-output models, then likely
+      image-model IDs, while keeping remaining entries accessible for custom IDs.
+    - ``"all"`` or ``None``: returns rows unchanged.
+    """
+    if not capability or capability == "all":
+        return rows
+    if capability == "chat":
+        return [
+            row
+            for row in rows
+            if row.joined_from is None or row.info.supports_chat
+        ]
+    if capability == "image_gen":
+        def _rank(item: tuple[int, GatewayCatalogRow]) -> tuple[int, int]:
+            idx, row = item
+            if row.info.supports_image_output:
+                return (0, idx)
+            if is_likely_image_gen_model_id(row.id):
+                return (1, idx)
+            return (2, idx)
+
+        return [row for _, row in sorted(enumerate(rows), key=_rank)]
     return rows
 
 

@@ -84,6 +84,7 @@ export interface PortablePreview {
 export interface PortableLlmSection {
   connections?: LlmConnection[];
   defaultConnectionId?: string;
+  capabilities?: Record<string, unknown>;
   provider?: string;
   vendorId?: string;
   model?: string;
@@ -284,6 +285,7 @@ export function llmSectionFromSettings(
     ...(includeSecrets && apiKey ? { apiKey } : {}),
     apiKeyIncluded: includeSecrets && document.connections.some((connection) => Boolean(connection.apiKey)),
     defaultConnectionId: document.defaultConnectionId,
+    ...(document.capabilities ? { capabilities: { ...document.capabilities } } : {}),
     connections: document.connections.map(({ apiKey: key, ...connection }) =>
       includeSecrets && key ? { ...connection, apiKey: key } : connection),
   };

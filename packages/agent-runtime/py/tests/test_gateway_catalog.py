@@ -154,14 +154,14 @@ def test_merge_marks_unknown_ids_without_blocking_them() -> None:
 
 def test_merge_prefers_serving_provider_over_smallest_leaf_window() -> None:
     # Bare DeepSeek ids on api.deepseek.com must not inherit Cloudflare's
-    # 131k clone; the first-party catalog row is 1M with thinking knobs.
+    # 131k clone; the first-party catalog row is 1,048,576 with low/high/max.
     (row,) = merge_with_catalog(
         parse_models_listing({"data": [{"id": "deepseek-v4-pro"}]}),
         base_url="https://api.deepseek.com",
     )
     assert row.joined_from == "deepseek/deepseek-v4-pro"
-    assert row.info.context_window == 1_000_000
-    assert row.info.reasoning_levels == frozenset({"high", "max"})
+    assert row.info.context_window == 1_048_576
+    assert row.info.reasoning_levels == frozenset({"low", "high", "max"})
 
 
 def test_merge_levels_match_the_request_path() -> None:
@@ -282,3 +282,54 @@ async def test_fetch_reason_names_the_type_when_the_message_is_empty(
     assert str(excinfo.value) == (
         "gateway catalog fetch failed for 'http://gw.test/v1': ConnectTimeout"
     )
+
+
+def test_filter_catalog_rows_by_capability_separates_chat_and_image_gen() -> None:
+    from steerable_agent_runtime.gateway_catalog import (
+        GatewayModel,
+        filter_catalog_rows_by_capability,
+        merge_with_catalog,
+    )
+
+    rows = merge_with_catalog(
+        [
+            GatewayModel(
+                id="deepseek-v4-pro",
+                name="DeepSeek V4 Pro",
+                context_window=None,
+                max_output_tokens=None,
+                input_modalities=(),
+                prompt_price_per_mtok=None,
+                completion_price_per_mtok=None,
+                supported_parameters=(),
+            ),
+            GatewayModel(
+                id="gpt-image-1.5",
+                name="GPT Image 1.5",
+                context_window=None,
+                max_output_tokens=None,
+                input_modalities=(),
+                prompt_price_per_mtok=None,
+                completion_price_per_mtok=None,
+                supported_parameters=(),
+            ),
+            GatewayModel(
+                id="my-private-custom-model",
+                name="Custom",
+                context_window=None,
+                max_output_tokens=None,
+                input_modalities=(),
+                prompt_price_per_mtok=None,
+                completion_price_per_mtok=None,
+                supported_parameters=(),
+            ),
+        ],
+        base_url="https://api.deepseek.com/v1",
+    )
+    chat_ids = [r.id for r in filter_catalog_rows_by_capability(rows, "chat")]
+    assert "deepseek-v4-pro" in chat_ids
+    assert "my-private-custom-model" in chat_ids
+    assert "gpt-image-1.5" not in chat_ids
+
+    img_ids = [r.id for r in filter_catalog_rows_by_capability(rows, "image_gen")]
+    assert img_ids[0] == "gpt-image-1.5"

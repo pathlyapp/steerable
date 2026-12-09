@@ -7,6 +7,7 @@ import {
   getCompatFlags,
   getProviderPresets,
   getLlmModels,
+  refreshModelCatalog,
   resolveProviderPreset,
   type CompatFlagDescriptor,
   type GatewayModelEntry,
@@ -60,6 +61,7 @@ interface DetailProps {
   showFooterSave: boolean;
   collapseAdvanced: boolean;
   focusKey: boolean;
+  lockChatEnabled?: boolean;
 }
 
 function origin(url?: string) {
@@ -68,7 +70,7 @@ function origin(url?: string) {
 
 export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProps>(
   function LlmConnectionDetail(
-    { connection, vendors, systemPrompt, execTimeoutSeconds, onSave, onReadyChange, saving, showFooterSave, collapseAdvanced, focusKey },
+    { connection, vendors, systemPrompt, execTimeoutSeconds, onSave, onReadyChange, saving, showFooterSave, collapseAdvanced, focusKey, lockChatEnabled },
     ref,
   ) {
   const [settings, setSettings] = useState<LlmConnection>(() => ({
@@ -78,6 +80,8 @@ export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProp
   const [liveEntries, setLiveEntries] = useState<GatewayModelEntry[]>([]);
   const [liveCatalogStatus, setLiveCatalogStatus] = useState<LiveCatalogStatus>('idle');
   const [modelsRefreshing, setModelsRefreshing] = useState(false);
+  const [catalogSyncing, setCatalogSyncing] = useState(false);
+  const [catalogSyncNote, setCatalogSyncNote] = useState<string | null>(null);
   const [keyTest, setKeyTest] = useState<
     | { status: 'idle' }
     | { status: 'testing' }
@@ -195,6 +199,10 @@ export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProp
     setKeyTest({ status: 'idle' });
   }, [settings.baseUrl, settings.apiKey, settings.provider]);
 
+  useEffect(() => {
+    setCatalogSyncNote(null);
+  }, [settings.model, settings.baseUrl]);
+
   const handleSwitchVendor = (vendorId: string) => {
     const vendor = vendors.find((v) => v.id === vendorId);
     if (!vendor) return;
@@ -229,6 +237,40 @@ export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProp
       setLiveCatalogStatus('offline');
     } finally {
       setModelsRefreshing(false);
+    }
+  };
+
+  const handleSyncCatalogInline = async () => {
+    const baseUrl = settings.baseUrl?.trim();
+    if (catalogSyncing) return;
+    setCatalogSyncing(true);
+    setCatalogSyncNote(null);
+    try {
+      const { result } = await refreshModelCatalog();
+      if (result.outcome === 'failed') {
+        setCatalogSyncNote(t('Catalog update failed. Continuing with the current catalog.'));
+        return;
+      }
+      if (baseUrl) {
+        const catalog = await getLlmModels({
+          baseUrl,
+          apiKey: settings.apiKey || undefined,
+          provider: settings.provider,
+          refresh: true,
+        });
+        setLiveEntries(catalog.models);
+        setLiveCatalogStatus(catalog.catalogStatus);
+        const refreshed = catalog.models.find((m) => m.id === settings.model.trim());
+        if (!refreshed || refreshed.capabilities === 'unknown') {
+          setCatalogSyncNote(
+            t('Catalog is up to date; this id is not listed (custom aliases still work).'),
+          );
+        }
+      }
+    } catch {
+      setCatalogSyncNote(t('Catalog update failed. Continuing with the current catalog.'));
+    } finally {
+      setCatalogSyncing(false);
     }
   };
 
@@ -375,6 +417,23 @@ export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProp
                     onChange={(e) => setSettings({ ...settings, label: e.target.value })} />
                 </label>
 
+                <label className="flex items-start gap-2 rounded-agent-md border border-agent-border/70 bg-agent-muted/20 px-2.5 py-2 text-xs text-agent-foreground">
+                  <input
+                    type="checkbox"
+                    data-testid="llm-connection-show-in-chat"
+                    checked={settings.enabled}
+                    disabled={saving || lockChatEnabled}
+                    onChange={(e) => setSettings({ ...settings, enabled: e.target.checked })}
+                    className="mt-0.5 h-3.5 w-3.5 accent-agent-foreground"
+                  />
+                  <span>
+                    <span className="block font-medium">{t('Show in chat model picker')}</span>
+                    <span className="mt-0.5 block text-[0.6875rem] text-agent-muted-foreground">
+                      {t('Turn off for providers dedicated to image generation or other non-chat tasks.')}
+                    </span>
+                  </span>
+                </label>
+
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-agent-muted-foreground">
                     Base URL
@@ -519,12 +578,33 @@ export const LlmConnectionDetail = forwardRef<LlmSettingsPanelHandle, DetailProp
                         selectedKnownEmpty ? (
                           <span>{t('Text chat')}</span>
                         ) : (
-                          <ModelCapabilityChips entry={selectedEntry} detail />
+                          <>
+                            <ModelCapabilityChips entry={selectedEntry} detail />
+                            {selectedEntry.capabilities === 'unknown' && (
+                              <button
+                                type="button"
+                                data-testid="llm-model-catalog-sync-inline"
+                                disabled={catalogSyncing}
+                                onClick={() => void handleSyncCatalogInline()}
+                                className="text-[0.6875rem] text-agent-foreground underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {catalogSyncing ? t('Updating catalog…') : t('Update capability catalog')}
+                              </button>
+                            )}
+                          </>
                         )
                       ) : (
                         <span>{t('Capabilities unrecognized (not in the gateway catalog)')}</span>
                       )}
                     </div>
+                  )}
+                  {catalogSyncNote && selectedEntry?.capabilities === 'unknown' && (
+                    <p
+                      data-testid="llm-model-catalog-sync-note"
+                      className="mt-1 text-[0.6875rem] text-agent-muted-foreground"
+                    >
+                      {catalogSyncNote}
+                    </p>
                   )}
                   <p className="mt-1.5 text-[0.6875rem] text-agent-muted-foreground">
                     {liveCatalogStatus === 'live'

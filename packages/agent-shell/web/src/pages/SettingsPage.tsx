@@ -226,7 +226,7 @@ export function SettingsPage() {
     case 'skills':
       return (
         <SettingPageShell
-          title="Skills"
+          title={t('Skills')}
           description={t('Import local skill folders and inspect loaded workspace skills.')}
           width="wide"
           banner={previewBanner}

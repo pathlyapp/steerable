@@ -1,11 +1,22 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { getCatalogProviders, getLlmSettingsDocument, setLlmSettingsDocument, type LlmConnection, type LlmSettingsDocument } from '@/lib/local-api';
+import {
+  getCatalogProviders,
+  getLlmSettingsDocument,
+  setLlmSettingsDocument,
+  type CapabilityKind,
+  type LlmConnection,
+  type LlmSettingsDocument,
+} from '@/lib/local-api';
 import { hasHostBridge } from '@/lib/host-bridge';
 import { t } from '@/i18n';
 import { FALLBACK_VENDORS, defaultModelForVendor, llmProviderFromWireKind, mergeVendorOptions, type VendorOption } from './llm-vendors';
 import { LlmConnectionDetail } from './LlmConnectionDetail';
 import { LlmConnectionList, KEEP_AVAILABLE } from './LlmConnectionList';
 import { LlmProviderDirectory } from './LlmProviderDirectory';
+import {
+  findClientCapabilityReferences,
+  removeConnectionWithClientCleanup,
+} from './capability-slots';
 
 export interface LlmSettingsPanelHandle {
   save: () => Promise<void>;
@@ -50,6 +61,8 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, PanelProps>(f
   const [localRoute, setLocalRoute] = useState<string | null>(initialConnectionId ?? (openDefaultDetail ? 'default' : null));
   const route = connectionRoute === undefined ? localRoute : connectionRoute;
   const [draft, setDraft] = useState<LlmConnection | null>(null);
+  const [returnToCapability, setReturnToCapability] = useState<CapabilityKind | null>(null);
+  const [expandedSlot, setExpandedSlot] = useState<CapabilityKind | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedOk, setSavedOk] = useState(false);
   const writing = useRef(false);
@@ -123,21 +136,109 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, PanelProps>(f
       {connection ? <fieldset disabled={saving} className="min-w-0 space-y-4">
         <LlmConnectionDetail key={connection.id} ref={detailRef} connection={connection} vendors={vendors}
           systemPrompt={doc.systemPrompt} execTimeoutSeconds={doc.execTimeoutSeconds}
+          lockChatEnabled={
+            connection.enabled &&
+            doc.connections.filter((c) => c.enabled).length === 1 &&
+            route !== 'new'
+          }
           focusKey={focusKey} showFooterSave={showFooterSave} collapseAdvanced={collapseAdvanced}
-          saving={saving} onReadyChange={setReady} onSave={(draft, globals) => persist({
-            ...doc, ...globals,
-            connections: route === 'new' ? [...doc.connections, draft] : doc.connections.map(c => c.id === draft.id ? draft : c),
-          })} />
-        {route !== 'new' && <div className="border-t border-agent-border pt-3">
-          <button type="button" className="text-xs text-agent-destructive disabled:opacity-50" disabled={doc.connections.length === 1}
-            onClick={() => void persist({ ...doc, connections: doc.connections.filter(c => c.id !== connection.id) }, true)}>
-            {t('Delete connection')}
-          </button>
-          {doc.connections.length === 1 && <p className="mt-1 text-xs text-agent-muted-foreground">{t(KEEP_AVAILABLE)}</p>}
-        </div>}
+          saving={saving} onReadyChange={setReady} onSave={(savedConn, globals) => {
+            const nextConnections = route === 'new'
+              ? [...doc.connections, savedConn]
+              : doc.connections.map(c => c.id === savedConn.id ? savedConn : c);
+            const nextCaps = { ...(doc.capabilities ?? {}) };
+            const returningCap = route === 'new' ? returnToCapability : null;
+            if (returningCap === 'image_gen') {
+              nextCaps.imageGen = {
+                enabled: true,
+                connectionId: savedConn.id,
+                model: savedConn.model,
+              };
+            }
+            const nextDoc: LlmSettingsDocument = {
+              ...doc,
+              ...globals,
+              connections: nextConnections,
+              ...(Object.keys(nextCaps).length > 0 ? { capabilities: nextCaps } : {}),
+            };
+            if (returningCap) {
+              setReturnToCapability(null);
+              setExpandedSlot(returningCap);
+            }
+            return persist(nextDoc, Boolean(returningCap));
+          }} />
+        {route !== 'new' && (() => {
+          const enabledChatCount = doc.connections.filter((c) => c.enabled).length;
+          const deleteLocked = connection.enabled && enabledChatCount === 1;
+          return (
+            <div className="border-t border-agent-border pt-3">
+              <button
+                type="button"
+                className="text-xs text-agent-destructive disabled:opacity-50"
+                disabled={deleteLocked}
+                onClick={() => {
+                  const refs = findClientCapabilityReferences(doc, connection.id).filter(
+                    (kind) => kind !== 'chat',
+                  );
+                  if (refs.length > 0) {
+                    const labels = refs
+                      .map((kind) =>
+                        kind === 'image_gen'
+                          ? t('Image generation')
+                          : kind === 'helper'
+                            ? t('Helper model')
+                            : kind,
+                      )
+                      .join(', ');
+                    if (
+                      typeof window.confirm === 'function' &&
+                      !window.confirm(
+                        t('Deleting this provider will unbind: {capabilities}. Continue?', {
+                          capabilities: labels,
+                        }),
+                      )
+                    ) {
+                      return;
+                    }
+                  }
+                  void persist(removeConnectionWithClientCleanup(doc, connection.id), true);
+                }}
+              >
+                {t('Delete connection')}
+              </button>
+              {deleteLocked && (
+                <p className="mt-1 text-xs text-agent-muted-foreground">{t(KEEP_AVAILABLE)}</p>
+              )}
+            </div>
+          );
+        })()}
       </fieldset> : route === 'catalog' ?
-        <LlmProviderDirectory vendors={vendors} onSelect={vendor => { setDraft(draftConnection(vendor)); navigate('new'); }} /> :
-        <LlmConnectionList doc={doc} vendors={vendors} saving={saving} onNavigate={navigate} onSave={persist} />}
+        <LlmProviderDirectory
+          vendors={vendors}
+          onSelect={vendor => {
+            const created = draftConnection(vendor);
+            if (returnToCapability === 'image_gen') {
+              created.enabled = false;
+            }
+            setDraft(created);
+            navigate('new');
+          }}
+        /> :
+        <LlmConnectionList
+          doc={doc}
+          vendors={vendors}
+          saving={saving}
+          initialExpandedSlot={expandedSlot}
+          onNavigate={(next) => {
+            setReturnToCapability(null);
+            navigate(next);
+          }}
+          onAddProviderForCapability={(cap) => {
+            setReturnToCapability(cap);
+            navigate('catalog');
+          }}
+          onSave={persist}
+        />}
     </>}
   </div>;
 });

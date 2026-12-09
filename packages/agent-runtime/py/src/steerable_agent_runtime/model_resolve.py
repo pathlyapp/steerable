@@ -1,8 +1,8 @@
-"""Three-tier catalog resolution (W5.2.1): exact id → provider-scoped → prefix.
+"""Three-tier catalog resolution (W5.2.1 / Phase 29): exact → scoped → prefix.
 
-Prefix matching was the *only* resolution path before the catalog existed,
-and silent prefix drift is how wrong context windows went unnoticed for
-months. With the catalog, prefix is a fallback, not the main path:
+Reads from the active ``CatalogSnapshot`` (bundled snapshot, validated host
+cache when no older than bundled, plus optional local overrides) and supports
+hot-reloading without restarting the sidecar process.
 
 1. **exact** — ``provider/model`` is a catalog key verbatim.
 2. **scoped** — the model id alone, resolved within the named provider's
@@ -12,22 +12,89 @@ months. With the catalog, prefix is a fallback, not the main path:
    entry by accident.
 
 Every result carries its ``source`` so the caller can emit an observability
-event when resolution fell through to the conservative default (W5.2.3) —
-silent defaults are exactly how the drift stayed invisible.
+event when resolution fell through to the conservative default (W5.2.3).
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
-from .model_catalog import MODEL_ENTRIES, PROVIDER_ENTRIES
+from .model_catalog import (
+    MIN_VALID_MODELS,
+    MIN_VALID_PROVIDERS,
+    CatalogProvenance,
+    CatalogSnapshot,
+    load_catalog_snapshot,
+)
+
+_log = logging.getLogger(__name__)
 
 ResolveSource = Literal["exact", "scoped", "prefix", "leaf"]
 
 #: Minimum model-id length a prefix match may claim. Below this, prefixes
 #: are too greedy ("gpt-5" claiming "gpt-5.5-20251001"'s entry).
 MIN_PREFIX_CHARS = 6
+
+#: Active in-memory catalog snapshot. Swapped atomically by
+#: ``reload_model_catalog``; readers grab one reference per call.
+_active_snapshot: CatalogSnapshot = load_catalog_snapshot()
+
+
+def get_active_catalog() -> CatalogSnapshot:
+    """Return the currently active immutable catalog snapshot."""
+    return _active_snapshot
+
+
+def get_catalog_provenance() -> CatalogProvenance:
+    """Return provenance metadata for the currently active catalog snapshot."""
+    return _active_snapshot.provenance
+
+
+def reload_model_catalog(
+    *,
+    cache_path: str | Path | None = None,
+    overrides_path: str | Path | None = None,
+    min_models: int = MIN_VALID_MODELS,
+    min_providers: int = MIN_VALID_PROVIDERS,
+) -> CatalogProvenance:
+    """Hot-reload the active catalog from disk and invalidate gateway caches.
+
+    Also forwards the reload to the PyO3 native extension when available so
+    Python and Rust CoreLoop stay on the exact same snapshot.
+    """
+    global _active_snapshot
+    snapshot = load_catalog_snapshot(
+        cache_path=cache_path,
+        overrides_path=overrides_path,
+        min_models=min_models,
+        min_providers=min_providers,
+    )
+    _active_snapshot = snapshot
+
+    # Clear the 60s gateway listing cache so the next models.list re-joins
+    # against the newly loaded snapshot immediately.
+    from .gateway_catalog import clear_gateway_cache
+
+    clear_gateway_cache()
+
+    # Best-effort sync to Rust CoreLoop when the PyO3 native extension exposes
+    # reload_model_catalog (older native wheels lack it and fall back cleanly).
+    try:
+        import steerable_agent_runtime_native as native
+
+        reload_fn = getattr(native, "reload_model_catalog", None)
+        if callable(reload_fn):
+            reload_fn(
+                str(cache_path) if cache_path is not None else None,
+                str(overrides_path) if overrides_path is not None else None,
+            )
+    except Exception as exc:
+        _log.debug("native catalog reload skipped: %s", exc)
+
+    return snapshot.provenance
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,10 +105,14 @@ class CatalogHit:
     tool_format: str
     reasoning_levels: tuple[str, ...]
     source: ResolveSource
+    output_modalities: tuple[str, ...] = ("text",)
 
 
-def _entry(key: str, source: ResolveSource) -> CatalogHit:
-    context, modalities, tool_format, reasoning = MODEL_ENTRIES[key]
+def _entry(
+    snapshot: CatalogSnapshot, key: str, source: ResolveSource
+) -> CatalogHit:
+    context, modalities, tool_format, reasoning = snapshot.models[key]
+    output_modalities = snapshot.output_modalities.get(key, ("text",))
     return CatalogHit(
         key=key,
         context_window=context,
@@ -49,22 +120,25 @@ def _entry(key: str, source: ResolveSource) -> CatalogHit:
         tool_format=tool_format,
         reasoning_levels=reasoning,
         source=source,
+        output_modalities=output_modalities,
     )
 
 
 def resolve_in_catalog(provider: str | None, model: str) -> CatalogHit | None:
-    """Resolve a model against the built-in catalog; None = truly unknown."""
+    """Resolve a model against the active catalog; None = truly unknown."""
     if not model:
         return None
+    snapshot = _active_snapshot
+    models = snapshot.models
 
     # Tier 1: exact "provider/model".
     if provider:
         exact_key = f"{provider}/{model}"
-        if exact_key in MODEL_ENTRIES:
-            return _entry(exact_key, "exact")
-    if "/" in model and model in MODEL_ENTRIES:
+        if exact_key in models:
+            return _entry(snapshot, exact_key, "exact")
+    if "/" in model and model in models:
         # The model string already carries its provider ("openai/gpt-5.5").
-        return _entry(model, "exact")
+        return _entry(snapshot, model, "exact")
 
     # Tier 2: bare id within the named provider's namespace — gateways
     # namespace upstream vendors ("glm-5.3-flash" under openrouter resolves
@@ -73,11 +147,11 @@ def resolve_in_catalog(provider: str | None, model: str) -> CatalogHit | None:
         prefix = f"{provider}/"
         scoped = [
             key
-            for key in MODEL_ENTRIES
-            if key.startswith(prefix) and key[len(prefix):].rsplit("/", 1)[-1] == model
+            for key in models
+            if key.startswith(prefix) and key[len(prefix) :].rsplit("/", 1)[-1] == model
         ]
         if scoped:
-            return _entry(sorted(scoped)[0], "scoped")
+            return _entry(snapshot, sorted(scoped)[0], "scoped")
 
     # Tier 3: longest-prefix fallback, SAME provider only. Cross-provider
     # prefix is never offered: another vendor's deployment has different
@@ -88,7 +162,7 @@ def resolve_in_catalog(provider: str | None, model: str) -> CatalogHit | None:
         return None
     best: str | None = None
     best_len = 0
-    for key in MODEL_ENTRIES:
+    for key in models:
         key_provider, _, model_id = key.partition("/")
         if key_provider != provider:
             continue
@@ -98,7 +172,7 @@ def resolve_in_catalog(provider: str | None, model: str) -> CatalogHit | None:
             best = key
             best_len = len(model_id)
     if best is not None:
-        return _entry(best, "prefix")
+        return _entry(snapshot, best, "prefix")
     return None
 
 
@@ -109,21 +183,7 @@ def resolve_leaf_cross_provider(model: str) -> CatalogHit | None:
     gateway) carries a *wire* namespace that says nothing about the serving
     catalog namespace (``openrouter/qwen/qwen3.8-27b``), so every
     same-provider tier misses. The leaf (``qwen3.8-27b``) is matched across
-    all providers by exact, case-insensitive equality — never by prefix, so
-    ``qwen3.8-27b`` cannot claim ``qwen3.8-27b-instruct``'s entry.
-
-    Several providers may serve the same leaf with different facts (the
-    tier-3 caveat: 302ai's deepseek-reasoner lists no reasoning knob,
-    first-party does). The join picks deterministically: entries with known
-    reasoning levels first (the capability a listing can never advertise),
-    then the smallest context window (conservative — never budget against a
-    window only some deployments provide), then lexicographic key. The hit
-    carries ``source="leaf"`` so the join stays observable.
-
-    Endpoint modifiers are stripped before matching: gateways suffix a
-    variant class onto the canonical id (OpenRouter's ``:free`` / ``:batch``
-    / ``:extended``), and the modifier changes pricing or throughput, never
-    the model's capability descriptor.
+    all providers by exact, case-insensitive equality — never by prefix.
     """
     if not model:
         return None
@@ -131,19 +191,17 @@ def resolve_leaf_cross_provider(model: str) -> CatalogHit | None:
     leaf = leaf.split(":", 1)[0]
     if not leaf:
         return None
-    hits = [
-        key
-        for key in MODEL_ENTRIES
-        if key.rsplit("/", 1)[-1].lower() == leaf
-    ]
+    snapshot = _active_snapshot
+    models = snapshot.models
+    hits = [key for key in models if key.rsplit("/", 1)[-1].lower() == leaf]
     if not hits:
         return None
 
     def _rank(key: str) -> tuple[bool, int, str]:
-        context, _modalities, _tool_format, reasoning = MODEL_ENTRIES[key]
+        context, _modalities, _tool_format, reasoning = models[key]
         return (not reasoning, context, key)
 
-    return _entry(sorted(hits, key=_rank)[0], "leaf")
+    return _entry(snapshot, sorted(hits, key=_rank)[0], "leaf")
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,13 +218,8 @@ class ProviderEndpoint:
 
 
 def provider_endpoint(provider: str) -> ProviderEndpoint | None:
-    """Catalog endpoint facts for a provider; None = provider not catalogued.
-
-    Feeding ``compat_for_base_url`` so a new gateway needs no hand-written
-    host entry. Compat *flags* stay hand-owned (W5.3.2): they describe wire
-    behavior facts the upstream catalog does not track.
-    """
-    row = PROVIDER_ENTRIES.get(provider)
+    """Catalog endpoint facts for a provider; None = provider not catalogued."""
+    row = _active_snapshot.providers.get(provider)
     if row is None:
         return None
     api, env = row
@@ -214,19 +267,11 @@ def _wire_kind(provider_id: str, api: str | None, formats: set[str]) -> str:
 
 
 def describe_catalog_providers() -> list[dict[str, Any]]:
-    """Host settings pickers: one row per catalogued serving provider.
-
-    Same service pattern as ``compat.describe`` / ``presets.describe``: the
-    bundled catalog is the source of truth for default URLs and chat-capable
-    model ids. ``wireKind`` is the sidecar factory kind. ``apiBaseUrl`` is
-    None when neither the catalog nor the first-party SDK default knows an
-    endpoint — the host then collects one by hand. Embedding / TTS / video
-    ids (``tool_format == "none"``) are omitted so the model list is what a
-    chat agent can actually call.
-    """
+    """Host settings pickers: one row per catalogued serving provider."""
+    snapshot = _active_snapshot
     models_by_provider: dict[str, list[str]] = {}
     formats_by_provider: dict[str, set[str]] = {}
-    for key, row in MODEL_ENTRIES.items():
+    for key, row in snapshot.models.items():
         provider_id, _, model_id = key.partition("/")
         if not provider_id or not model_id:
             continue
@@ -237,8 +282,8 @@ def describe_catalog_providers() -> list[dict[str, Any]]:
         formats_by_provider.setdefault(provider_id, set()).add(tool_format)
 
     described: list[dict[str, Any]] = []
-    for provider_id in sorted(PROVIDER_ENTRIES):
-        api, env_vars = PROVIDER_ENTRIES[provider_id]
+    for provider_id in sorted(snapshot.providers):
+        api, env_vars = snapshot.providers[provider_id]
         models = models_by_provider.get(provider_id, [])
         if not models:
             continue
@@ -258,19 +303,13 @@ def describe_catalog_providers() -> list[dict[str, Any]]:
 
 
 def catalog_provider_for_base_url(base_url: str | None) -> str | None:
-    """The catalog provider serving ``base_url``, matched by URL host.
-
-    Our configs name the *wire* provider (``openai`` for any
-    OpenAI-compatible gateway); the catalog namespaces models under the
-    *serving* provider. A deployment pointing at openrouter.ai must resolve
-    models in openrouter's namespace, or every scoped lookup misses.
-    """
+    """The catalog provider serving ``base_url``, matched by URL host."""
     if not base_url:
         return None
     host = base_url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
     if not host:
         return None
-    for provider, (api, _env) in PROVIDER_ENTRIES.items():
+    for provider, (api, _env) in _active_snapshot.providers.items():
         if not api:
             continue
         api_host = api.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()

@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.27](https://github.com/pathlyapp/steerable/compare/v0.14.26...v0.14.27) - 2026-12-09
+
+### Added
+
+- **shell:** Sync the model catalog and add image generation slots.
+
 ## [0.14.26](https://github.com/pathlyapp/steerable/compare/v0.14.25...v0.14.26) - 2026-12-08
 
 ### Added
