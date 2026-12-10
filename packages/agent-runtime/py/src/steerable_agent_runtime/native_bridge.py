@@ -772,6 +772,7 @@ async def run_native(
     stream_counter = [0]
     tool_cancel_reason = ["cancelled"]
     run_started = time.monotonic()
+    loop._run_started = run_started
     surrogate_mode = [False]
     logger.info("CoreLoop engine=rust chat_id=%s", chat_id)
 

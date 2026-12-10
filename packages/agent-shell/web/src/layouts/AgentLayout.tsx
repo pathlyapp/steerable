@@ -38,7 +38,13 @@ import {
   settingsChrome,
 } from '@/lib/host-tools';
 import { t } from '@/i18n';
-import { BRAND_NAME } from '@/brand';
+import { BRAND_NAME, getBrandSidebarMinWidth } from '@/brand';
+import {
+  MacCollapsedToolbarProvider,
+  MacWindowChromeProvider,
+  useMacWindowChrome,
+  WindowsCaptionControls,
+} from '@/lib/mac-window-chrome';
 import { chatWindowTitle } from '@/lib/chat-row-keys';
 import {
   closeRightPanelTab,
@@ -113,6 +119,27 @@ const DEFAULT_SIDEBAR_WIDTH = 244;
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 420;
 
+function sidebarWidthFloor(): number {
+  return getBrandSidebarMinWidth() ?? DEFAULT_SIDEBAR_WIDTH;
+}
+
+function readSidebarWidth(): number {
+  const floor = sidebarWidthFloor();
+  let next = floor;
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    if (saved) {
+      const n = parseInt(saved, 10);
+      if (!Number.isNaN(n) && n >= MIN_SIDEBAR_WIDTH && n <= MAX_SIDEBAR_WIDTH) {
+        next = Math.max(n, floor);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return next;
+}
+
 const TERMINAL_OPEN_KEY = 'deeppath.agent.terminalOpen';
 const RIGHT_PANEL_KEY = 'deeppath.agent.rightPanel.v2';
 const LEGACY_RIGHT_PANEL_KEY = 'deeppath.agent.rightPanel';
@@ -130,16 +157,20 @@ export function computeMaxRightPanelWidth(input: {
   viewportWidth: number;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
+  flushChrome?: boolean;
 }): number {
+  const splitterWidth = input.flushChrome ? 0 : SPLITTER_WIDTH;
+  const outerPadding = input.flushChrome ? 0 : OUTER_HORIZONTAL_PADDING;
+  const collapsedWidth = input.flushChrome ? 0 : COLLAPSED_RAIL_WIDTH;
   const leftOccupied = input.sidebarCollapsed
-    ? COLLAPSED_RAIL_WIDTH
-    : input.sidebarWidth + SPLITTER_WIDTH;
+    ? collapsedWidth
+    : input.sidebarWidth + splitterWidth;
   const availableForRight =
     input.viewportWidth -
     leftOccupied -
-    OUTER_HORIZONTAL_PADDING -
+    outerPadding -
     MIN_CHAT_PANEL_WIDTH -
-    SPLITTER_WIDTH;
+    splitterWidth;
   return Math.min(MAX_TERMINAL_WIDTH, Math.max(MIN_TERMINAL_WIDTH, availableForRight));
 }
 
@@ -148,6 +179,7 @@ export function clampRightPanelWidthForViewport(input: {
   viewportWidth: number;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
+  flushChrome?: boolean;
 }): number {
   const maxRight = computeMaxRightPanelWidth(input);
   return Math.min(maxRight, Math.max(MIN_TERMINAL_WIDTH, input.desiredWidth));
@@ -157,14 +189,17 @@ export function computeMaxSidebarWidth(input: {
   viewportWidth: number;
   rightPanelOpen: boolean;
   rightPanelWidth: number;
+  flushChrome?: boolean;
 }): number {
   if (!input.rightPanelOpen) return MAX_SIDEBAR_WIDTH;
-  const rightOccupied = input.rightPanelWidth + SPLITTER_WIDTH;
+  const splitterWidth = input.flushChrome ? 0 : SPLITTER_WIDTH;
+  const outerPadding = input.flushChrome ? 0 : OUTER_HORIZONTAL_PADDING;
+  const rightOccupied = input.rightPanelWidth + splitterWidth;
   const availableForSidebar =
     input.viewportWidth -
-    OUTER_HORIZONTAL_PADDING -
+    outerPadding -
     MIN_CHAT_PANEL_WIDTH -
-    SPLITTER_WIDTH -
+    splitterWidth -
     rightOccupied;
   return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, availableForSidebar));
 }
@@ -333,9 +368,11 @@ function AgentLayoutContent() {
       .catch(() => {});
   }, [chatId]);
 
-  const [sidebarWidth, setSidebarWidth] = useState<number>(
-    DEFAULT_SIDEBAR_WIDTH,
-  );
+  const macChrome = useMacWindowChrome();
+  const macFlushRef = useRef<boolean>(macChrome.customTitlebar);
+  macFlushRef.current = macChrome.customTitlebar;
+
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1440,
   );
@@ -368,25 +405,12 @@ function AgentLayoutContent() {
   // the freshest value (the `mouseup` cleanup needs to persist the last
   // width, but it captures `sidebarWidth` from the closure — without a ref
   // it would lag one frame behind on fast drags).
-  const sidebarWidthRef = useRef<number>(DEFAULT_SIDEBAR_WIDTH);
+  const sidebarWidthRef = useRef<number>(sidebarWidth);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
-      if (saved) {
-        const n = parseInt(saved, 10);
-        if (
-          !Number.isNaN(n) &&
-          n >= MIN_SIDEBAR_WIDTH &&
-          n <= MAX_SIDEBAR_WIDTH
-        ) {
-          setSidebarWidth(n);
-          sidebarWidthRef.current = n;
-        }
-      }
-    } catch {
-      /* ignore */
-    }
+    const next = readSidebarWidth();
+    setSidebarWidth(next);
+    sidebarWidthRef.current = next;
   }, []);
 
   const rightDockOpenRef = useRef<boolean>(false);
@@ -401,10 +425,11 @@ function AgentLayoutContent() {
         viewportWidth: window.innerWidth,
         rightPanelOpen: rightDockOpenRef.current,
         rightPanelWidth: effectiveRightWidthRef.current,
+        flushChrome: macFlushRef.current,
       });
       const next = Math.min(
         maxSidebar,
-        Math.max(MIN_SIDEBAR_WIDTH, e.clientX),
+        Math.max(getBrandSidebarMinWidth() ?? MIN_SIDEBAR_WIDTH, e.clientX),
       );
       sidebarWidthRef.current = next;
       setSidebarWidth(next);
@@ -433,13 +458,11 @@ function AgentLayoutContent() {
   }, [isResizing]);
 
   const resetWidth = useCallback(() => {
-    setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
-    sidebarWidthRef.current = DEFAULT_SIDEBAR_WIDTH;
+    const next = sidebarWidthFloor();
+    setSidebarWidth(next);
+    sidebarWidthRef.current = next;
     try {
-      window.localStorage.setItem(
-        SIDEBAR_WIDTH_KEY,
-        String(DEFAULT_SIDEBAR_WIDTH),
-      );
+      window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(next));
     } catch {
       /* ignore */
     }
@@ -797,10 +820,12 @@ function AgentLayoutContent() {
         viewportWidth: window.innerWidth,
         sidebarWidth: sidebarWidthRef.current,
         sidebarCollapsed: sidebarCollapsedRef.current,
+        flushChrome: macFlushRef.current,
       });
+      const rightEdgeOffset = macFlushRef.current ? 0 : 6;
       const next = Math.min(
         maxRight,
-        Math.max(MIN_TERMINAL_WIDTH, window.innerWidth - 6 - e.clientX),
+        Math.max(MIN_TERMINAL_WIDTH, window.innerWidth - rightEdgeOffset - e.clientX),
       );
       terminalWidthRef.current = next;
       setTerminalWidth(next);
@@ -999,19 +1024,99 @@ function AgentLayoutContent() {
     viewportWidth,
     sidebarWidth,
     sidebarCollapsed,
+    flushChrome: macChrome.customTitlebar,
   });
   rightDockOpenRef.current = rightDockOpen;
   effectiveRightWidthRef.current = effectiveTerminalWidth;
   const layoutRootRef = useRef<HTMLDivElement>(null);
   useSelectionScopeIsolation(layoutRootRef);
 
+  const packTopBanners = getPackTopBanners();
+  const hasTopBanner = safeModeActive || packTopBanners.length > 0;
+  const sidebarSplitterClass = macChrome.customTitlebar
+    ? 'relative z-20 -mx-[3px] w-[6px] flex-shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-agent-accent/25'
+    : 'w-1 flex-shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-agent-border/60';
+
+  const macCollapsedToolbar =
+    macChrome.customTitlebar && sidebarCollapsed && !onSettingsPage ? (
+      <div
+        data-testid="mac-collapsed-sidebar-toolbar"
+        className="flex shrink-0 items-center gap-0.5 pr-1"
+      >
+        <button
+          type="button"
+          onClick={toggleSidebarCollapsed}
+          className="flex h-7 w-7 items-center justify-center rounded-full text-agent-muted-foreground transition-colors duration-200 hover:bg-agent-foreground/5 hover:text-agent-foreground"
+          title={t('Expand sidebar')}
+          aria-label={t('Expand sidebar')}
+        >
+          <LuPanelLeftOpen className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          data-testid="sidebar-rail-new-chat"
+          onClick={() => navigate('/agent')}
+          className={[
+            'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+            onNewChatHome
+              ? 'bg-agent-foreground/10 text-agent-foreground'
+              : 'text-agent-foreground/85 hover:bg-agent-foreground/5 hover:text-agent-foreground',
+          ].join(' ')}
+          title={t('Start a new chat')}
+          aria-label={t('Start a new chat')}
+        >
+          <LuSquarePen className="h-3.5 w-3.5" />
+        </button>
+        {pluginsAvailable && (
+          <button
+            type="button"
+            data-testid="sidebar-rail-plugins"
+            onClick={() => navigate('/settings?section=plugins')}
+            className={[
+              'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+              onPluginsSettings
+                ? 'bg-agent-foreground/10 text-agent-foreground'
+                : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+            ].join(' ')}
+            title={t('Experts · Skills · Connectors')}
+            aria-label={t('Experts · Skills · Connectors')}
+          >
+            <LuBlocks className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {hasGeneralSettingsChrome() && (
+          <button
+            type="button"
+            data-testid="sidebar-rail-settings"
+            onClick={() => navigate('/settings')}
+            className={[
+              'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+              onGeneralSettings
+                ? 'bg-agent-foreground/10 text-agent-foreground'
+                : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+            ].join(' ')}
+            title={t('Settings')}
+            aria-label={t('Settings')}
+          >
+            <LuSettings className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    ) : null;
+
   return (
-    <div ref={layoutRootRef} className="relative flex h-full w-full bg-agent-muted/30">
+    <div
+      ref={layoutRootRef}
+      className={`relative flex h-full w-full ${
+        macChrome.customTitlebar ? 'bg-agent-canvas' : 'bg-agent-muted/30'
+      }`}
+    >
+      <WindowsCaptionControls />
       {onSettingsPage ? (
         <>
           <div
             className="hidden h-full flex-shrink-0 select-none sm:block"
-            style={{ width: Math.max(sidebarWidth, DEFAULT_SIDEBAR_WIDTH) }}
+            style={{ width: Math.max(sidebarWidth, sidebarWidthFloor()) }}
           >
             <SettingsSidebar
               entries={settingsEntries}
@@ -1026,78 +1131,80 @@ function AgentLayoutContent() {
             aria-label={t('Resize sidebar')}
             onMouseDown={() => setIsResizing(true)}
             onDoubleClick={resetWidth}
-            className="hidden w-1 flex-shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-agent-border/60 sm:block"
+            className={`hidden sm:block ${sidebarSplitterClass}`}
             title={t('Drag to resize the sidebar (double-click to reset)')}
           />
         </>
       ) : sidebarCollapsed ? (
-        // 收起态：窄 rail 提供展开、新对话、插件与底部设置快捷入口。
-        <div className="flex h-full w-10 flex-shrink-0 select-none flex-col items-center border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
-          <div className="flex h-11 w-full items-center justify-center">
-            <button
-              type="button"
-              onClick={toggleSidebarCollapsed}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-agent-muted-foreground transition-colors duration-200 hover:bg-agent-foreground/5 hover:text-agent-foreground"
-              title={t('Expand sidebar')}
-              aria-label={t('Expand sidebar')}
-            >
-              <LuPanelLeftOpen className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="flex flex-col items-center gap-0.5 pb-1">
-            <button
-              type="button"
-              data-testid="sidebar-rail-new-chat"
-              onClick={() => navigate('/agent')}
-              className={[
-                'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
-                onNewChatHome
-                  ? 'bg-agent-foreground/10 text-agent-foreground'
-                  : 'text-agent-foreground/85 hover:bg-agent-foreground/5 hover:text-agent-foreground',
-              ].join(' ')}
-              title={t('Start a new chat')}
-              aria-label={t('Start a new chat')}
-            >
-              <LuSquarePen className="h-3.5 w-3.5" />
-            </button>
-            {pluginsAvailable && (
+        macChrome.customTitlebar ? null : (
+          // 收起态：窄 rail 提供展开、新对话、插件与底部设置快捷入口。
+          <div className="flex h-full w-10 flex-shrink-0 select-none flex-col items-center border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
+            <div className="flex h-11 w-full items-center justify-center">
               <button
                 type="button"
-                data-testid="sidebar-rail-plugins"
-                onClick={() => navigate('/settings?section=plugins')}
-                className={[
-                  'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
-                  onPluginsSettings
-                    ? 'bg-agent-foreground/10 text-agent-foreground'
-                    : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
-                ].join(' ')}
-                title={t('Experts · Skills · Connectors')}
-                aria-label={t('Experts · Skills · Connectors')}
+                onClick={toggleSidebarCollapsed}
+                className="flex h-7 w-7 items-center justify-center rounded-full text-agent-muted-foreground transition-colors duration-200 hover:bg-agent-foreground/5 hover:text-agent-foreground"
+                title={t('Expand sidebar')}
+                aria-label={t('Expand sidebar')}
               >
-                <LuBlocks className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          {hasGeneralSettingsChrome() && (
-            <div className="mt-auto flex w-full flex-col items-center border-t border-agent-border/40 py-1.5">
-              <button
-                type="button"
-                data-testid="sidebar-rail-settings"
-                onClick={() => navigate('/settings')}
-                className={[
-                  'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
-                  onGeneralSettings
-                    ? 'bg-agent-foreground/10 text-agent-foreground'
-                    : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
-                ].join(' ')}
-                title={t('Settings')}
-                aria-label={t('Settings')}
-              >
-                <LuSettings className="h-3.5 w-3.5" />
+                <LuPanelLeftOpen className="h-3.5 w-3.5" />
               </button>
             </div>
-          )}
-        </div>
+            <div className="flex flex-col items-center gap-0.5 pb-1">
+              <button
+                type="button"
+                data-testid="sidebar-rail-new-chat"
+                onClick={() => navigate('/agent')}
+                className={[
+                  'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+                  onNewChatHome
+                    ? 'bg-agent-foreground/10 text-agent-foreground'
+                    : 'text-agent-foreground/85 hover:bg-agent-foreground/5 hover:text-agent-foreground',
+                ].join(' ')}
+                title={t('Start a new chat')}
+                aria-label={t('Start a new chat')}
+              >
+                <LuSquarePen className="h-3.5 w-3.5" />
+              </button>
+              {pluginsAvailable && (
+                <button
+                  type="button"
+                  data-testid="sidebar-rail-plugins"
+                  onClick={() => navigate('/settings?section=plugins')}
+                  className={[
+                    'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+                    onPluginsSettings
+                      ? 'bg-agent-foreground/10 text-agent-foreground'
+                      : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+                  ].join(' ')}
+                  title={t('Experts · Skills · Connectors')}
+                  aria-label={t('Experts · Skills · Connectors')}
+                >
+                  <LuBlocks className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            {hasGeneralSettingsChrome() && (
+              <div className="mt-auto flex w-full flex-col items-center border-t border-agent-border/40 py-1.5">
+                <button
+                  type="button"
+                  data-testid="sidebar-rail-settings"
+                  onClick={() => navigate('/settings')}
+                  className={[
+                    'flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200',
+                    onGeneralSettings
+                      ? 'bg-agent-foreground/10 text-agent-foreground'
+                      : 'text-agent-muted-foreground hover:bg-agent-foreground/5 hover:text-agent-foreground',
+                  ].join(' ')}
+                  title={t('Settings')}
+                  aria-label={t('Settings')}
+                >
+                  <LuSettings className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )
       ) : (
         <>
           <div className="h-full flex-shrink-0" style={{ width: sidebarWidth }}>
@@ -1109,140 +1216,173 @@ function AgentLayoutContent() {
               hiddenNavItems={hiddenNavItems}
             />
           </div>
-          {/* Drag handle — 1px wide, 4px hit area via padding. */}
+          {/* Drag handle — 1px wide, 4px hit area via padding (zero-gap overlay on macOS). */}
           <div
             role="separator"
             aria-orientation="vertical"
             aria-label={t('Resize sidebar')}
             onMouseDown={() => setIsResizing(true)}
             onDoubleClick={resetWidth}
-            className="w-1 flex-shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-agent-border/60"
+            className={sidebarSplitterClass}
             title={t('Drag to resize the sidebar (double-click to reset)')}
           />
         </>
       )}
-      <div className="h-full min-w-0 flex-1 p-1.5">
-        <div className="flex h-full w-full">
-          <div className="chat-panel-container flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-agent-lg bg-agent-canvas shadow-sm sm:min-w-[320px]">
-            {safeModeActive && (
-              <SafeRecoveryBanner
-                onResetComplete={() => {
-                  setSafeModeActive(false);
-                  void fetchActiveApplication(false).then(setActiveApp);
-                }}
-              />
-            )}
-            {getPackTopBanners().map((BannerComponent, idx) => (
-              <BannerComponent key={idx} />
-            ))}
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <Outlet
-                context={{
-                  ...data,
-                  registerChatMessageSender,
-                  sendChatMessage,
-                  inspectTask,
-                  chatSlots: packChatSlots,
-                  rightPanel,
-                  openPanelIds,
-                  hiddenPanelCount,
-                  hiddenPanelTitle,
-                  onOpenRightPanel: expandRightSide,
-                  hiddenNavItems,
-                  onExitSettings: exitSettings,
-                } satisfies AgentOutletContext}
-              />
-            </div>
-            {settingsChrome('insights') && <InsightsConsentBanner />}
-          </div>
-          {rightDockOpen && (
-            <>
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t('Resize right panel')}
-                onMouseDown={() => setIsTerminalResizing(true)}
-                onDoubleClick={resetTerminalWidth}
-                className="w-1 flex-shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-agent-border/60"
-                title={t('Drag to resize the right panel (double-click to reset)')}
-              />
-              <div
-                className="flex h-full flex-shrink-0 flex-col overflow-hidden rounded-agent-lg bg-agent-canvas shadow-sm"
-                style={{ width: effectiveTerminalWidth }}
-                data-testid={inspectedTask ? 'task-process-dock' : 'terminal-panel'}
-              >
-                {panelOpen && panelEntry && (
-                  <RightPanelTabBar
-                    tabs={panelEntry.tabs}
-                    activeTabId={panelEntry.activeTabId}
-                    slots={packChatSlots}
-                    showTerminal={hostToolChrome('terminal')}
-                    onActivate={activatePanelTab}
-                    onClose={closePanelTab}
-                    onOpen={openPanelKind}
-                    onCollapse={collapseRightSide}
-                  />
-                )}
-                <div className="relative min-h-0 flex-1" data-selection-scope="right-panel">
-                  {inspectedTask ? (
-                    <TaskProcessPanel
-                      inspected={inspectedTask}
-                      onClose={closeTaskProcess}
-                      onShowTerminal={
-                        hostToolChrome('terminal') ? showTerminalFromTask : undefined
-                      }
-                    />
-                  ) : (
-                    panelEntry?.tabs.map((tab) => {
-                      const visible = tab.id === panelEntry.activeTabId;
-                      const slot = packChatSlots.find((item) => item.slotId === tab.kind);
-                      const keepMounted = tab.kind === 'terminal' || slot?.keepMounted === true;
-                      if (!shouldMountRightPanelTab(
-                        tab.id,
-                        panelEntry.activeTabId,
-                        keepMounted,
-                      )) return null;
-                      return (
-                        <div key={tab.id} className={visible ? 'h-full' : 'hidden'}>
-                          {tab.kind === 'terminal' ? (
-                            <TerminalPanel
-                              onClose={() => closePanelTab(tab.id)}
-                              onShowTaskProcess={recentTask ? showRecentTask : undefined}
-                              taskProcessTitle={recentTask?.title}
-                            />
-                          ) : (
-                            (() => {
-                              if (!slot) return null;
-                              const SlotPanel = slot.Component;
-                              return (
-                                <SlotPanel
-                                  chatId={chatId ?? ''}
-                                  tabId={tab.id}
-                                  contentId={tab.contentId === tab.kind ? undefined : tab.contentId}
-                                  onTitleChange={(title) => {
-                                    const current = panelEntryRef.current;
-                                    if (!current || !title) return;
-                                    const existing = current.tabs.find((item) => item.id === tab.id);
-                                    if (!existing || existing.title === title) return;
-                                    const tabs = current.tabs.map((item) =>
-                                      item.id === tab.id ? { ...item, title } : item);
-                                    applyPanelEntry({ ...current, tabs });
-                                  }}
-                                  onClose={() => closePanelTab(tab.id)}
-                                  onSubmitToChat={sendChatMessage}
-                                />
-                              );
-                            })()
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
+      <div className={`h-full min-w-0 flex-1 ${macChrome.customTitlebar ? '' : 'p-1.5'}`}>
+        <MacCollapsedToolbarProvider
+          toolbar={hasTopBanner ? null : macCollapsedToolbar}
+          mainColumnTouchesTopRight={!rightDockOpen && !hasTopBanner}
+          rightDockHasTabBar={Boolean(panelOpen && panelEntry)}
+        >
+          <div className="flex h-full w-full">
+            <div
+              className={`chat-panel-container flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-agent-canvas sm:min-w-[320px] ${
+                macChrome.customTitlebar ? '' : 'rounded-agent-lg shadow-sm'
+              }`}
+            >
+              {hasTopBanner && macChrome.customTitlebar && (
+                <div
+                  data-tauri-drag-region="deep"
+                  style={{
+                    minHeight: `${macChrome.titlebarHeightPx}px`,
+                    paddingLeft:
+                      macCollapsedToolbar && macChrome.enabled && !macChrome.fullscreen
+                        ? `${macChrome.trafficLightClearancePx}px`
+                        : undefined,
+                    paddingRight:
+                      !rightDockOpen && macChrome.windowsControlsClearancePx > 0
+                        ? `${macChrome.windowsControlsClearancePx}px`
+                        : undefined,
+                  }}
+                  className="flex w-full shrink-0 select-none items-center px-2.5"
+                >
+                  {macCollapsedToolbar}
                 </div>
+              )}
+              {safeModeActive && (
+                <SafeRecoveryBanner
+                  onResetComplete={() => {
+                    setSafeModeActive(false);
+                    void fetchActiveApplication(false).then(setActiveApp);
+                  }}
+                />
+              )}
+              {packTopBanners.map((BannerComponent, idx) => (
+                <BannerComponent key={idx} />
+              ))}
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <Outlet
+                  context={{
+                    ...data,
+                    registerChatMessageSender,
+                    sendChatMessage,
+                    inspectTask,
+                    chatSlots: packChatSlots,
+                    rightPanel,
+                    openPanelIds,
+                    hiddenPanelCount,
+                    hiddenPanelTitle,
+                    onOpenRightPanel: expandRightSide,
+                    hiddenNavItems,
+                    onExitSettings: exitSettings,
+                  } satisfies AgentOutletContext}
+                />
               </div>
-            </>
-          )}
-        </div>
+              {settingsChrome('insights') && <InsightsConsentBanner />}
+            </div>
+            {rightDockOpen && (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={t('Resize right panel')}
+                  onMouseDown={() => setIsTerminalResizing(true)}
+                  onDoubleClick={resetTerminalWidth}
+                  className={sidebarSplitterClass}
+                  title={t('Drag to resize the right panel (double-click to reset)')}
+                />
+                <div
+                  className={`flex h-full flex-shrink-0 flex-col overflow-hidden bg-agent-canvas ${
+                    macChrome.customTitlebar
+                      ? 'border-l border-agent-border/60'
+                      : 'rounded-agent-lg shadow-sm'
+                  }`}
+                  style={{ width: effectiveTerminalWidth }}
+                  data-testid={inspectedTask ? 'task-process-dock' : 'terminal-panel'}
+                >
+                  {panelOpen && panelEntry && (
+                    <RightPanelTabBar
+                      tabs={panelEntry.tabs}
+                      activeTabId={panelEntry.activeTabId}
+                      slots={packChatSlots}
+                      showTerminal={hostToolChrome('terminal')}
+                      onActivate={activatePanelTab}
+                      onClose={closePanelTab}
+                      onOpen={openPanelKind}
+                      onCollapse={collapseRightSide}
+                    />
+                  )}
+                  <div className="relative min-h-0 flex-1" data-selection-scope="right-panel">
+                    {inspectedTask ? (
+                      <TaskProcessPanel
+                        inspected={inspectedTask}
+                        onClose={closeTaskProcess}
+                        onShowTerminal={
+                          hostToolChrome('terminal') ? showTerminalFromTask : undefined
+                        }
+                      />
+                    ) : (
+                      panelEntry?.tabs.map((tab) => {
+                        const visible = tab.id === panelEntry.activeTabId;
+                        const slot = packChatSlots.find((item) => item.slotId === tab.kind);
+                        const keepMounted = tab.kind === 'terminal' || slot?.keepMounted === true;
+                        if (!shouldMountRightPanelTab(
+                          tab.id,
+                          panelEntry.activeTabId,
+                          keepMounted,
+                        )) return null;
+                        return (
+                          <div key={tab.id} className={visible ? 'h-full' : 'hidden'}>
+                            {tab.kind === 'terminal' ? (
+                              <TerminalPanel
+                                onClose={() => closePanelTab(tab.id)}
+                                onShowTaskProcess={recentTask ? showRecentTask : undefined}
+                                taskProcessTitle={recentTask?.title}
+                              />
+                            ) : (
+                              (() => {
+                                if (!slot) return null;
+                                const SlotPanel = slot.Component;
+                                return (
+                                  <SlotPanel
+                                    chatId={chatId ?? ''}
+                                    tabId={tab.id}
+                                    contentId={tab.contentId === tab.kind ? undefined : tab.contentId}
+                                    onTitleChange={(title) => {
+                                      const current = panelEntryRef.current;
+                                      if (!current || !title) return;
+                                      const existing = current.tabs.find((item) => item.id === tab.id);
+                                      if (!existing || existing.title === title) return;
+                                      const tabs = current.tabs.map((item) =>
+                                        item.id === tab.id ? { ...item, title } : item);
+                                      applyPanelEntry({ ...current, tabs });
+                                    }}
+                                    onClose={() => closePanelTab(tab.id)}
+                                    onSubmitToChat={sendChatMessage}
+                                  />
+                                );
+                              })()
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </MacCollapsedToolbarProvider>
       </div>
     </div>
   );
@@ -1250,10 +1390,12 @@ function AgentLayoutContent() {
 
 export function AgentLayout() {
   return (
-    <ApprovalPromptProvider>
-      <AskUserPromptProvider>
-        <AgentLayoutContent />
-      </AskUserPromptProvider>
-    </ApprovalPromptProvider>
+    <MacWindowChromeProvider>
+      <ApprovalPromptProvider>
+        <AskUserPromptProvider>
+          <AgentLayoutContent />
+        </AskUserPromptProvider>
+      </ApprovalPromptProvider>
+    </MacWindowChromeProvider>
   );
 }

@@ -21,7 +21,7 @@ export function LlmOnboardingCard({
     return (
       <div
         data-testid="llm-onboarding-banner"
-        className="mb-1.5 flex select-none items-center justify-between gap-2 rounded-agent-md border border-amber-500/30 bg-amber-500/[0.06] px-2.5 py-1.5 text-xs"
+        className="mx-2.5 mb-1.5 flex select-none items-center justify-between gap-2 rounded-agent-md border border-amber-500/30 bg-amber-500/[0.06] px-2.5 py-1.5 text-xs"
       >
         <span className="flex min-w-0 items-center gap-1.5 text-agent-foreground">
           <LuKeyRound className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -44,7 +44,7 @@ export function LlmOnboardingCard({
   return (
     <div
       data-testid="llm-onboarding-card"
-      className="mb-2.5 flex select-none items-center justify-between gap-3 rounded-agent-lg border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-2.5"
+      className="mx-2.5 mb-2.5 flex select-none items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-2.5"
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <span

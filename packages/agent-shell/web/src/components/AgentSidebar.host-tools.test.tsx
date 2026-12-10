@@ -50,12 +50,17 @@ vi.mock('@/lib/local-api', () => ({
   }),
 }));
 
-vi.mock('@/brand', () => ({
-  BRAND_NAME: '测试助手',
-  BRAND_TITLE: '测试助手',
-  getBrandMarkUrl: () => '',
-  DEFAULT_AGENT_ID: 'local-assistant',
-}));
+vi.mock('@/brand', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/brand')>();
+  return {
+    ...actual,
+    BRAND_NAME: '测试助手',
+    BRAND_TITLE: '测试助手',
+    getBrandMarkUrl: () => '',
+    getBrandLockupUrl: () => '',
+    DEFAULT_AGENT_ID: 'local-assistant',
+  };
+});
 
 const { AgentSidebar } = await import('./AgentSidebar');
 

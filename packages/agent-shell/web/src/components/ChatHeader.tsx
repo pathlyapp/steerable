@@ -52,6 +52,7 @@ import {
   saveJsonFile,
 } from '@/lib/portable';
 import { hostToolChrome } from '@/lib/host-tools';
+import { useMacWindowChrome } from '@/lib/mac-window-chrome';
 import { PanelToggleButton } from '@/layouts/PanelToggleButton';
 import { t } from '@/i18n';
 import { parseChatTitle, resolveChatDisplayTitle } from '@/lib/chat-title';
@@ -406,11 +407,31 @@ export function ChatHeader({
         )
       : null;
 
+  const macChrome = useMacWindowChrome();
   const iconButton =
     'flex h-7 shrink-0 items-center justify-center gap-1 rounded-full text-xs text-agent-muted-foreground transition-colors hover:bg-agent-foreground/5 hover:text-agent-foreground';
 
   return (
-    <header className="flex w-full min-w-0 select-none items-center gap-2 bg-agent-canvas px-2.5 py-1.5">
+    <header
+      data-tauri-drag-region={macChrome.customTitlebar ? 'deep' : undefined}
+      style={
+        macChrome.customTitlebar
+          ? {
+              minHeight: `${macChrome.titlebarHeightPx}px`,
+              paddingLeft:
+                macChrome.enabled && macChrome.collapsedToolbar && !macChrome.fullscreen
+                  ? `${macChrome.trafficLightClearancePx}px`
+                  : undefined,
+              paddingRight:
+                macChrome.mainHeaderRightClearancePx > 0
+                  ? `${macChrome.mainHeaderRightClearancePx}px`
+                  : undefined,
+            }
+          : undefined
+      }
+      className="flex w-full min-w-0 select-none items-center gap-2 bg-agent-canvas px-2.5 py-1.5"
+    >
+      {macChrome.collapsedToolbar}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span
           className="break-words text-xs font-medium text-agent-foreground"

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LuArrowLeft } from 'react-icons/lu';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { hasHostBridge } from '@/lib/host-bridge';
+import { useMacWindowChrome } from '@/lib/mac-window-chrome';
 import { t } from '@/i18n';
 import { useAppRelease } from '@/components/SidebarRelease';
 import { AgentsSettingsPanel } from '@/components/settings/AgentsSettingsPanel';
@@ -105,9 +106,42 @@ export function SettingsPage() {
     setSearchParams(next);
   };
 
+  const macChrome = useMacWindowChrome();
+
   const withMobileChrome = (page: ReactNode) => (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex flex-col gap-2 border-b border-agent-border/60 bg-agent-canvas px-4 py-2.5 sm:hidden">
+      {macChrome.customTitlebar ? (
+        <div
+          data-tauri-drag-region="deep"
+          data-testid="mac-settings-titlebar"
+          style={{
+            minHeight: `${macChrome.titlebarHeightPx}px`,
+            paddingRight:
+              macChrome.mainHeaderRightClearancePx > 0
+                ? `${macChrome.mainHeaderRightClearancePx}px`
+                : undefined,
+          }}
+          className="hidden w-full shrink-0 select-none sm:block"
+        />
+      ) : null}
+      <div
+        data-tauri-drag-region={macChrome.customTitlebar ? 'deep' : undefined}
+        style={
+          macChrome.customTitlebar
+            ? {
+                paddingLeft:
+                  macChrome.enabled && !macChrome.fullscreen
+                    ? `${macChrome.trafficLightClearancePx}px`
+                    : undefined,
+                paddingRight:
+                  macChrome.mainHeaderRightClearancePx > 0
+                    ? `${macChrome.mainHeaderRightClearancePx}px`
+                    : undefined,
+              }
+            : undefined
+        }
+        className="flex flex-col gap-2 border-b border-agent-border/60 bg-agent-canvas px-4 py-2.5 sm:hidden"
+      >
         <button
           type="button"
           data-testid="settings-mobile-back"

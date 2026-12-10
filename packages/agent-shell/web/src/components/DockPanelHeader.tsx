@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { LuX } from 'react-icons/lu';
+import { useMacWindowChrome } from '@/lib/mac-window-chrome';
 
 /**
  * 右侧 dock（终端 / 后台推理）的统一头部 chrome。
@@ -22,8 +23,24 @@ export function DockPanelHeader({
   /** 关闭按钮的 title / aria-label。 */
   closeLabel?: string;
 }) {
+  const macChrome = useMacWindowChrome();
+  const isTopTitlebar = macChrome.customTitlebar && !macChrome.rightDockHasTabBar;
   return (
-    <div className="flex items-center gap-2 border-b border-agent-border bg-agent-canvas px-3 py-1.5">
+    <div
+      data-tauri-drag-region={isTopTitlebar ? 'deep' : undefined}
+      style={
+        isTopTitlebar
+          ? {
+              minHeight: `${macChrome.titlebarHeightPx}px`,
+              paddingRight:
+                macChrome.rightDockHeaderRightClearancePx > 0
+                  ? `${macChrome.rightDockHeaderRightClearancePx}px`
+                  : undefined,
+            }
+          : undefined
+      }
+      className="flex items-center gap-2 border-b border-agent-border bg-agent-canvas px-3 py-1.5"
+    >
       <span className="min-w-0 flex-1 truncate text-[0.6875rem] text-agent-muted-foreground">
         {title}
       </span>

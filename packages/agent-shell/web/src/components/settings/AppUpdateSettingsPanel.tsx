@@ -1,8 +1,12 @@
 import { LuInfo } from 'react-icons/lu';
-import { BRAND_NAME } from '@/brand';
+import { BRAND_NAME, getBrandFramework } from '@/brand';
 import { useAppRelease } from '@/components/SidebarRelease';
 import { t } from '@/i18n';
 import { SettingRow, SettingSection } from './primitives';
+
+function frameworkHost(url: string): string {
+  return url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+}
 
 /**
  * 版本与更新面板：
@@ -15,6 +19,7 @@ export function AppUpdateSettingsPanel({
   showFallbackBrand?: boolean;
 } = {}) {
   const release = useAppRelease();
+  const framework = getBrandFramework();
   if (!release.version && !showFallbackBrand) return null;
 
   const detail =
@@ -61,6 +66,29 @@ export function AppUpdateSettingsPanel({
           }
         />
       </SettingSection>
+
+      {framework ? (
+        <SettingSection title={t('Framework')} testId="settings-section-framework">
+          <SettingRow
+            align="start"
+            title={framework.name}
+            description={
+              <>
+                <p>{t(framework.summary)}</p>
+                <a
+                  href={framework.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1.5 inline-flex text-agent-foreground underline decoration-agent-border underline-offset-2 hover:decoration-agent-foreground"
+                  data-testid="settings-framework-link"
+                >
+                  {frameworkHost(framework.url)}
+                </a>
+              </>
+            }
+          />
+        </SettingSection>
+      ) : null}
 
       {release.releaseNotes ? (
         <div

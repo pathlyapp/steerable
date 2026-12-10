@@ -146,12 +146,12 @@ async function runCli(options: CliOptions): Promise<number> {
   }
   if (!command) return tuiCommand(parsed, options, stdout, stderr);
   if (command === 'run') return runCommand(parsed, options, stdout, stderr);
-  if (command === 'chat') return dispatch(parsed, options, stdout, stderr, present(options, chatHelp()), chatCommand);
+  if (command === 'chat') return dispatch(parsed, options, stdout, stderr, present(options, chatHelp()), chatCommand, { startSidecar: false });
   if (command === 'children') return dispatch(parsed, options, stdout, stderr, present(options, childrenHelp()), childrenCommand);
   if (command === 'skills') return dispatch(parsed, options, stdout, stderr, present(options, skillsHelp()), skillsCommand);
-  if (command === 'mcp') return dispatch(parsed, options, stdout, stderr, present(options, mcpHelp()), mcpCommand);
-  if (command === 'app') return dispatch(parsed, options, stdout, stderr, present(options, appHelp()), appCommand);
-  if (command === 'memory') return dispatch(parsed, options, stdout, stderr, present(options, memoryHelp()), memoryCommand);
+  if (command === 'mcp') return dispatch(parsed, options, stdout, stderr, present(options, mcpHelp()), mcpCommand, { startSidecar: false });
+  if (command === 'app') return dispatch(parsed, options, stdout, stderr, present(options, appHelp()), appCommand, { startSidecar: false });
+  if (command === 'memory') return dispatch(parsed, options, stdout, stderr, present(options, memoryHelp()), memoryCommand, { startSidecar: false });
   if (command === 'pack') {
     if (parsed.values.help && !parsed.positionals[1]) {
       stdout.write(`${present(options, packHelp())}\n`);
@@ -257,7 +257,7 @@ async function runCli(options: CliOptions): Promise<number> {
     }
     return EXIT_OK;
   }
-  if (command === 'config') return dispatch(parsed, options, stdout, stderr, present(options, configHelp()), configCommand);
+  if (command === 'config') return dispatch(parsed, options, stdout, stderr, present(options, configHelp()), configCommand, { startSidecar: false });
   if (command === 'doctor') return doctorCommand(parsed, options, stdout, stderr);
   if (command === 'tui') return tuiCommand(parsed, options, stdout, stderr);
   if (command === 'web') return webCommandFrom(parsed, options, stdout, stderr);
@@ -517,8 +517,15 @@ async function dispatch(
     open: (body: (client: AgentClient) => Promise<number>) => Promise<number>,
     help: string,
   ) => Promise<number>,
+  clientOpts?: { startSidecar?: boolean },
 ): Promise<number> {
-  return command(commandIO(parsed), stdout, stderr, (body) => withClient(parsed, options, body, stderr), help);
+  return command(
+    commandIO(parsed),
+    stdout,
+    stderr,
+    (body) => withClient(parsed, options, body, stderr, clientOpts?.startSidecar ?? true),
+    help,
+  );
 }
 
 async function tuiCommand(
@@ -764,11 +771,12 @@ async function createClientFor(
   parsed: ReturnType<typeof parseArgs>,
   options: CliOptions,
   env: NodeJS.ProcessEnv,
+  startSidecar = true,
 ): Promise<AgentClient> {
   const dataDir = dataDirFrom(parsed, env);
   env.DEEPPATH_USER_DATA_DIR = dataDir;
   const create = options.createClient ?? ((clientOptions: LocalClientOptions) => createLocalClient(clientOptions));
-  return create({ dataDir, env, startSidecar: options.createClient ? false : true, hasWindow: () => true });
+  return create({ dataDir, env, startSidecar: options.createClient ? false : startSidecar, hasWindow: () => true });
 }
 
 async function credentialCommand(
@@ -786,7 +794,7 @@ async function credentialCommand(
   const dataDir = dataDirFrom(parsed, env);
   env.DEEPPATH_USER_DATA_DIR = dataDir;
   applyHostRuntimeEnv(dataDir, env);
-  const client = await createClientFor(parsed, options, env);
+  const client = await createClientFor(parsed, options, env, false);
   try {
     const request = (method: string, pathname: string, body?: unknown) => client.request(method, pathname, body);
     if (kind === 'logout') return await logoutCommand({ request, stdout, stderr });
@@ -811,6 +819,7 @@ async function withClient(
   options: CliOptions,
   body: (client: AgentClient, signal: AbortSignal) => Promise<number>,
   stderr: NodeJS.WritableStream = options.stderr ?? process.stderr,
+  startSidecar = true,
 ): Promise<number> {
   const env = options.env ?? process.env;
   const dataDir = dataDirFrom(parsed, env);
@@ -832,7 +841,7 @@ async function withClient(
     client = await create({
       dataDir,
       env,
-      startSidecar: options.createClient ? false : true,
+      startSidecar: options.createClient ? false : startSidecar,
       hasWindow: () => true,
     });
     const code = await body(client, controller.signal);

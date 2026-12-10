@@ -15,12 +15,12 @@ interface Props {
 
 export function HomeOnboardingCard({ missing, loading, onOpenSetup }: Props) {
   const [state, setState] = useState<HomeOnboardingState>(readHomeOnboarding);
-  if (loading) return <div aria-busy="true" className={state.dismissed ? 'min-h-10' : 'min-h-28'} />;
+  if (loading) return <div aria-busy="true" className={`mx-2.5 ${state.dismissed ? 'min-h-10' : 'min-h-28'}`} />;
   if (!missing || !onOpenSetup) return null;
 
   if (state.dismissed) {
     return (
-      <section data-testid="llm-onboarding-card" aria-label={t('Quick start')} className="mb-3 flex items-center justify-between gap-3 rounded-agent-lg border border-agent-border/90 bg-agent-canvas px-4 py-2.5 text-xs text-agent-foreground">
+      <section data-testid="llm-onboarding-card" aria-label={t('Quick start')} className="mx-2.5 mb-3 flex items-center justify-between gap-3 rounded-2xl border border-agent-border/90 bg-agent-canvas px-4 py-2.5 text-xs text-agent-foreground">
         <span className="font-medium">{t('Connect a model API key to get started')}</span>
         <button type="button" data-testid="llm-onboarding-setup" onClick={onOpenSetup} className="shrink-0 text-[0.6875rem] underline underline-offset-2 hover:text-agent-muted-foreground">{t('Set up API key')}</button>
       </section>
@@ -36,7 +36,7 @@ export function HomeOnboardingCard({ missing, loading, onOpenSetup }: Props) {
     <section
       data-testid="llm-onboarding-card"
       aria-label={t('Quick start')}
-      className="mb-3 rounded-agent-lg border border-agent-border/90 bg-agent-canvas px-4 py-3 text-xs text-agent-foreground"
+      className="mx-2.5 mb-3 rounded-2xl border border-agent-border/90 bg-agent-canvas px-4 py-3 text-xs text-agent-foreground"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">

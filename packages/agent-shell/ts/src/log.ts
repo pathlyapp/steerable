@@ -49,6 +49,27 @@ function formatArg(part: unknown): string {
   }
 }
 
+const MAX_LOG_FILE_BYTES = 20 * 1024 * 1024;
+const ROTATE_CHECK_INTERVAL = 250;
+let lastCheckedFile = '';
+let writesSinceCheck = 0;
+
+export function rotateLogIfNeeded(file: string, maxBytes: number = MAX_LOG_FILE_BYTES): void {
+  try {
+    const st = fs.statSync(file);
+    if (st.size < maxBytes) return;
+    const backup = `${file}.1`;
+    try {
+      fs.rmSync(backup, { force: true });
+    } catch {
+      // ignore backup cleanup error
+    }
+    fs.renameSync(file, backup);
+  } catch {
+    // ignore missing file or concurrent rename on Windows
+  }
+}
+
 function write(level: LogLevel, args: unknown[]): void {
   const line = `${new Date().toISOString()} [${level}] ${args.map(formatArg).join(' ')}`;
   if (level === 'error') console.error(line);
@@ -58,6 +79,12 @@ function write(level: LogLevel, args: unknown[]): void {
   try {
     const file = path.join(getUserDataDir(), 'logs', 'main.log');
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (file !== lastCheckedFile || writesSinceCheck >= ROTATE_CHECK_INTERVAL) {
+      lastCheckedFile = file;
+      writesSinceCheck = 0;
+      rotateLogIfNeeded(file);
+    }
+    writesSinceCheck += 1;
     fs.appendFileSync(file, `${line}\n`);
   } catch (error) {
     console.error('[log] failed to write main.log', error);

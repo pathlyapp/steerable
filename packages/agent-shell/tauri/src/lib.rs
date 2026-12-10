@@ -307,24 +307,42 @@ pub fn run(context: tauri::Context<tauri::Wry>, config: DesktopConfig) {
                 };
                 handle.manage(host);
                 let allowed_origin = url.origin().ascii_serialization();
-                if let Err(error) =
+                let mut window_builder =
                     WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(url))
                         .title(&config.product_name)
                         .inner_size(1200.0, 800.0)
                         .min_inner_size(900.0, 650.0)
                         .on_navigation(move |url| {
                             url.origin().ascii_serialization() == allowed_origin
-                        })
-                        .build()
+                        });
+                #[cfg(target_os = "macos")]
                 {
-                    let exit_handle = handle.clone();
-                    handle
-                        .dialog()
-                        .message(error.to_string())
-                        .title(format!("{} 无法启动", config.product_name))
-                        .kind(MessageDialogKind::Error)
-                        .show(move |_| exit_handle.exit(1));
-                    return;
+                    window_builder = window_builder
+                        .title_bar_style(tauri::TitleBarStyle::Overlay)
+                        .hidden_title(true)
+                        .traffic_light_position(tauri::LogicalPosition::new(16.0, 15.0));
+                }
+                #[cfg(windows)]
+                {
+                    window_builder = window_builder.decorations(false).shadow(true);
+                }
+                #[cfg_attr(not(windows), allow(unused_variables))]
+                let window = match window_builder.build() {
+                    Ok(window) => window,
+                    Err(error) => {
+                        let exit_handle = handle.clone();
+                        handle
+                            .dialog()
+                            .message(error.to_string())
+                            .title(format!("{} 无法启动", config.product_name))
+                            .kind(MessageDialogKind::Error)
+                            .show(move |_| exit_handle.exit(1));
+                        return;
+                    }
+                };
+                #[cfg(windows)]
+                {
+                    let _ = window.hide_menu();
                 }
                 zoom::apply_saved(&handle);
                 if REVEAL_WHEN_READY.swap(false, Ordering::SeqCst) {

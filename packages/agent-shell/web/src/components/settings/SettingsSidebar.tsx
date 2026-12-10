@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { LuArrowLeft, LuSearch, LuX } from 'react-icons/lu';
 import { t } from '@/i18n';
 import { getHostBridge } from '@/lib/host-bridge';
+import { useMacWindowChrome } from '@/lib/mac-window-chrome';
 import {
   filterSettingsEntries,
   groupSettingsNavEntries,
@@ -40,6 +41,7 @@ export function SettingsSidebar({
   const [highlightedIdx, setHighlightedIdx] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isMac = detectMacPlatform();
+  const macChrome = useMacWindowChrome();
   const shortcutLabel = isMac ? '⌘,' : 'Ctrl+,';
 
   const trimmedQuery = query.trim();
@@ -107,7 +109,26 @@ export function SettingsSidebar({
       className="flex h-full w-full flex-col border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md select-none"
     >
       {/* ───── 返回原对话顶栏 ───── */}
-      <div className="flex h-11 shrink-0 items-center justify-between px-2.5">
+      {macChrome.enabled && !macChrome.fullscreen ? (
+        <div
+          data-tauri-drag-region="deep"
+          data-testid="mac-settings-sidebar-titlebar"
+          style={{
+            minHeight: `${macChrome.titlebarHeightPx}px`,
+            paddingLeft: `${macChrome.trafficLightClearancePx}px`,
+          }}
+          className="shrink-0"
+        />
+      ) : null}
+      <div
+        data-tauri-drag-region={macChrome.customTitlebar ? 'deep' : undefined}
+        style={
+          macChrome.isWindows
+            ? { minHeight: `${macChrome.titlebarHeightPx}px` }
+            : undefined
+        }
+        className={`flex ${macChrome.enabled && !macChrome.fullscreen ? 'h-9' : 'h-11'} shrink-0 items-center justify-between px-2.5`}
+      >
         <button
           type="button"
           data-testid="settings-back"

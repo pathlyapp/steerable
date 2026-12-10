@@ -3,6 +3,7 @@ import { useNavigate, useOutletContext, useParams, useSearchParams } from "react
 import { useChatStream, type SteerOutcome } from "@steerable/agent-ui";
 import type { ChatMessage, SSEEvent } from "@steerable/agent-protocol";
 import { getHostBridge, hasHostBridge } from "@/lib/host-bridge";
+import { useMacWindowChrome } from "@/lib/mac-window-chrome";
 import { trackBehavior } from "@/lib/insights";
 import {
   createHostChatTransport,
@@ -2236,7 +2237,7 @@ function AgentChatView({
               <div
                 role="status"
                 data-testid="new-chat-error"
-                className="mb-1 flex items-center justify-between gap-2 rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 px-2.5 py-1.5 text-xs text-agent-destructive"
+                className="mx-2.5 mb-1 flex items-center justify-between gap-2 rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 px-2.5 py-1.5 text-xs text-agent-destructive"
               >
                 <span>{newChatError}</span>
                 <button
@@ -2639,9 +2640,11 @@ function EmptyChatGate() {
     await submitPrompt(inputValue);
   }, [submitPrompt, inputValue]);
 
-  return (
+  const macChrome = useMacWindowChrome();
+
+  const homeBody = (
     <div
-      className="flex h-full w-full flex-col items-center overflow-y-auto p-3 sm:p-5"
+      className={`flex ${macChrome.enabled ? "min-h-0 flex-1" : "h-full"} w-full flex-col items-center overflow-y-auto p-3 sm:p-5`}
       data-testid="empty-chat-home"
     >
       <div className="my-auto flex w-full max-w-3xl flex-col items-center gap-4">
@@ -2650,7 +2653,7 @@ function EmptyChatGate() {
           {homeMemoryNotice ? (
             <div
               data-testid="manual-memory-notice"
-              className="mb-1.5 flex items-center justify-between gap-2 rounded-agent-md border border-agent-border/60 bg-agent-muted/40 px-2.5 py-1.5"
+              className="mx-2.5 mb-1.5 flex items-center justify-between gap-2 rounded-agent-md border border-agent-border/60 bg-agent-muted/40 px-2.5 py-1.5"
             >
               <MemorySaveNoticeBar
                 refinementId={homeMemoryNotice.refinementId}
@@ -2789,6 +2792,34 @@ function EmptyChatGate() {
           notice={renderLlmModalNotice(llmModalMode, interceptStillMissing)}
         />
       )}
+    </div>
+  );
+
+  if (!macChrome.customTitlebar) {
+    return homeBody;
+  }
+
+  return (
+    <div className="flex h-full w-full flex-col">
+      <div
+        data-tauri-drag-region="deep"
+        data-testid="mac-home-titlebar"
+        style={{
+          minHeight: `${macChrome.titlebarHeightPx}px`,
+          paddingLeft:
+            macChrome.enabled && macChrome.collapsedToolbar && !macChrome.fullscreen
+              ? `${macChrome.trafficLightClearancePx}px`
+              : undefined,
+          paddingRight:
+            macChrome.mainHeaderRightClearancePx > 0
+              ? `${macChrome.mainHeaderRightClearancePx}px`
+              : undefined,
+        }}
+        className="flex w-full shrink-0 select-none items-center px-2.5"
+      >
+        {macChrome.collapsedToolbar}
+      </div>
+      {homeBody}
     </div>
   );
 }

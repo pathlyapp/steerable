@@ -124,6 +124,8 @@ import {
 import { chatActivityTime, latestActivityTime } from "@/lib/sidebar-order";
 import type { RightPanelState } from "@/layouts/AgentLayout";
 import { BrandLockup } from "@/components/BrandLockup";
+import { getBrandLockupSubtitle } from "@/brand";
+import { useMacWindowChrome } from "@/lib/mac-window-chrome";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   SidebarVersionLabel,
@@ -1456,23 +1458,105 @@ export function AgentSidebar({
       ? "Ctrl+N"
       : "Ctrl+Shift+O";
 
+  const macChrome = useMacWindowChrome();
+  const lockupSubtitle = getBrandLockupSubtitle()?.trim() || null;
+
   return (
     <div className="flex h-full w-full select-none flex-col border-r border-agent-border/60 bg-agent-muted/70 backdrop-blur-md">
       {/* ───── Brand + actions ───── */}
-      <div className="flex h-11 flex-shrink-0 items-center justify-between px-2.5">
-        <BrandLockup onClick={() => handleOpenNewChat()} />
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onCollapse}
-            className="flex h-7 w-7 items-center justify-center rounded-full text-agent-muted-foreground transition-colors duration-200 hover:bg-agent-foreground/5 hover:text-agent-foreground"
-            title={t("Collapse sidebar")}
-            aria-label={t("Collapse sidebar")}
+      {macChrome.enabled && !macChrome.fullscreen ? (
+        <>
+          <div
+            data-tauri-drag-region="deep"
+            data-testid="mac-sidebar-titlebar"
+            style={{
+              minHeight: `${macChrome.titlebarHeightPx}px`,
+              paddingLeft: `${macChrome.trafficLightClearancePx}px`,
+            }}
+            className="flex flex-shrink-0 items-center justify-end px-2.5"
           >
-            <LuPanelLeftClose className="h-3.5 w-3.5" />
-          </button>
+            <button
+              type="button"
+              onClick={onCollapse}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-agent-muted-foreground transition-colors duration-200 hover:bg-agent-foreground/5 hover:text-agent-foreground"
+              title={t("Collapse sidebar")}
+              aria-label={t("Collapse sidebar")}
+            >
+              <LuPanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div
+            data-tauri-drag-region="deep"
+            className="flex flex-shrink-0 flex-col px-2.5 pt-0.5 pb-2"
+          >
+            <BrandLockup onClick={() => handleOpenNewChat()} />
+            {lockupSubtitle ? (
+              <div
+                data-tauri-drag-region="false"
+                onClick={() => handleOpenNewChat()}
+                className="mt-[4px] cursor-pointer select-none whitespace-nowrap px-2.5 text-[10px] font-medium leading-[13px] tracking-[-0.015em] text-[#702082] transition-opacity hover:opacity-85 dark:text-[#c996d8]"
+              >
+                {lockupSubtitle}
+              </div>
+            ) : null}
+          </div>
+        </>
+      ) : lockupSubtitle ? (
+        <div
+          data-tauri-drag-region={macChrome.customTitlebar ? "deep" : undefined}
+          style={
+            macChrome.customTitlebar
+              ? { minHeight: `${macChrome.titlebarHeightPx}px` }
+              : undefined
+          }
+          className="flex flex-shrink-0 flex-col px-2.5 pt-[10px] pb-[9px]"
+        >
+          <div className="flex items-center justify-between">
+            <BrandLockup onClick={() => handleOpenNewChat()} />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onCollapse}
+                className="-my-0.5 flex h-6 w-6 items-center justify-center rounded-full text-agent-muted-foreground transition-colors duration-200 hover:bg-agent-foreground/5 hover:text-agent-foreground"
+                title={t("Collapse sidebar")}
+                aria-label={t("Collapse sidebar")}
+              >
+                <LuPanelLeftClose className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div
+            data-tauri-drag-region={macChrome.customTitlebar ? "false" : undefined}
+            onClick={() => handleOpenNewChat()}
+            className="mt-[4px] cursor-pointer select-none whitespace-nowrap px-2.5 text-[10px] font-medium leading-[13px] tracking-[-0.015em] text-[#702082] transition-opacity hover:opacity-85 dark:text-[#c996d8]"
+          >
+            {lockupSubtitle}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div
+          data-tauri-drag-region={macChrome.customTitlebar ? "deep" : undefined}
+          style={
+            macChrome.customTitlebar
+              ? { minHeight: `${macChrome.titlebarHeightPx}px` }
+              : undefined
+          }
+          className="flex h-11 flex-shrink-0 items-center justify-between px-2.5"
+        >
+          <BrandLockup onClick={() => handleOpenNewChat()} />
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onCollapse}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-agent-muted-foreground transition-colors duration-200 hover:bg-agent-foreground/5 hover:text-agent-foreground"
+              title={t("Collapse sidebar")}
+              aria-label={t("Collapse sidebar")}
+            >
+              <LuPanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ───── 会话 ───── */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

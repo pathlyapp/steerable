@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.30](https://github.com/pathlyapp/steerable/compare/v0.14.29...v0.14.30) - 2026-12-10
+
+### Added
+
+- **shell:** Add desktop window chrome and a separate sidebar lockup.
+
 ## [0.14.29](https://github.com/pathlyapp/steerable/compare/v0.14.28...v0.14.29) - 2026-12-09
 
 ### Fixed
