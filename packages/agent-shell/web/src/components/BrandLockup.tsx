@@ -1,4 +1,4 @@
-import { BRAND_NAME, BRAND_TITLE, getBrandMarkUrl } from '@/brand';
+import { BRAND_NAME, BRAND_TITLE, getBrandLockupHeight, getBrandLockupUrl } from '@/brand';
 
 export interface BrandLockupProps {
   className?: string;
@@ -12,11 +12,14 @@ export interface BrandLockupProps {
  */
 export function BrandLockup({ className, onClick }: BrandLockupProps = {}) {
   const title = BRAND_TITLE.trim();
+  const lockupHeight = title ? null : getBrandLockupHeight();
   return (
     <div
       onClick={onClick}
+      data-tauri-drag-region={onClick ? 'false' : undefined}
       className={[
         'flex min-w-0 items-center gap-2 px-2.5',
+        title ? '' : 'flex-1',
         onClick ? 'cursor-pointer select-none transition-opacity hover:opacity-85' : '',
         className,
       ]
@@ -24,9 +27,10 @@ export function BrandLockup({ className, onClick }: BrandLockupProps = {}) {
         .join(' ')}
     >
       <img
-        src={getBrandMarkUrl()}
+        src={getBrandLockupUrl()}
         alt={title || BRAND_NAME}
-        className={`${title ? 'h-5' : 'h-6'} w-auto max-w-[10rem] flex-shrink-0 select-none object-contain object-left`}
+        className={`${title ? 'h-5 max-w-[10rem] flex-shrink-0' : `${lockupHeight ? '' : 'h-6'} min-w-0 max-w-full`} w-auto select-none object-contain object-left`}
+        style={lockupHeight ? { height: lockupHeight } : undefined}
         draggable={false}
       />
       {title ? (

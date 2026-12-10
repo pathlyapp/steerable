@@ -40,7 +40,7 @@ export interface SidecarStartOptions {
   cwd?: string;
   /** Environment variables to inject. */
   env?: NodeJS.ProcessEnv;
-  /** Max ms to wait for the ready handshake before failing. Default 15000. */
+  /** Max ms to wait for the ready handshake before failing. Default 45000 (or STEERABLE_SIDECAR_BOOT_TIMEOUT_MS). */
   bootTimeoutMs?: number;
   /** ms between health pings. Default 5000. Set <=0 to disable. */
   healthIntervalMs?: number;

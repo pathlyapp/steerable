@@ -37,16 +37,28 @@ export const BRAND_HOME_HINT: string =
  */
 export const BRAND_FIRST_RUN: boolean = import.meta.env.VITE_BRAND_FIRST_RUN === 'true';
 
-/** shell 默认方形标，用于侧栏和 favicon。包只注册一枚 logo 时与字标相同。 */
+/** shell 默认方形标，用于 favicon。包只注册一枚 logo 时与字标相同。 */
 let brandMarkUrl: string = shellMarkUrl;
 
 /** shell 默认横版字标，用于空对话首屏。包品牌 logo 由包 web 模块注册覆盖。 */
 let brandLogoUrl: string = shellWordmarkUrl;
 
+/** 侧栏锁头。未单独注册时与方形标相同。 */
+let brandLockupUrl: string | null = null;
+
+/** 无标题侧栏 logo 的高度。未设置时用 BrandLockup 的默认 h-6。 */
+let brandLockupHeight: string | null = null;
+
+/** 侧栏品牌副文案（如律所合规声明），单独一行紧贴主字标下方渲染，避免塞进位图缩放后模糊或把主标撑得过高。 */
+let brandLockupSubtitle: string | null = null;
+
+/** 侧栏最小宽度。未设置时用布局默认值。 */
+let brandSidebarMinWidth: number | null = null;
+
 /**
  * 注册产品品牌 logo（包的 register*Renderer() 在 bootstrap 前调用）。
  * 重复注册抛错（组装期笔误，fail fast——与 node 侧 setProductBrand 同语义）。
- * 包只提供一枚图，方形标和字标都用它。
+ * 包只提供一枚图时，方形标、侧栏和字标都用它。
  */
 export function setBrandLogoUrl(url: string): void {
   if (brandLogoUrl !== shellWordmarkUrl && brandLogoUrl !== url) {
@@ -54,6 +66,102 @@ export function setBrandLogoUrl(url: string): void {
   }
   brandLogoUrl = url;
   brandMarkUrl = url;
+}
+
+/**
+ * 侧栏单独用另一张 logo。首页字标仍是 setBrandLogoUrl 注册的那张。
+ * 重复注册不同地址抛错。
+ */
+export function setBrandLockupUrl(url: string): void {
+  if (brandLockupUrl !== null && brandLockupUrl !== url) {
+    throw new Error('[brand] lockup already set');
+  }
+  brandLockupUrl = url;
+}
+
+/** 侧栏锁头图。没有单独注册时与方形标相同。 */
+export function getBrandLockupUrl(): string {
+  return brandLockupUrl ?? brandMarkUrl;
+}
+
+/**
+ * 无标题时侧栏 logo 的 CSS 高度。只影响侧栏，首页字标尺寸不变。
+ * 重复注册不同高度抛错。
+ */
+export function setBrandLockupHeight(height: string): void {
+  if (brandLockupHeight !== null && brandLockupHeight !== height) {
+    throw new Error('[brand] lockup height already set');
+  }
+  brandLockupHeight = height;
+}
+
+/** 无标题侧栏 logo 高度。没有注册时返回 null，锁头用默认 h-6。 */
+export function getBrandLockupHeight(): string | null {
+  return brandLockupHeight;
+}
+
+/**
+ * 侧栏锁头下方的独立副文案。使用原生字体渲染，保证小字号清晰度并控制顶栏总高。
+ * 重复注册不同文案抛错。
+ */
+export function setBrandLockupSubtitle(subtitle: string): void {
+  if (brandLockupSubtitle !== null && brandLockupSubtitle !== subtitle) {
+    throw new Error('[brand] lockup subtitle already set');
+  }
+  brandLockupSubtitle = subtitle;
+}
+
+/** 侧栏锁头副文案。未注册时返回 null。 */
+export function getBrandLockupSubtitle(): string | null {
+  return brandLockupSubtitle;
+}
+
+/**
+ * 侧栏最小宽度。给横版字标留出按高度缩放后的宽度。
+ * 重复注册不同宽度抛错。
+ */
+export function setBrandSidebarMinWidth(px: number): void {
+  if (brandSidebarMinWidth !== null && brandSidebarMinWidth !== px) {
+    throw new Error('[brand] sidebar min width already set');
+  }
+  brandSidebarMinWidth = px;
+}
+
+/** 侧栏最小宽度。没有注册时返回 null。 */
+export function getBrandSidebarMinWidth(): number | null {
+  return brandSidebarMinWidth;
+}
+
+/** 关于页里的底层框架介绍。未注册的产品不显示这一节。 */
+export interface BrandFrameworkCredit {
+  /** 框架显示名。 */
+  name: string;
+  /** 框架官网，关于页做成外链。 */
+  url: string;
+  /** 一句英文介绍。关于页经 t() 显示，产品语言包提供译文。 */
+  summary: string;
+}
+
+let brandFramework: BrandFrameworkCredit | null = null;
+
+/**
+ * 注册关于页的底层框架介绍。重复注册不同内容抛错。
+ */
+export function setBrandFramework(credit: BrandFrameworkCredit): void {
+  if (
+    brandFramework !== null &&
+    (brandFramework.name !== credit.name ||
+      brandFramework.url !== credit.url ||
+      brandFramework.summary !== credit.summary)
+  ) {
+    throw new Error('[brand] framework already set');
+  }
+  brandFramework = credit;
+}
+
+/** 关于页的底层框架介绍。没有注册时返回 null。 */
+export function getBrandFramework(): BrandFrameworkCredit | null {
+  return brandFramework;
 }
 
 /** 当前产品品牌字标（bootstrap 之后读取——包的注册已完成）。 */

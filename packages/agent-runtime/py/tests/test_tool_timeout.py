@@ -357,6 +357,41 @@ async def test_wrap_up_hard_cap_caps_tool_before_wrap() -> None:
 
 
 @pytest.mark.asyncio
+async def test_wrap_up_hard_cap_allows_multi_second_tool_within_budget() -> None:
+    """Regression: run_native must seed loop._run_started so wrap_up_hard_cap_ms
+    does not clamp every tool call > 1000ms via max(remaining, 1_000)."""
+    provider = make_provider(
+        [{"content": "", "tool_calls": [tc("search")]}, {"content": "found it"}]
+    )
+    router = ToolRouter()
+    observed_timeout_ms: list[int | None] = []
+
+    async def search() -> str:
+        observed_timeout_ms.append(loop._effective_tool_timeout_ms())
+        await asyncio.sleep(1.15)
+        return "search_ok"
+
+    router.register(search)
+    loop = CoreLoop(
+        provider,
+        RouterToolExecutor(router),
+        LoopConfig(tool_timeout_ms=60_000, wrap_up_hard_cap_ms=30_000),
+    )
+    schemas = [
+        {"type": "function", "function": {"name": "search", "parameters": {}}},
+    ]
+    events = await collect(
+        loop.run([LLMMessage.text_of("user", "go")], tools=schemas)
+    )
+    assert events[-1].data["status"] == "completed"
+    assert observed_timeout_ms and (observed_timeout_ms[0] or 0) > 10_000
+    results = results_of(events)
+    assert len(results) == 1
+    assert results[0].data.get("error") is None
+    assert "search_ok" in str(results[0].data)
+
+
+@pytest.mark.asyncio
 async def test_wrap_up_tool_timeout_caps_hung_write() -> None:
     provider = make_provider(
         [

@@ -232,6 +232,58 @@ describe('chat rm against a held lock', () => {
   });
 });
 
+describe('store-only CLI commands never boot the Python sidecar', () => {
+  it('runs chat list, chat export, and config get without createClient override even when sidecar python is missing', async () => {
+    const dir = tempDir();
+    const seed = await createLocalClient({ dataDir: dir, startSidecar: false });
+    const created = await seed.request('POST', '/api/v2/chats/new', {});
+    const chatId = (created.data as { chatId: string }).chatId;
+    await seed.request('PATCH', `/api/v2/chats/${chatId}/settings`, { title: '离线会话' });
+    await seed.close();
+
+    const brokenSidecarEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      STEERABLE_SIDECAR_PYTHON: path.join(dir, 'missing-python-sidecar'),
+    };
+
+    const listOut = capture();
+    const listErr = capture();
+    const listCode = await createCli({
+      argv: ['chat', 'list', '--data-dir', dir],
+      stdout: listOut.stream,
+      stderr: listErr.stream,
+      env: { ...brokenSidecarEnv },
+    });
+    expect(listCode, listErr.text()).toBe(0);
+    expect(listOut.text()).toContain(chatId);
+    expect(listOut.text()).toContain('离线会话');
+
+    const exportOut = capture();
+    const exportErr = capture();
+    const exportCode = await createCli({
+      argv: ['chat', 'export', chatId, '--format', 'json', '--data-dir', dir],
+      stdout: exportOut.stream,
+      stderr: exportErr.stream,
+      env: { ...brokenSidecarEnv },
+    });
+    expect(exportCode, exportErr.text()).toBe(0);
+    expect(JSON.parse(exportOut.text())).toMatchObject({
+      chat: { id: chatId, title: '离线会话' },
+    });
+
+    const cfgOut = capture();
+    const cfgErr = capture();
+    const cfgCode = await createCli({
+      argv: ['config', 'get', 'provider', '--data-dir', dir],
+      stdout: cfgOut.stream,
+      stderr: cfgErr.stream,
+      env: { ...brokenSidecarEnv },
+    });
+    expect(cfgCode, cfgErr.text()).toBe(0);
+    expect(cfgOut.text()).toContain('provider=');
+  });
+});
+
 function tempDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-cmd-'));
   dirs.push(dir);

@@ -275,7 +275,7 @@ export class SidecarProcess extends EventEmitter {
       this.teardownPeer(`sidecar spawn error: ${err.message}`);
     });
 
-    const readyTimeoutMs = this.options.readyTimeoutMs ?? 15_000;
+    const readyTimeoutMs = this.options.readyTimeoutMs ?? 45_000;
     const readySignal = new Promise<void>((resolve, reject) => {
       this.readyDeferred = { resolve, reject };
     });

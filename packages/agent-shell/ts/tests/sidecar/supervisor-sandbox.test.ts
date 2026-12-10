@@ -51,7 +51,13 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-import { SidecarSandboxUnavailableError, SidecarSupervisor } from '../../src/sidecar';
+import {
+  DEFAULT_BOOT_TIMEOUT_MS,
+  resolveDefaultBootTimeoutMs,
+  SidecarSandboxUnavailableError,
+  SidecarSupervisor,
+} from '../../src/sidecar';
+import { rotateLogIfNeeded } from '../../src/log';
 
 const READY_LINE =
   '__SIDECAR_READY__:{"status":"ok","protocolVersion":"0.1.0","pid":1}\n';
@@ -516,5 +522,27 @@ describe('SidecarSupervisor sandbox posture (W4-3 disclosure contract)', () => {
       enforcement: 'partial',
       reason: 'active',
     });
+  });
+
+  it('uses a 45s default cold-boot timeout and honors STEERABLE_SIDECAR_BOOT_TIMEOUT_MS', () => {
+    expect(DEFAULT_BOOT_TIMEOUT_MS).toBe(45_000);
+    expect(resolveDefaultBootTimeoutMs({})).toBe(45_000);
+    expect(resolveDefaultBootTimeoutMs({ STEERABLE_SIDECAR_BOOT_TIMEOUT_MS: '60000' })).toBe(60_000);
+    expect(resolveDefaultBootTimeoutMs({ STEERABLE_SIDECAR_BOOT_TIMEOUT_MS: '500' })).toBe(45_000);
+  });
+
+  it('rotates main.log to main.log.1 once it exceeds maxBytes', async () => {
+    const fsActual = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const osActual = await vi.importActual<typeof import('node:os')>('node:os');
+    const dir = fsActual.mkdtempSync(join(osActual.tmpdir(), 'steerable-log-rot-'));
+    try {
+      const logFile = join(dir, 'main.log');
+      fsActual.writeFileSync(logFile, 'x'.repeat(2048));
+      rotateLogIfNeeded(logFile, 1024);
+      expect(fsActual.existsSync(logFile)).toBe(false);
+      expect(fsActual.readFileSync(`${logFile}.1`, 'utf8')).toHaveLength(2048);
+    } finally {
+      fsActual.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

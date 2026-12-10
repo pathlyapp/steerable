@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { LuPlus, LuTerminal, LuX } from 'react-icons/lu';
 import type { PackChatSlotContribution } from '@/packs/registry';
 import { t } from '@/i18n';
+import { useMacWindowChrome } from '@/lib/mac-window-chrome';
 import { PanelToggleButton } from '@/layouts/PanelToggleButton';
 import type { RightPanelTabRecord } from '@/layouts/right-panel-tabs';
 
@@ -29,9 +30,24 @@ export function RightPanelTabBar({
   onOpen: (kind: string) => void;
   onCollapse: () => void;
 }) {
+  const macChrome = useMacWindowChrome();
   const addable = unopenedPanels(tabs, slots, showTerminal);
   return (
-    <div className="flex h-10 shrink-0 select-none items-center gap-1 border-b border-agent-border bg-agent-canvas px-2">
+    <div
+      data-tauri-drag-region={macChrome.customTitlebar ? 'deep' : undefined}
+      style={
+        macChrome.customTitlebar
+          ? {
+              minHeight: `${macChrome.titlebarHeightPx}px`,
+              paddingRight:
+                macChrome.rightDockHeaderRightClearancePx > 0
+                  ? `${macChrome.rightDockHeaderRightClearancePx}px`
+                  : undefined,
+            }
+          : undefined
+      }
+      className="flex h-10 shrink-0 select-none items-center gap-1 border-b border-agent-border bg-agent-canvas px-2"
+    >
       <div
         role="tablist"
         aria-label={t('Panels')}

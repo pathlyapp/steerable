@@ -60,7 +60,18 @@ import type {
 } from './types.js';
 
 const READY_PREFIX = '__SIDECAR_READY__:';
-const DEFAULT_BOOT_TIMEOUT_MS = 15_000;
+export const DEFAULT_BOOT_TIMEOUT_MS = 45_000;
+
+export function resolveDefaultBootTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.STEERABLE_SIDECAR_BOOT_TIMEOUT_MS?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 1_000) {
+      return Math.trunc(parsed);
+    }
+  }
+  return DEFAULT_BOOT_TIMEOUT_MS;
+}
 const DEFAULT_HEALTH_INTERVAL_MS = 5_000;
 const DEFAULT_RESTART_AFTER_FAILED_PINGS = 3;
 // Only /usr/bin/sandbox-exec is trusted — a PATH-relative lookup could
@@ -719,7 +730,10 @@ export class SidecarSupervisor extends EventEmitter {
     this.attachListeners(child);
 
     try {
-      this.readyHealth = await this.waitForReady(this.options.bootTimeoutMs ?? DEFAULT_BOOT_TIMEOUT_MS);
+      const bootTimeoutMs =
+        this.options.bootTimeoutMs ??
+        resolveDefaultBootTimeoutMs({ ...process.env, ...this.options.env });
+      this.readyHealth = await this.waitForReady(bootTimeoutMs);
     } catch (err) {
       try { child.kill('SIGKILL'); } catch { /* noop */ }
       this.child = null;

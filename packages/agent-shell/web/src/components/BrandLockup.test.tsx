@@ -3,13 +3,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const brandTitle = vi.hoisted(() => ({ value: '侧栏标题' }));
 
-vi.mock('@/brand', () => ({
-  BRAND_NAME: '窗口标题名',
-  get BRAND_TITLE() {
-    return brandTitle.value;
-  },
-  getBrandMarkUrl: () => 'logo://mark',
-}));
+vi.mock('@/brand', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/brand')>();
+  return {
+    ...actual,
+    BRAND_NAME: '窗口标题名',
+    get BRAND_TITLE() {
+      return brandTitle.value;
+    },
+    getBrandMarkUrl: () => 'logo://mark',
+    getBrandLockupUrl: () => 'logo://mark',
+  };
+});
 
 import { BrandLockup } from './BrandLockup';
 

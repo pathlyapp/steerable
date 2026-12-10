@@ -9,7 +9,11 @@
  *   const result = await sidecar.invokeTool('list_events', { limit: 10 });
  *   await sidecar.shutdown();
  */
-export { SidecarSupervisor } from './supervisor.js';
+export {
+  DEFAULT_BOOT_TIMEOUT_MS,
+  resolveDefaultBootTimeoutMs,
+  SidecarSupervisor,
+} from './supervisor.js';
 export {
   SidecarBootError,
   SidecarMethodError,

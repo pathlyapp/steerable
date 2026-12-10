@@ -70,11 +70,16 @@ vi.mock('@/lib/local-api', () => ({
   }),
 }));
 
-vi.mock('@/brand', () => ({
-  BRAND_NAME: '测试助手',
-  BRAND_TITLE: '测试助手',
-  getBrandMarkUrl: () => 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
-}));
+vi.mock('@/brand', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/brand')>();
+  return {
+    ...actual,
+    BRAND_NAME: '测试助手',
+    BRAND_TITLE: '测试助手',
+    getBrandMarkUrl: () => 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
+    getBrandLockupUrl: () => 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
+  };
+});
 
 const { AgentSidebar } = await import('./AgentSidebar');
 
