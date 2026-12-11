@@ -80,6 +80,7 @@ _site-preview/
 # template may be committed explicitly.
 .env*
 !.env.example
+.dev.vars*
 
 # Harbor job outputs and cloned task trees (evals/run.py)
 evals/jobs/

@@ -84,7 +84,7 @@ hide:
 
 # Steerable
 
-<p class="sf-tagline"><span class="sf-ribbon">◆ 本地、量化与低价模型的 Agent 质量层 ◆</span></p>
+<p class="sf-tagline"><span class="sf-ribbon">◆ 让便宜的模型干出靠谱的活 ◆</span></p>
 
 <p class="sf-pills">
 <a href="#pillar-1" class="sf-pill">更少幻觉</a>
@@ -102,8 +102,19 @@ GLM-5.3-Flash 在 Terminal-Bench 2.1 达到 **79.0%**。一条命令拉起完整
 <a href="../demo/" class="md-button">在线演示</a>
 </div>
 
+<div class="sf-mobile-hero-cta">
+<div class="sf-mobile-hero-row">
+<a href="#community" class="md-button md-button--primary" data-sf-wechat-open="hero">加入微信交流群</a>
+<a href="#community" class="md-button sf-btn-accent" data-sf-lead-jump="hero">预约技术对接</a>
+</div>
+<div class="sf-mobile-hero-row">
+<a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer" class="md-button sf-btn-star" data-sf-star="hero">★ GitHub Star</a>
+<a href="../demo/" class="md-button">免密钥在线演示</a>
+</div>
+</div>
+
 <p class="sf-cta-secondary" markdown>
-[快速入门](../getting-started.md) · <a href="../storybook/">Storybook</a> · <a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer">★ GitHub Star</a> · <a href="#community">交流群</a>
+[快速入门](../getting-started.md) · <a href="../storybook/">Storybook</a><span class="sf-cta-desktop-extra"> · <a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer" data-sf-star="hero_sub">★ GitHub Star</a> · <a href="#community" data-sf-wechat-open="hero_sub">微信交流群</a> · <a href="#community" data-sf-lead-jump="hero_sub">预约技术对接</a></span>
 </p>
 
 <p class="sf-badges">
@@ -181,7 +192,7 @@ GLM-5.3-Flash 在 Terminal-Bench 2.1 达到 **79.0%**。一条命令拉起完整
 <a href="#why">核心机制</a>
 <a href="#bench">横向对比</a>
 <a href="#users">谁在使用</a>
-<a href="#community">交流群</a>
+<a href="#community">交流群 · 技术对接</a>
 </nav>
 
 <div class="sf-run" id="run">
@@ -848,18 +859,52 @@ GLM-5.3-Flash @high (<code>n=1</code>)：**Steerable 79.8%** · C&#42; C&#42; 77
 
 <div class="sf-community" id="community">
 <div class="sf-community-copy">
-<span class="sf-pillar-kicker">社区交流 · 微信 / 企业微信群</span>
-<p class="sf-community-title">加入 Steerable 中文交流群</p>
-<p class="sf-community-text">与核心维护者及一线接入团队直接交流协议集成、低价与本地模型调优，以及 Sidecar 部署经验。</p>
-<ul class="sf-community-list">
-<li><strong>上手答疑</strong>：一键启动、沙箱边界与模型适配问题实时反馈</li>
-<li><strong>架构实践</strong>：Tier 1 协议、React UI 卡片与自定义 Runtime 讨论</li>
-<li><strong>版本同步</strong>：新版本动态、评测复现与路线图抢先了解</li>
-</ul>
+<span class="sf-pillar-kicker">技术对接与社区 · 核心团队直连</span>
+<p class="sf-community-title">预约技术对接 / 加入中文交流群</p>
+<p class="sf-community-text">扫码进群与维护者实时交流协议集成、量化小模型调优与 Sidecar 部署；如需架构评估、POC 支持或企业私有化方案，留下联系方式，核心团队将在 1 个工作日内主动对接。</p>
+<form class="sf-lead-form" data-sf-lead-form novalidate>
+<input type="hidden" name="entry" value="community" />
+<div class="sf-lead-hp" aria-hidden="true">
+<label>Website<input type="text" name="website" tabindex="-1" autocomplete="off" /></label>
+</div>
+<div class="sf-lead-field">
+<span class="sf-lead-label" id="sf-lead-topic-label">你重点关注的方向</span>
+<div class="sf-lead-topics" role="radiogroup" aria-labelledby="sf-lead-topic-label">
+<button type="button" class="sf-topic-pill is-active" role="radio" aria-checked="true" data-topic="model_tuning">内网 / 量化小模型调优</button>
+<button type="button" class="sf-topic-pill" role="radio" aria-checked="false" data-topic="framework_embed">产品集成 Steerable 框架</button>
+<button type="button" class="sf-topic-pill" role="radio" aria-checked="false" data-topic="enterprise_deploy">企业私有化与定制交付</button>
+<button type="button" class="sf-topic-pill" role="radio" aria-checked="false" data-topic="community_join">进群受阻 / 预约拉群</button>
+</div>
+</div>
+<div class="sf-lead-inputs">
+<label class="sf-lead-field">
+<span class="sf-lead-label">联系方式 <abbr title="必填">*</abbr></span>
+<input type="text" name="contact" class="sf-lead-input" required maxlength="120" autocomplete="tel" placeholder="微信号 / 手机号 / 工作邮箱（任填其一）" />
+</label>
+<label class="sf-lead-field">
+<span class="sf-lead-label">团队或场景（选填）</span>
+<input type="text" name="note" class="sf-lead-input" maxlength="300" placeholder="选填：公司/团队名，或在用模型（如 Qwen3-32B）" />
+</label>
+</div>
+<div class="sf-lead-submit-row">
+<button type="submit" class="md-button md-button--primary sf-lead-submit">提交并预约对接 →</button>
+<span class="sf-lead-privacy">飞书直推维护者 · 1 个工作日内响应 · 不发营销群发</span>
+</div>
+<div class="sf-lead-feedback" data-sf-lead-feedback hidden role="status" aria-live="polite"></div>
+</form>
+<div class="sf-lead-success" data-sf-lead-success hidden>
+<div class="sf-lead-success-badge">✓ 已推送至核心团队飞书</div>
+<p class="sf-lead-success-title">已收到你的对接信息，我们将在 1 个工作日内联系你</p>
+<p class="sf-lead-success-summary" data-sf-lead-summary></p>
+<p class="sf-lead-success-next">等待期间，欢迎扫码加入微信交流群，或在 GitHub 点亮 Star 追踪最新版本：</p>
 <div class="sf-community-actions">
-<a href="https://github.com/pathlyapp/steerable/issues" target="_blank" rel="noopener noreferrer" class="md-button">GitHub Issues</a>
+<a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer" class="md-button sf-btn-star" data-sf-star="lead_success">★ GitHub Star</a>
+<button type="button" class="md-button" data-sf-copy-url="https://github.com/pathlyapp/steerable" data-sf-copy-default="复制 GitHub 地址">复制 GitHub 地址</button>
+<button type="button" class="sf-lead-reset" data-sf-lead-reset>修改或补充信息</button>
 </div>
 </div>
+</div>
+<div class="sf-community-side">
 <div class="sf-community-qr-card">
 <div class="sf-community-qr-head">
 <div class="sf-run-dots" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -870,9 +915,134 @@ GLM-5.3-Flash @high (<code>n=1</code>)：**Steerable 79.8%** · C&#42; C&#42; 77
 <img class="sf-community-qr" src="../assets/wechat-group-qr.png" alt="Steerable 中文交流群二维码" width="168" height="168" loading="lazy" />
 </div>
 <p class="sf-community-qr-caption">微信 / 企业微信扫码加入</p>
-<p class="sf-community-qr-hint">手机端可长按二维码识别</p>
+<p class="sf-community-qr-hint">手机端长按二维码可直接识别</p>
+<button type="button" class="sf-qr-fallback-btn" data-sf-select-topic="community_join">无法扫码或群满？留微信号拉你 →</button>
 </div>
 </div>
+<div class="sf-community-side-links">
+<a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer" class="md-button sf-btn-star" data-sf-star="community">★ GitHub Star</a>
+<a href="https://github.com/pathlyapp/steerable/issues" target="_blank" rel="noopener noreferrer" class="md-button">GitHub Issues</a>
+</div>
+</div>
+</div>
+
+<div class="sf-modal sf-modal--sheet" id="sf-lead-modal" hidden aria-hidden="true">
+<div class="sf-modal-backdrop" data-sf-modal-close></div>
+<div class="sf-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="sf-lead-modal-title">
+<div class="sf-modal-head">
+<div class="sf-run-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+<span class="sf-modal-tag">TECH CONNECT · 核心团队直连</span>
+<button type="button" class="sf-modal-close" data-sf-modal-close aria-label="关闭弹窗">×</button>
+</div>
+<div class="sf-modal-tabs" role="tablist" aria-label="对接方式切换">
+<button type="button" class="sf-modal-tab is-active" role="tab" aria-selected="true">预约技术对接</button>
+<button type="button" class="sf-modal-tab" role="tab" aria-selected="false" data-sf-wechat-open="modal_tab">扫码进微信群</button>
+</div>
+<div class="sf-modal-body">
+<p class="sf-modal-title" id="sf-lead-modal-title">预约核心团队 1v1 技术对接</p>
+<p class="sf-modal-desc">针对小模型调优、Steerable 嵌入或私有化方案，留个联系方式，维护者 1 个工作日内主动联系你。</p>
+<form class="sf-lead-form sf-lead-form--modal" data-sf-lead-form novalidate>
+<input type="hidden" name="entry" value="auto_modal" />
+<div class="sf-lead-hp" aria-hidden="true">
+<label>Website<input type="text" name="website" tabindex="-1" autocomplete="off" /></label>
+</div>
+<div class="sf-lead-field">
+<span class="sf-lead-label" id="sf-modal-lead-topic-label">关注方向</span>
+<div class="sf-lead-topics sf-lead-topics--grid" role="radiogroup" aria-labelledby="sf-modal-lead-topic-label">
+<button type="button" class="sf-topic-pill is-active" role="radio" aria-checked="true" data-topic="model_tuning">内网 / 小模型调优</button>
+<button type="button" class="sf-topic-pill" role="radio" aria-checked="false" data-topic="framework_embed">产品集成框架</button>
+<button type="button" class="sf-topic-pill" role="radio" aria-checked="false" data-topic="enterprise_deploy">私有化与定制</button>
+<button type="button" class="sf-topic-pill" role="radio" aria-checked="false" data-topic="community_join">预约拉微信群</button>
+</div>
+</div>
+<div class="sf-lead-inputs sf-lead-inputs--stack">
+<label class="sf-lead-field">
+<span class="sf-lead-label">联系方式 <abbr title="必填">*</abbr></span>
+<input type="text" name="contact" class="sf-lead-input" required maxlength="120" autocomplete="tel" placeholder="微信号 / 手机号 / 工作邮箱（任填其一）" />
+</label>
+<label class="sf-lead-field">
+<span class="sf-lead-label">团队或场景（选填）</span>
+<input type="text" name="note" class="sf-lead-input" maxlength="300" placeholder="选填：公司/团队名，或在用模型（如 Qwen3-32B）" />
+</label>
+</div>
+<div class="sf-modal-lead-foot">
+<button type="submit" class="md-button md-button--primary sf-lead-submit sf-lead-submit--full">提交并预约对接 →</button>
+<div class="sf-modal-lead-meta">
+<span class="sf-lead-privacy">飞书直推维护者 · 不发营销群发</span>
+<button type="button" class="sf-modal-skip" data-sf-modal-close>先看官网介绍 →</button>
+</div>
+</div>
+<div class="sf-lead-feedback" data-sf-lead-feedback hidden role="status" aria-live="polite"></div>
+</form>
+<div class="sf-lead-success" data-sf-lead-success hidden>
+<div class="sf-lead-success-badge">✓ 已推送至核心团队飞书</div>
+<p class="sf-lead-success-title">已收到对接信息，我们将在 1 个工作日内联系你</p>
+<p class="sf-lead-success-summary" data-sf-lead-summary></p>
+<p class="sf-lead-success-next">等待期间可顺手扫码进微信交流群，或收藏 GitHub 仓库：</p>
+<div class="sf-modal-actions">
+<button type="button" class="md-button md-button--primary" data-sf-wechat-open="lead_success">扫码加入微信交流群</button>
+<a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer" class="md-button sf-btn-star" data-sf-star="lead_success">★ GitHub Star</a>
+<button type="button" class="sf-lead-reset" data-sf-lead-reset>修改或补充信息</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="sf-modal sf-modal--sheet" id="sf-wechat-modal" hidden aria-hidden="true">
+<div class="sf-modal-backdrop" data-sf-modal-close></div>
+<div class="sf-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="sf-wechat-modal-title">
+<div class="sf-modal-head">
+<div class="sf-run-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+<span class="sf-modal-tag">WECHAT GROUP · 中文交流群</span>
+<button type="button" class="sf-modal-close" data-sf-modal-close aria-label="关闭弹窗">×</button>
+</div>
+<div class="sf-modal-tabs" role="tablist" aria-label="对接方式切换">
+<button type="button" class="sf-modal-tab" role="tab" aria-selected="false" data-sf-modal-to-lead="model_tuning">预约技术对接</button>
+<button type="button" class="sf-modal-tab is-active" role="tab" aria-selected="true">扫码进微信群</button>
+</div>
+<div class="sf-modal-body sf-modal-body--center">
+<p class="sf-modal-title" id="sf-wechat-modal-title">扫码加入 Steerable 中文交流群</p>
+<p class="sf-modal-desc">与核心维护者及一线接入团队直接探讨小模型调优、协议集成与私有化实践。</p>
+<div class="sf-community-qr-frame sf-modal-qr-frame">
+<img class="sf-community-qr sf-modal-qr" src="../assets/wechat-group-qr.png" alt="Steerable 中文交流群二维码" width="200" height="200" />
+</div>
+<p class="sf-community-qr-caption">微信内请直接长按上方二维码识别</p>
+<p class="sf-community-qr-hint">电脑端请使用微信或企业微信扫一扫</p>
+<div class="sf-modal-actions">
+<button type="button" class="md-button md-button--primary" data-sf-modal-to-lead="community_join">无法扫码？留微信号预约拉群</button>
+<button type="button" class="md-button" data-sf-modal-close>关闭</button>
+</div>
+</div>
+</div>
+</div>
+
+<div class="sf-modal" id="sf-star-modal" hidden aria-hidden="true">
+<div class="sf-modal-backdrop" data-sf-modal-close></div>
+<div class="sf-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="sf-star-modal-title">
+<div class="sf-modal-head">
+<div class="sf-run-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+<span class="sf-modal-tag">GITHUB STAR · 收藏开源仓库</span>
+<button type="button" class="sf-modal-close" data-sf-modal-close aria-label="关闭弹窗">×</button>
+</div>
+<div class="sf-modal-body">
+<p class="sf-modal-title" id="sf-star-modal-title">一键保存 GitHub 地址，在电脑端点亮 ★ Star</p>
+<p class="sf-modal-desc">微信内置浏览器通常未登录 GitHub。复制下方地址并发送到微信「文件传输助手」，回电脑点开即可 Star 支持开源：</p>
+<div class="sf-star-repo-box">
+<code>https://github.com/pathlyapp/steerable</code>
+</div>
+<div class="sf-modal-actions">
+<button type="button" class="md-button md-button--primary sf-star-copy-main" data-sf-copy-url="https://github.com/pathlyapp/steerable" data-sf-copy-default="一键复制 GitHub 地址" data-sf-copy-done="已复制！可粘贴到文件传输助手">一键复制 GitHub 地址</button>
+<a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer" class="md-button">仍在当前浏览器打开 GitHub ↗</a>
+</div>
+</div>
+</div>
+</div>
+
+<div class="sf-mobile-dock" data-sf-mobile-dock aria-label="快捷操作栏">
+<button type="button" class="sf-dock-btn sf-dock-btn--primary" data-sf-wechat-open="mobile_bar">加微信群</button>
+<a href="#community" class="sf-dock-btn sf-dock-btn--lead" data-sf-lead-jump="mobile_bar">预约对接</a>
+<a href="https://github.com/pathlyapp/steerable" target="_blank" rel="noopener noreferrer" class="sf-dock-btn sf-dock-btn--star" data-sf-star="mobile_bar">★ Star</a>
 </div>
 
 <div class="sf-closing" markdown>

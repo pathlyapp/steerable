@@ -517,6 +517,571 @@
     });
   }
 
+  function copyTextWithFallback(text, onDone) {
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        if (document.execCommand("copy") && onDone) onDone();
+      } catch (_err) {}
+      document.body.removeChild(ta);
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        if (onDone) onDone();
+      }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function isInAppWebView() {
+    if (window.__SF_FORCE_WECHAT === true) return true;
+    try {
+      if (new URLSearchParams(location.search).get("sf_wechat") === "1") return true;
+    } catch (_err) {}
+    var ua = navigator.userAgent || "";
+    return /MicroMessenger|wxwork|Lark|Feishu/i.test(ua);
+  }
+
+  function initCommunityFunnel() {
+    var AUTO_POP_SESSION_KEY = "sf_lead_autopop_v1";
+    var LEAD_SUBMITTED_KEY = "sf_lead_submitted_v1";
+    var dock = document.querySelector("[data-sf-mobile-dock]");
+    var lastModalOpener = null;
+
+    function isMobileViewport() {
+      return window.matchMedia
+        ? window.matchMedia("(max-width: 48rem)").matches
+        : window.innerWidth <= 768;
+    }
+
+    function getPopupParam() {
+      try {
+        return new URLSearchParams(location.search).get("sf_popup");
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    function cancelPendingAutoPop() {
+      if (window.__sfAutoLeadTimer) {
+        clearTimeout(window.__sfAutoLeadTimer);
+        window.__sfAutoLeadTimer = null;
+      }
+    }
+
+    function markAutoPopSeen() {
+      cancelPendingAutoPop();
+      try {
+        sessionStorage.setItem(AUTO_POP_SESSION_KEY, "1");
+      } catch (_err) {}
+    }
+
+    function hasSeenAutoPop() {
+      try {
+        return sessionStorage.getItem(AUTO_POP_SESSION_KEY) === "1";
+      } catch (_err) {
+        return false;
+      }
+    }
+
+    function markLeadSubmitted() {
+      markAutoPopSeen();
+      try {
+        localStorage.setItem(LEAD_SUBMITTED_KEY, "1");
+      } catch (_err) {}
+    }
+
+    function hasSubmittedLead() {
+      try {
+        return localStorage.getItem(LEAD_SUBMITTED_KEY) === "1";
+      } catch (_err) {
+        return false;
+      }
+    }
+
+    function syncMobileDock() {
+      var activeDock = document.querySelector("[data-sf-mobile-dock]");
+      if (!activeDock) return;
+      if (!isMobileViewport()) {
+        activeDock.classList.remove("is-visible");
+        return;
+      }
+      var openModalEl = document.querySelector(".sf-modal:not([hidden])");
+      if (openModalEl) {
+        activeDock.classList.remove("is-visible");
+        return;
+      }
+      var hero = document.querySelector(".sf-hero");
+      var pastHero = hero
+        ? hero.getBoundingClientRect().bottom < 96
+        : window.scrollY > 320;
+      var comm = document.getElementById("community");
+      var inCommunity = false;
+      if (comm) {
+        var rect = comm.getBoundingClientRect();
+        inCommunity = rect.top < window.innerHeight - 90 && rect.bottom > 80;
+      }
+      var activeEl = document.activeElement;
+      var typingLead = false;
+      if (activeEl && activeEl.classList && activeEl.classList.contains("sf-lead-input")) {
+        var inputRect = activeEl.getBoundingClientRect();
+        typingLead = inputRect.bottom > 0 && inputRect.top < window.innerHeight;
+      }
+      activeDock.classList.toggle("is-visible", pastHero && !inCommunity && !typingLead);
+    }
+
+    function openModal(modalId, opener, opts) {
+      var modal = document.getElementById(modalId);
+      if (!modal) return false;
+      markAutoPopSeen();
+      document.querySelectorAll(".sf-modal:not([hidden])").forEach(function (m) {
+        m.hidden = true;
+        m.setAttribute("aria-hidden", "true");
+      });
+      if (opener && (!opener.closest || !opener.closest(".sf-modal"))) {
+        lastModalOpener = opener;
+      } else if (!opener && !(opts && opts.keepOpener)) {
+        lastModalOpener = null;
+      }
+      modal.hidden = false;
+      modal.setAttribute("aria-hidden", "false");
+      syncMobileDock();
+
+      var focusTarget = null;
+      if (opts && opts.focusContact) {
+        focusTarget = modal.querySelector('input[name="contact"]');
+      } else if (opts && opts.isAuto) {
+        focusTarget = modal.querySelector(".sf-modal-close");
+      } else {
+        focusTarget = modal.querySelector(
+          ".sf-topic-pill.is-active, .md-button--primary, [data-sf-copy-url], .sf-modal-close"
+        );
+      }
+      if (focusTarget && focusTarget.focus) {
+        setTimeout(function () {
+          focusTarget.focus({ preventScroll: true });
+        }, 20);
+      }
+      return true;
+    }
+
+    function closeModals() {
+      markAutoPopSeen();
+      var hadOpen = false;
+      document.querySelectorAll(".sf-modal:not([hidden])").forEach(function (m) {
+        m.hidden = true;
+        m.setAttribute("aria-hidden", "true");
+        hadOpen = true;
+      });
+      if (hadOpen) {
+        syncMobileDock();
+        if (lastModalOpener && document.contains(lastModalOpener) && lastModalOpener.focus) {
+          lastModalOpener.focus({ preventScroll: true });
+        }
+        lastModalOpener = null;
+      }
+    }
+
+    function selectTopicPill(topicKey, scopeForm) {
+      if (!topicKey) return;
+      var targetForms = scopeForm
+        ? [scopeForm]
+        : Array.from(document.querySelectorAll("[data-sf-lead-form]"));
+      targetForms.forEach(function (activeForm) {
+        var pills = Array.from(activeForm.querySelectorAll(".sf-topic-pill[data-topic]"));
+        var matched = pills.some(function (p) { return p.dataset.topic === topicKey; });
+        if (!matched) return;
+        pills.forEach(function (pill) {
+          var on = pill.dataset.topic === topicKey;
+          pill.classList.toggle("is-active", on);
+          pill.setAttribute("aria-checked", on ? "true" : "false");
+        });
+      });
+    }
+
+    function prepareLeadForm(activeForm, entrySource, topicKey) {
+      if (!activeForm) return;
+      var container = activeForm.parentElement;
+      var successBox = container && container.querySelector("[data-sf-lead-success]");
+      var feedbackBox = activeForm.querySelector("[data-sf-lead-feedback]");
+      if (successBox && !successBox.hidden) {
+        successBox.hidden = true;
+        activeForm.hidden = false;
+      }
+      if (feedbackBox) {
+        feedbackBox.hidden = true;
+      }
+      if (entrySource) {
+        var entryInput = activeForm.querySelector('input[name="entry"]');
+        if (entryInput) {
+          entryInput.value = entrySource === "hero_sub" ? "hero" : entrySource;
+        }
+      }
+      if (topicKey) {
+        selectTopicPill(topicKey, activeForm);
+      }
+    }
+
+    function openLeadModal(entrySource, topicKey, opener, isAuto) {
+      var leadModal = document.getElementById("sf-lead-modal");
+      if (!leadModal) return false;
+      var modalForm = leadModal.querySelector("[data-sf-lead-form]");
+      prepareLeadForm(modalForm, entrySource || "modal", topicKey);
+      return openModal("sf-lead-modal", opener, {
+        isAuto: !!isAuto,
+        keepOpener: !!(opener && opener.closest && opener.closest(".sf-modal")),
+        focusContact: !isAuto && topicKey === "community_join"
+      });
+    }
+
+    function jumpToLeadForm(entrySource, topicKey) {
+      markAutoPopSeen();
+      var comm = document.getElementById("community");
+      var activeForm =
+        (comm && comm.querySelector("[data-sf-lead-form]")) ||
+        document.querySelector("[data-sf-lead-form]");
+      prepareLeadForm(activeForm, entrySource, topicKey);
+      if (comm) {
+        comm.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      if (activeForm) {
+        var contactInput = activeForm.querySelector('input[name="contact"]');
+        if (contactInput) {
+          setTimeout(function () {
+            contactInput.focus({ preventScroll: true });
+          }, 320);
+        }
+      }
+    }
+
+    if (!window.__sfFunnelEventsBound) {
+      window.__sfFunnelEventsBound = true;
+
+      document.addEventListener("click", function (e) {
+        var target = e.target;
+        if (!target || !target.closest) return;
+
+        var closeTrigger = target.closest("[data-sf-modal-close]");
+        if (closeTrigger) {
+          e.preventDefault();
+          closeModals();
+          return;
+        }
+
+        var modalToLead = target.closest("[data-sf-modal-to-lead]");
+        if (modalToLead) {
+          e.preventDefault();
+          var targetTopic = modalToLead.getAttribute("data-sf-modal-to-lead") || "community_join";
+          if (!openLeadModal("modal", targetTopic, modalToLead, false)) {
+            closeModals();
+            jumpToLeadForm("modal", targetTopic);
+          }
+          return;
+        }
+
+        var wechatTrigger = target.closest("[data-sf-wechat-open]");
+        if (wechatTrigger) {
+          var fromModal = !!(wechatTrigger.closest && wechatTrigger.closest(".sf-modal"));
+          if (openModal("sf-wechat-modal", wechatTrigger, { keepOpener: fromModal })) {
+            e.preventDefault();
+          }
+          return;
+        }
+
+        var leadJump = target.closest("[data-sf-lead-jump]");
+        if (leadJump) {
+          var jumpEntry = leadJump.getAttribute("data-sf-lead-jump") || "hero";
+          if (isMobileViewport() && openLeadModal(jumpEntry, null, leadJump, false)) {
+            e.preventDefault();
+            return;
+          }
+          var commEl = document.getElementById("community");
+          if (commEl) {
+            e.preventDefault();
+            jumpToLeadForm(jumpEntry);
+          }
+          return;
+        }
+
+        var topicJump = target.closest("[data-sf-select-topic]");
+        if (topicJump) {
+          e.preventDefault();
+          var selectedTopic = topicJump.getAttribute("data-sf-select-topic") || "community_join";
+          if (isMobileViewport() && openLeadModal("community", selectedTopic, topicJump, false)) {
+            return;
+          }
+          jumpToLeadForm("community", selectedTopic);
+          return;
+        }
+
+        var starTrigger = target.closest("[data-sf-star]");
+        if (starTrigger && isInAppWebView()) {
+          if (openModal("sf-star-modal", starTrigger)) {
+            e.preventDefault();
+          }
+          return;
+        }
+
+        var copyBtn = target.closest("[data-sf-copy-url]");
+        if (copyBtn) {
+          e.preventDefault();
+          var urlToCopy = copyBtn.getAttribute("data-sf-copy-url") || "";
+          if (!urlToCopy) return;
+          var defaultText = copyBtn.getAttribute("data-sf-copy-default") || copyBtn.textContent;
+          var doneText = copyBtn.getAttribute("data-sf-copy-done") || "已复制！";
+          copyTextWithFallback(urlToCopy, function () {
+            copyBtn.textContent = doneText;
+            clearTimeout(copyBtn.__sfCopyTimer);
+            copyBtn.__sfCopyTimer = setTimeout(function () {
+              copyBtn.textContent = defaultText;
+            }, 2200);
+          });
+        }
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          closeModals();
+        }
+      });
+
+      window.addEventListener("scroll", syncMobileDock, { passive: true });
+      window.addEventListener("resize", syncMobileDock, { passive: true });
+      document.addEventListener("focusin", syncMobileDock);
+      document.addEventListener("focusout", function () {
+        setTimeout(syncMobileDock, 80);
+      });
+    }
+
+    Array.from(document.querySelectorAll("[data-sf-lead-form]")).forEach(function (form) {
+      if (form.dataset.sfInit === "1") return;
+      form.dataset.sfInit = "1";
+
+      var container = form.parentElement;
+      var isModalForm = !!form.closest(".sf-modal");
+      var pills = Array.from(form.querySelectorAll(".sf-topic-pill[data-topic]"));
+      var contactInput = form.querySelector('input[name="contact"]');
+      var noteInput = form.querySelector('input[name="note"]');
+      var websiteInput = form.querySelector('input[name="website"]');
+      var entryInput = form.querySelector('input[name="entry"]');
+      var submitBtn = form.querySelector(".sf-lead-submit");
+      var feedbackEl = form.querySelector("[data-sf-lead-feedback]");
+      var successEl = container && container.querySelector("[data-sf-lead-success]");
+      var summaryEl = container && container.querySelector("[data-sf-lead-summary]");
+      var resetBtn = container && container.querySelector("[data-sf-lead-reset]");
+      var defaultSubmitText = submitBtn ? submitBtn.textContent : "提交并预约对接 →";
+
+      [contactInput, noteInput].forEach(function (inputEl) {
+        if (!inputEl) return;
+        inputEl.addEventListener("focus", cancelPendingAutoPop);
+      });
+
+      pills.forEach(function (pill, idx) {
+        pill.addEventListener("click", function () {
+          cancelPendingAutoPop();
+          selectTopicPill(pill.dataset.topic, form);
+        });
+        pill.addEventListener("keydown", function (e) {
+          var nextIdx = -1;
+          if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+            nextIdx = (idx + 1) % pills.length;
+          } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+            nextIdx = (idx - 1 + pills.length) % pills.length;
+          }
+          if (nextIdx >= 0 && pills[nextIdx]) {
+            e.preventDefault();
+            selectTopicPill(pills[nextIdx].dataset.topic, form);
+            pills[nextIdx].focus();
+          }
+        });
+      });
+
+      function showFeedback(message, isError, copyPayload) {
+        if (!feedbackEl) return;
+        feedbackEl.textContent = "";
+        feedbackEl.classList.toggle("is-error", !!isError);
+        var msgNode = document.createElement("div");
+        msgNode.textContent = message;
+        feedbackEl.appendChild(msgNode);
+
+        if (copyPayload) {
+          var actions = document.createElement("div");
+          actions.className = "sf-feedback-actions";
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sf-feedback-copy-btn";
+          btn.textContent = "一键复制对接信息";
+          btn.addEventListener("click", function () {
+            copyTextWithFallback(copyPayload, function () {
+              btn.textContent = "已复制！可扫码进群直接发送";
+            });
+          });
+          actions.appendChild(btn);
+
+          if (isModalForm) {
+            var qrBtn = document.createElement("button");
+            qrBtn.type = "button";
+            qrBtn.className = "sf-feedback-copy-btn";
+            qrBtn.setAttribute("data-sf-wechat-open", "lead_fallback");
+            qrBtn.textContent = "切到微信群二维码 →";
+            actions.appendChild(qrBtn);
+          }
+
+          feedbackEl.appendChild(actions);
+        }
+        feedbackEl.hidden = false;
+      }
+
+      if (resetBtn) {
+        resetBtn.addEventListener("click", function () {
+          if (successEl) successEl.hidden = true;
+          form.hidden = false;
+          if (feedbackEl) feedbackEl.hidden = true;
+          if (contactInput) contactInput.focus();
+        });
+      }
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var contact = contactInput ? contactInput.value.trim() : "";
+        var note = noteInput ? noteInput.value.trim() : "";
+        var website = websiteInput ? websiteInput.value.trim() : "";
+        var entry = entryInput ? entryInput.value.trim() : "community";
+        var activePill =
+          form.querySelector(".sf-topic-pill.is-active") || pills[0];
+        var topic = activePill ? activePill.dataset.topic || "model_tuning" : "model_tuning";
+        var topicLabel = activePill ? activePill.textContent.trim() : "技术对接";
+
+        if (contact.length < 2) {
+          showFeedback("请填写微信号、手机号或工作邮箱（至少 2 个字符），方便团队与你联系。", true);
+          if (contactInput) contactInput.focus();
+          return;
+        }
+
+        if (feedbackEl) feedbackEl.hidden = true;
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "正在推送至飞书…";
+        }
+
+        var summaryClip =
+          "【Steerable 技术对接】方向：" +
+          topicLabel +
+          " | 联系方式：" +
+          contact +
+          (note ? " | 说明：" + note : "");
+
+        fetch("/api/lead", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: topic,
+            contact: contact,
+            note: note,
+            website: website,
+            entry: entry,
+            page: location.href,
+            referrer: document.referrer || ""
+          })
+        })
+          .then(function (res) {
+            return res
+              .json()
+              .catch(function () { return {}; })
+              .then(function (data) {
+                return { ok: res.ok, status: res.status, data: data };
+              });
+          })
+          .then(function (result) {
+            if (result.ok && result.data && result.data.ok) {
+              markLeadSubmitted();
+              form.hidden = true;
+              if (summaryEl) {
+                summaryEl.textContent =
+                  "关注方向：" +
+                  topicLabel +
+                  " · 联系方式：" +
+                  contact +
+                  (note ? " · 备注：" + note : "");
+              }
+              if (successEl) successEl.hidden = false;
+              return;
+            }
+            if (result.status === 429) {
+              showFeedback("提交过于频繁，请稍后再试，或直接扫码加入微信交流群。", true);
+              return;
+            }
+            if (result.status === 400 && result.data && result.data.code === "invalid_contact") {
+              showFeedback("请检查联系方式格式后重试。", true);
+              if (contactInput) contactInput.focus();
+              return;
+            }
+            showFeedback(
+              "当前环境暂未连通飞书留资接口，可一键复制刚才填写的信息，扫码进微信交流群直接发给维护者（无需重填）：",
+              false,
+              summaryClip
+            );
+          })
+          .catch(function () {
+            showFeedback(
+              "网络连接异常，未能直达留资服务。可一键复制刚才填写的信息，扫码进微信交流群直接发给维护者：",
+              false,
+              summaryClip
+            );
+          })
+          .finally(function () {
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = defaultSubmitText;
+            }
+            syncMobileDock();
+          });
+      });
+    });
+
+    cancelPendingAutoPop();
+    if (document.getElementById("sf-lead-modal")) {
+      if (location.hash === "#lead") {
+        openLeadModal("modal", null, null, false);
+      } else {
+        var popupParam = getPopupParam();
+        var forcePopup = popupParam === "1";
+        var allowAuto =
+          popupParam !== "0" &&
+          (forcePopup ||
+            (isMobileViewport() &&
+              !hasSeenAutoPop() &&
+              !hasSubmittedLead() &&
+              (!location.hash || location.hash === "#")));
+        if (allowAuto) {
+          window.__sfAutoLeadTimer = setTimeout(function () {
+            window.__sfAutoLeadTimer = null;
+            if (!document.getElementById("sf-lead-modal")) return;
+            if (document.querySelector(".sf-modal:not([hidden])")) return;
+            if (!forcePopup) {
+              if (!isMobileViewport() || hasSeenAutoPop() || hasSubmittedLead()) return;
+              if (window.scrollY > 260) return;
+            }
+            openLeadModal("auto_modal", "model_tuning", null, true);
+          }, 1200);
+        }
+      }
+    }
+
+    if (dock) {
+      syncMobileDock();
+    }
+  }
+
   function boot() {
     initLanguagePreference();
     if (!document.querySelector(".sf-hero")) return;
@@ -526,6 +1091,7 @@
     initLoopStage();
     initArchStage();
     initSubnav();
+    initCommunityFunnel();
   }
 
   if (typeof window.document$ !== "undefined" && window.document$.subscribe) {

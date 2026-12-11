@@ -16,6 +16,7 @@ def joined(*parts: str) -> str:
 
 SENSITIVE_LITERALS = (
     joined("sk-", "b1383d225ee44f118ad99e359ec9e5d8"),
+    joined("210cf982-", "9257-40d8-9e7b-77ec5aaf5a71"),
     joined("/Users/", "wangtai"),
     joined("C:\\Users\\", "wangtai"),
     joined("pathlyapp/", "steerable-framework"),
@@ -79,7 +80,7 @@ def main() -> int:
             failures.append(f"{relative}: internal planning document is public")
         if relative.startswith("evals/notes/") or relative.startswith("docs/migration/"):
             failures.append(f"{relative}: internal forensic/migration document is public")
-        if path.name.startswith(".env") and path.name != ".env.example":
+        if (path.name.startswith(".env") and path.name != ".env.example") or path.name.startswith(".dev.vars"):
             failures.append(f"{relative}: environment file is tracked")
         if path.suffix.lower() in SENSITIVE_SUFFIXES:
             failures.append(f"{relative}: credential-shaped file is tracked")

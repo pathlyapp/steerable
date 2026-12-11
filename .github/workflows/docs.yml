@@ -12,6 +12,8 @@ on:
       - "spec/blocks/**"
       - ".github/workflows/docs.yml"
       - "wrangler.jsonc"
+      - "worker.js"
+      - "tests/worker.test.mjs"
   pull_request:
     paths:
       - "CHANGELOG.md"
@@ -22,6 +24,8 @@ on:
       - "spec/blocks/**"
       - ".github/workflows/docs.yml"
       - "wrangler.jsonc"
+      - "worker.js"
+      - "tests/worker.test.mjs"
 
 permissions:
   contents: read
@@ -53,6 +57,8 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      - name: Test Cloudflare Worker lead endpoint
+        run: node --test tests/worker.test.mjs
       - run: pnpm install --frozen-lockfile
       # The Storybook build and the agent-shell demo build both resolve
       # workspace packages (@steerable/agent-ui, @steerable/agent-protocol,
@@ -143,5 +149,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FEISHU_LEAD_WEBHOOK: ${{ secrets.FEISHU_LEAD_WEBHOOK }}
         # 4.139.0 published with a missing npm tarball (404). 4.138.0 is the last deploy that succeeded.
-        run: npx --yes wrangler@4.138.0 deploy
+        run: |
+          npx --yes wrangler@4.138.0 deploy
+          if [ -n "${FEISHU_LEAD_WEBHOOK:-}" ]; then
+            printf '%s' "$FEISHU_LEAD_WEBHOOK" | npx --yes wrangler@4.138.0 secret put FEISHU_LEAD_WEBHOOK
+          fi
