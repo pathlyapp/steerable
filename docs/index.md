@@ -841,24 +841,20 @@ Production desktop shells and enterprise deployments.
     <div class="sf-brand-group-title">Enterprise & Products</div>
     <div class="sf-brand-items">
       <a href="https://deeppath.cc" target="_blank" rel="noopener noreferrer" class="sf-brand-item">
-        <img src="assets/users/deeppath.png" alt="DeepPath">
-        <span class="sf-brand-name">DeepPath</span>
-        <span class="sf-brand-domain">deeppath.cc</span>
+        <img src="assets/users/deeppath.png" alt="Sodalyn">
+        <span class="sf-brand-name">Sodalyn</span>
       </a>
-      <a href="https://steeragent.app" target="_blank" rel="noopener noreferrer" class="sf-brand-item">
+      <a href="https://steeragent.cn" target="_blank" rel="noopener noreferrer" class="sf-brand-item">
         <img src="assets/users/steer.png" alt="Steer">
         <span class="sf-brand-name">Steer</span>
-        <span class="sf-brand-domain">steeragent.app</span>
       </a>
       <a href="https://dpkgs.cn" target="_blank" rel="noopener noreferrer" class="sf-brand-item">
         <img src="assets/users/dpkgs.png" alt="DPKGS">
         <span class="sf-brand-name">DPKGS</span>
-        <span class="sf-brand-domain">dpkgs.cn</span>
       </a>
       <a href="https://idevault.com" target="_blank" rel="noopener noreferrer" class="sf-brand-item">
         <img src="assets/users/idevault.png" alt="IDEVault">
         <span class="sf-brand-name">IDEVault</span>
-        <span class="sf-brand-domain">idevault.com</span>
       </a>
       <div class="sf-brand-item">
         <img src="assets/users/petrochina.svg" alt="PetroChina">
