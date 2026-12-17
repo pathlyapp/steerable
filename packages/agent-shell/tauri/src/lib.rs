@@ -307,6 +307,7 @@ pub fn run(context: tauri::Context<tauri::Wry>, config: DesktopConfig) {
                 };
                 handle.manage(host);
                 let allowed_origin = url.origin().ascii_serialization();
+                #[cfg_attr(not(any(target_os = "macos", windows)), allow(unused_mut))]
                 let mut window_builder =
                     WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(url))
                         .title(&config.product_name)

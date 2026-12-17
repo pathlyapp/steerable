@@ -17,6 +17,7 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 - **runtime:** Expose model catalog status and reload through the TypeScript runtime.
 - **runtime:** Declare the Python `generate_image` tool presentation, matching the desktop host.
+- **shell:** Allow the platform-specific window builder mutability during Linux release checks.
 
 ## [0.14.30](https://github.com/pathlyapp/steerable/compare/v0.14.29...v0.14.30) - 2026-12-10
 
