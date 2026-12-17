@@ -13,6 +13,10 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 - Update homepage product marks and links.
 
+### Fixed
+
+- **runtime:** Expose model catalog status and reload through the TypeScript runtime.
+
 ## [0.14.30](https://github.com/pathlyapp/steerable/compare/v0.14.29...v0.14.30) - 2026-12-10
 
 ### Added
