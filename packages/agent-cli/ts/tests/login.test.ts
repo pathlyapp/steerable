@@ -39,6 +39,7 @@ interface RequestLog {
 
 function host(options: {
   settings: Record<string, unknown>;
+  catalog?: 'ok' | 'unavailable';
   models?: 'ok' | 'rejected' | 'unreachable' | 'offline';
   log?: RequestLog[];
 }) {
@@ -50,6 +51,9 @@ function host(options: {
         : { status: 200, data: options.settings };
     }
     if (path === '/api/v2/llm/catalog') {
+      if (options.catalog === 'unavailable') {
+        return { status: 503, data: { error: 'sidecar 未就绪', providers: [] } };
+      }
       return {
         status: 200,
         data: {
@@ -188,5 +192,72 @@ describe('login', () => {
     });
     expect(code).toBe(EXIT_CONFIG);
     expect(log.some((entry) => entry.method === 'POST')).toBe(false);
+  });
+
+  it('preserves the current vendor baseUrl and model when catalog is unavailable', async () => {
+    const log: RequestLog[] = [];
+    const stdout = capture();
+    const code = await loginCommand({
+      request: host({
+        settings: {
+          provider: 'openai-compat',
+          vendorId: 'opencode-go',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          model: 'deepseek-v4.1-flash',
+          apiKey: 'oc_existing_key_Qwok',
+        },
+        catalog: 'unavailable',
+        models: 'unreachable',
+        log,
+      }),
+      // 5 = opencode-go (synthesized current entry), new key, s = save anyway, Enter for saved model.
+      stdin: scriptedInput(['5', 'oc_new_key_1234', 's', '']),
+      stdout: stdout.stream,
+      stderr: capture().stream,
+      stdinIsTTY: true,
+      env: {},
+      dataDir: '/tmp/x',
+    });
+    expect(code).toBe(EXIT_OK);
+    expect(stdout.text()).toContain('opencode-go        https://opencode.ai/inference/go/openai/v1');
+    const verifyCall = log.find((entry) => entry.path.startsWith('/api/v2/llm/models'));
+    expect(verifyCall?.path).toContain(encodeURIComponent('https://opencode.ai/inference/go/openai/v1'));
+    const saved = log.find((entry) => entry.method === 'POST' && entry.path === '/api/v2/local-settings/llm');
+    expect(saved?.body).toMatchObject({
+      provider: 'openai-compat',
+      vendorId: 'opencode-go',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'deepseek-v4.1-flash',
+      apiKey: 'oc_new_key_1234',
+    });
+  });
+
+  it('prompts for a model name when saving an unverified custom gateway', async () => {
+    const log: RequestLog[] = [];
+    const code = await loginCommand({
+      request: host({ settings: BASE_SETTINGS, models: 'unreachable', log }),
+      // 4 = custom, baseUrl, key, s = save anyway, manual model ID.
+      stdin: scriptedInput([
+        '4',
+        'https://opencode.ai/inference/go/openai/v1',
+        'oc_custom_key',
+        's',
+        'deepseek-v4.1-flash',
+      ]),
+      stdout: capture().stream,
+      stderr: capture().stream,
+      stdinIsTTY: true,
+      env: {},
+      dataDir: '/tmp/x',
+    });
+    expect(code).toBe(EXIT_OK);
+    const saved = log.find((entry) => entry.method === 'POST' && entry.path === '/api/v2/local-settings/llm');
+    expect(saved?.body).toMatchObject({
+      provider: 'openai-compat',
+      vendorId: 'custom',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'deepseek-v4.1-flash',
+      apiKey: 'oc_custom_key',
+    });
   });
 });

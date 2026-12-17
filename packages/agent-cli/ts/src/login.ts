@@ -22,7 +22,7 @@ import { chooseIndex, createLineReader, readSecret, type ProviderChoice, type Ve
 
 /** Everything `login` needs from the caller. */
 export interface LoginDeps {
-  /** Open a host client without starting the sidecar for the prompt phase. */
+  /** Send a request to the local host router. */
   request: AgentClient['request'];
   stdin: NodeJS.ReadableStream;
   stdout: NodeJS.WritableStream;
@@ -103,7 +103,7 @@ export async function loginCommand(deps: LoginDeps): Promise<number> {
     return EXIT_USAGE;
   }
   const { settings, current } = await readSettings(deps);
-  const providers = await loadProviders(deps, settings);
+  const providers = await loadProviders(deps, current);
   const reader = createLineReader(deps.stdin, deps.stdout);
 
   deps.stdout.write(
@@ -205,6 +205,29 @@ export async function loginCommand(deps: LoginDeps): Promise<number> {
       return EXIT_CONFIG;
     }
     model = models[modelIndex] ?? model;
+  } else {
+    const fallbackModel = provider.id === current.id && settings.model ? settings.model : '';
+    const prompt = fallbackModel
+      ? `${cliText('login.enterModelDefault', { model: fallbackModel })}\n> `
+      : `${cliText('login.enterModel')}\n> `;
+    for (;;) {
+      const typed = await reader(prompt);
+      if (typed === null) {
+        deps.stdout.write(`${cliText('login.cancelled')}\n`);
+        return EXIT_CONFIG;
+      }
+      const trimmed = typed.trim();
+      if (/^(esc|q|cancel)$/i.test(trimmed)) {
+        deps.stdout.write(`${cliText('login.cancelled')}\n`);
+        return EXIT_CONFIG;
+      }
+      const candidate = trimmed || fallbackModel;
+      if (candidate) {
+        model = candidate;
+        break;
+      }
+      deps.stdout.write('模型名称不能为空。\n');
+    }
   }
 
   const next = mergeLlmSettings({
@@ -259,19 +282,22 @@ async function readSettings(deps: Pick<LoginDeps, 'request' | 'stderr'>): Promis
 }> {
   const response = await deps.request('GET', '/api/v2/local-settings/llm', undefined);
   const raw = (response.data ?? {}) as Partial<LlmSettings>;
+  const explicitBaseUrl = typeof raw.baseUrl === 'string' && raw.baseUrl.trim() ? raw.baseUrl.trim() : undefined;
   const settings = mergeLlmSettings({
     provider: sanitizeLlmProvider(raw.provider),
     model: typeof raw.model === 'string' ? raw.model : '',
-    ...(typeof raw.baseUrl === 'string' ? { baseUrl: raw.baseUrl } : {}),
+    ...(explicitBaseUrl ? { baseUrl: explicitBaseUrl } : {}),
     ...(typeof raw.apiKey === 'string' ? { apiKey: raw.apiKey } : {}),
     ...(typeof raw.vendorId === 'string' ? { vendorId: raw.vendorId } : {}),
   });
+  const currentId = settings.vendorId ?? settings.provider;
+  const currentBaseUrl = explicitBaseUrl ?? (currentId === 'deepseek' ? (settings.baseUrl ?? null) : null);
   const current: ProviderChoice = {
-    id: settings.vendorId ?? settings.provider,
-    label: settings.vendorId ?? settings.provider,
-    apiBaseUrl: settings.baseUrl ?? null,
-    wireKind: settings.provider,
-    models: [],
+    id: currentId,
+    label: currentId,
+    apiBaseUrl: currentBaseUrl,
+    wireKind: settings.provider === 'openai-compat' ? 'openai_compat' : settings.provider,
+    models: settings.model ? [settings.model] : [],
     envVars: [],
     featured: true,
     needsKey: settings.provider !== 'ollama',
@@ -281,7 +307,7 @@ async function readSettings(deps: Pick<LoginDeps, 'request' | 'stderr'>): Promis
 
 async function loadProviders(
   deps: Pick<LoginDeps, 'request' | 'stdout'>,
-  settings: LlmSettings,
+  current: ProviderChoice,
 ): Promise<ProviderChoice[]> {
   const response = await deps.request('GET', '/api/v2/llm/catalog', undefined);
   const rows = (response.data as { providers?: unknown[] } | undefined)?.providers;
@@ -298,7 +324,7 @@ async function loadProviders(
         wireKind: typeof record.wireKind === 'string' ? record.wireKind : 'openai_compat',
         models: Array.isArray(record.models) ? record.models.filter((m): m is string => typeof m === 'string') : [],
         envVars: Array.isArray(record.envVars) ? record.envVars.filter((e): e is string => typeof e === 'string') : [],
-        featured: (FEATURED as readonly string[]).includes(record.id),
+        featured: (FEATURED as readonly string[]).includes(record.id) || record.id === current.id,
         needsKey: record.wireKind !== 'ollama',
       });
     }
@@ -330,19 +356,9 @@ async function loadProviders(
     needsKey: true,
   };
   const ordered = withLocal.some((entry) => entry.id === 'custom') ? withLocal : [...withLocal, custom];
-  // Keep the current vendor reachable even when the catalog does not list it.
-  const known = ordered.some((entry) => entry.id === (settings.vendorId ?? settings.provider));
-  return known
-    ? ordered
-    : [
-        ...ordered,
-        {
-          ...(ordered[0] as ProviderChoice),
-          id: settings.vendorId ?? settings.provider,
-          label: settings.vendorId ?? settings.provider,
-          featured: true,
-        },
-      ];
+  // Keep the current vendor reachable with its own saved URL/model when the catalog does not list it.
+  const known = ordered.some((entry) => entry.id === current.id);
+  return known ? ordered : [...ordered, current];
 }
 
 async function verifyKey(
