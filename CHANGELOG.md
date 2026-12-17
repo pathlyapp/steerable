@@ -4,6 +4,16 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.32](https://github.com/pathlyapp/steerable/compare/v0.14.31...v0.14.32) - 2026-12-17
+
+### Added
+
+- **release:** Sync Chinese Steerable release notes to Watcha.
+
+### Fixed
+
+- **cli:** Start sidecar during interactive login and preserve custom gateway settings.
+
 ## [0.14.31](https://github.com/pathlyapp/steerable/compare/v0.14.30...v0.14.31) - 2026-12-17
 
 ### Added
