@@ -4826,20 +4826,25 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
     # may send one model service direct and leave the rest proxied.
     direct_connection = bool(params.get("directConnection"))
 
+    session_id = params.get("recordId") or params.get("chatId")
+    opencode_session = (
+        str(session_id).strip()
+        if isinstance(session_id, str) and session_id.strip()
+        else None
+    )
+
     explicit_cache_key = params.get("promptCacheKey") or params.get("prompt_cache_key")
     if isinstance(explicit_cache_key, str) and explicit_cache_key.strip():
         prompt_cache_key: str | None = explicit_cache_key.strip()
-    else:
-        session_seed = params.get("recordId") or params.get("chatId")
-        if isinstance(session_seed, str) and session_seed.strip():
-            import hashlib
+    elif opencode_session:
+        import hashlib
 
-            digest = hashlib.sha256(
-                f"{session_seed.strip()}\0{model}".encode("utf-8")
-            ).hexdigest()[:24]
-            prompt_cache_key = f"steerable:{digest}"
-        else:
-            prompt_cache_key = None
+        digest = hashlib.sha256(
+            f"{opencode_session}\0{model}".encode("utf-8")
+        ).hexdigest()[:24]
+        prompt_cache_key = f"steerable:{digest}"
+    else:
+        prompt_cache_key = None
 
     if provider_kind in {"openai", "openai_compat", "openai-compatible", "ollama"}:
         from steerable_agent_runtime.llm import (
@@ -4885,6 +4890,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
                     ),
                     allow_unknown_reasoning_effort=allow_unknown_effort,
                     prompt_cache_key=prompt_cache_key,
+                    opencode_session=opencode_session,
                     force_direct=direct_connection,
                 )
             )
@@ -4925,6 +4931,7 @@ def default_llm_provider_factory(params: dict[str, Any]) -> LLMProvider:
                     ),
                     allow_unknown_reasoning_effort=allow_unknown_effort,
                     prompt_cache_key=prompt_cache_key,
+                    opencode_session=opencode_session,
                     force_direct=direct_connection,
                 )
             )

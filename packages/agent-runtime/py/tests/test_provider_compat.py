@@ -219,6 +219,16 @@ def test_deepseek_build_body_echoes_empty_reasoning_on_all_assistant_messages() 
 # ---------------------------------------------------------------------------
 
 
+def test_opencode_session_header_is_optional() -> None:
+    session_provider = _provider(opencode_session="record-1")
+    assert session_provider._headers()["x-opencode-session"] == "record-1"
+
+    without_session = _provider()
+    assert "x-opencode-session" not in without_session._headers()
+
+
+
+
 def test_reasoning_delta_fields_override_parsing() -> None:
     chunk = {"choices": [{"delta": {"thinking": "hmm"}, "finish_reason": None}]}
     # Reference fields do not see a `thinking` delta…

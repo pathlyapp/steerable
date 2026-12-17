@@ -167,6 +167,9 @@ class OpenAICompatProvider:
     allow_unknown_reasoning_effort: bool = False
     #: Optional stable session key for provider prompt-cache routing.
     prompt_cache_key: str | None = None
+    #: Optional stable session identifier for gateways that route requests by
+    #: the ``x-opencode-session`` header.
+    opencode_session: str | None = None
 
     def __post_init__(self) -> None:
         if not self.base_url:
@@ -362,6 +365,8 @@ class OpenAICompatProvider:
         title = os.environ.get("STEERABLE_HTTP_TITLE", "").strip()
         if title:
             headers["X-Title"] = title
+        if self.opencode_session:
+            headers["x-opencode-session"] = self.opencode_session
         return headers
 
     def _build_body(
