@@ -38,6 +38,8 @@ export const cliCopy = {
   'login.unreachable': '连不上 {host}：{reason}',
   'login.retryOptions': '  [r] 重试   [s] 仍然保存（不验证）   [Esc] 取消',
   'login.pickModel': '选择默认模型（↑↓ 选择，回车确认；直接输入可筛选）',
+  'login.enterModel': '输入默认模型（例如 deepseek-chat）',
+  'login.enterModelDefault': '输入默认模型（直接回车保持 {model}）',
   'login.saved': '已保存：{provider} · {model} · {key}',
   'login.savedUnverified': '未验证，第一次运行时如果失败请重新 login',
   'login.savedAt': '保存位置：{path}（仅当前用户可读）',

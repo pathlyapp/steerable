@@ -794,24 +794,37 @@ async function credentialCommand(
   const dataDir = dataDirFrom(parsed, env);
   env.DEEPPATH_USER_DATA_DIR = dataDir;
   applyHostRuntimeEnv(dataDir, env);
-  const client = await createClientFor(parsed, options, env, false);
-  try {
-    const request = (method: string, pathname: string, body?: unknown) => client.request(method, pathname, body);
-    if (kind === 'logout') return await logoutCommand({ request, stdout, stderr });
-    return await loginCommand({
-      request,
+  const stdinIsTTY = options.stdinIsTTY ?? Boolean(process.stdin.isTTY);
+  if (kind === 'login' && !stdinIsTTY) {
+    return loginCommand({
+      request: async () => ({ status: 503, data: {} }),
       stdin: options.stdin ?? process.stdin,
       stdout,
       stderr,
-      stdinIsTTY: options.stdinIsTTY ?? Boolean(process.stdin.isTTY),
+      stdinIsTTY: false,
       env,
       dataDir,
     });
-  } catch (error) {
-    return reportClientFailure(error, stderr, options);
-  } finally {
-    await client.close();
   }
+  return withClient(
+    parsed,
+    options,
+    async (client) => {
+      const request = (method: string, pathname: string, body?: unknown) => client.request(method, pathname, body);
+      if (kind === 'logout') return logoutCommand({ request, stdout, stderr });
+      return loginCommand({
+        request,
+        stdin: options.stdin ?? process.stdin,
+        stdout,
+        stderr,
+        stdinIsTTY,
+        env,
+        dataDir,
+      });
+    },
+    stderr,
+    kind === 'login',
+  );
 }
 
 async function withClient(
