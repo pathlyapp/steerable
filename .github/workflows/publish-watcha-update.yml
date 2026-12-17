@@ -1,0 +1,233 @@
+name: Publish Watcha Product Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "目标版本号（如 0.14.31 或 v0.14.31；留空默认读取根 package.json）"
+        required: false
+        type: string
+        default: ""
+      title:
+        description: "自定义更新标题（最多 20 字；留空默认「Steerable vX.Y.Z」）"
+        required: false
+        type: string
+        default: ""
+      release_notes:
+        description: "自定义更新说明 Markdown（可选；留空自动从 CHANGELOG.md 提取并翻译为中文）"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "仅预览生成的标题与中文更新日志，不向观猹实际发布"
+        required: false
+        type: boolean
+        default: false
+      verify_auth_only:
+        description: "仅校验观猹登录态与剩余有效天数（不发更新）"
+        required: false
+        type: boolean
+        default: false
+      force:
+        description: "忽略观猹已有同版本去重检查，强制发布"
+        required: false
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: "Exact git ref to check out (e.g. refs/tags/v0.14.31)"
+        required: true
+        type: string
+      version:
+        description: "Target release tag or version, e.g. 0.14.31"
+        required: true
+        type: string
+      title:
+        description: "Optional custom launch title (<= 20 chars)"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Preview only without publishing"
+        required: false
+        type: boolean
+        default: false
+      force:
+        description: "Publish even if version already exists on Watcha"
+        required: false
+        type: boolean
+        default: false
+      skip_if_missing_token:
+        description: "Exit 0 cleanly when WATCHA_REFRESH_TOKEN is not configured"
+        required: false
+        type: boolean
+        default: true
+  # 每月 1 日、15 日、25 日自动巡检登录态剩余有效期；低于 5 天提前飞书提醒扫码续期
+  schedule:
+    - cron: "0 2 1,15,25 * *"
+
+concurrency:
+  group: steerable-watcha-update-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-watcha:
+    if: github.repository == 'pathlyapp/steerable'
+    name: Publish Steerable to Watcha (观猹)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || (github.event_name == 'workflow_call' && inputs.ref || '') }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Run Watcha release unit tests
+        run: node --test scripts/release/watcha-release.test.mjs
+
+      - name: Publish or preview Watcha product update
+        id: watcha
+        continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_VERIFY_AUTH: ${{ github.event.inputs.verify_auth_only }}
+          INPUT_FORCE: ${{ inputs.force }}
+          WATCHA_REFRESH_TOKEN: ${{ secrets.WATCHA_REFRESH_TOKEN }}
+          WATCHA_ACCESS_TOKEN: ${{ secrets.WATCHA_ACCESS_TOKEN }}
+          WATCHA_ACCOUNT: ${{ secrets.WATCHA_ACCOUNT }}
+          WATCHA_PASSWORD: ${{ secrets.WATCHA_PASSWORD }}
+          WATCHA_PRODUCT_ID: ${{ vars.WATCHA_PRODUCT_ID || '4394' }}
+          CHANGELOG_LLM_API_KEY: ${{ secrets.CHANGELOG_LLM_API_KEY }}
+          CHANGELOG_LLM_BASE_URL: ${{ vars.CHANGELOG_LLM_BASE_URL }}
+          CHANGELOG_LLM_MODEL: ${{ vars.CHANGELOG_LLM_MODEL }}
+          STEERABLE_API_KEY: ${{ secrets.STEERABLE_API_KEY }}
+          STEERABLE_BASE_URL: ${{ secrets.STEERABLE_BASE_URL }}
+        run: |
+          set -euo pipefail
+
+          if [ "${EVENT_NAME}" = "schedule" ] || [ "${INPUT_VERIFY_AUTH:-false}" = "true" ]; then
+            if [ "${EVENT_NAME}" = "schedule" ] && [ -z "${WATCHA_REFRESH_TOKEN:-}" ] && [ -z "${WATCHA_ACCESS_TOKEN:-}" ]; then
+              echo '{"status":"skipped_no_token","tag":"n/a","title":"","productUrl":"https://watcha.cn/products/steerable","rotatedRefreshTokenSynced":false,"refreshExpiry":null,"markdown":""}' > /tmp/watcha-result.json
+            else
+              node scripts/release/watcha-release.mjs --verify-auth --rotate-gh-secret --json-out /tmp/watcha-result.json
+            fi
+          else
+            ARGS=(--json-out /tmp/watcha-result.json --rotate-gh-secret)
+            if [ -n "${INPUT_VERSION:-}" ]; then
+              ARGS+=(--version "${INPUT_VERSION}")
+            fi
+            if [ -n "${INPUT_TITLE:-}" ]; then
+              ARGS+=(--title "${INPUT_TITLE}")
+            fi
+            if [ -n "${INPUT_NOTES:-}" ]; then
+              printf '%s\n' "${INPUT_NOTES}" > /tmp/watcha-custom-notes.md
+              ARGS+=(--notes-file /tmp/watcha-custom-notes.md)
+            fi
+            if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+              ARGS+=(--dry-run --check-remote)
+            else
+              ARGS+=(--yes)
+            fi
+            if [ "${INPUT_FORCE:-false}" = "true" ]; then
+              ARGS+=(--force)
+            fi
+            if [ "${EVENT_NAME}" = "workflow_call" ]; then
+              ARGS+=(--skip-if-missing-token)
+            fi
+
+            node scripts/release/watcha-release.mjs "${ARGS[@]}"
+          fi
+
+          STATUS=$(jq -r '.status' /tmp/watcha-result.json)
+          TAG=$(jq -r '.tag' /tmp/watcha-result.json)
+          TITLE=$(jq -r '.title' /tmp/watcha-result.json)
+          URL=$(jq -r '.productUrl' /tmp/watcha-result.json)
+          DAYS_LEFT=$(jq -r '.refreshExpiry.daysRemaining // ""' /tmp/watcha-result.json)
+          EXPIRING_SOON=$(jq -r '.refreshExpiry.expiringSoon // false' /tmp/watcha-result.json)
+
+          echo "status=${STATUS}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "days_left=${DAYS_LEFT}" >> "$GITHUB_OUTPUT"
+          echo "expiring_soon=${EXPIRING_SOON}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## 观猹（Watcha）Steerable 产品更新结果：\`${STATUS}\`"
+            echo ""
+            echo "- **版本**：\`${TAG}\`"
+            if [ -n "${TITLE}" ]; then
+              echo "- **更新标题**：\`${TITLE}\`"
+            fi
+            echo "- **产品主页**：${URL}"
+            if [ -n "${DAYS_LEFT}" ]; then
+              echo "- **登录态剩余有效期**：\`${DAYS_LEFT} 天\`"
+            fi
+            if [ "${STATUS}" = "skipped_no_token" ]; then
+              echo ""
+              echo "> 未配置 \`secrets.WATCHA_REFRESH_TOKEN\`，已静默跳过。本地运行 \`pnpm release:watcha:login\` 微信扫码即可一键写入。"
+            fi
+            if [ "${STATUS}" != "auth_verified" ] && [ "${STATUS}" != "skipped_no_token" ]; then
+              echo ""
+              echo "### 清洗后的中文更新内容"
+              echo ""
+              jq -r '.markdown' /tmp/watcha-result.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notify Feishu on Watcha publication
+        if: ${{ steps.watcha.outcome == 'success' && steps.watcha.outputs.status == 'published' }}
+        env:
+          FEISHU_BOT_WEBHOOK: ${{ secrets.FEISHU_BOT_WEBHOOK }}
+          TAG: ${{ steps.watcha.outputs.tag }}
+          TITLE: ${{ steps.watcha.outputs.title }}
+          URL: ${{ steps.watcha.outputs.url }}
+        run: |
+          if [ -z "${FEISHU_BOT_WEBHOOK:-}" ]; then exit 0; fi
+          TIME=$(date +"%Y-%m-%d %H:%M:%S")
+          SUMMARY=$(jq -r '.markdown' /tmp/watcha-result.json | head -n 12 || true)
+          TEXT=$(printf '📣 已自动同步「Steerable」框架更新至观猹\n\n标题：%s\n版本：%s\n时间：%s\n主页：%s\n\n📝 更新内容：\n%s' \
+            "$TITLE" "$TAG" "$TIME" "$URL" "$SUMMARY")
+          PAYLOAD=$(jq -n --arg text "$TEXT" '{msg_type: "text", content: {text: $text}}')
+          curl -fsS -X POST -H "Content-Type: application/json" --max-time 20 -d "$PAYLOAD" "$FEISHU_BOT_WEBHOOK" || true
+
+      - name: Notify Feishu when WATCHA_REFRESH_TOKEN is expiring soon
+        if: ${{ steps.watcha.outcome == 'success' && steps.watcha.outputs.expiring_soon == 'true' }}
+        env:
+          FEISHU_BOT_WEBHOOK: ${{ secrets.FEISHU_BOT_WEBHOOK }}
+          DAYS_LEFT: ${{ steps.watcha.outputs.days_left }}
+        run: |
+          if [ -z "${FEISHU_BOT_WEBHOOK:-}" ]; then exit 0; fi
+          TEXT=$(printf '⏰ 观猹登录态即将到期提醒\n\n仓库：%s\n剩余有效期：%s 天\n\n请在本地开发机运行以下命令微信扫码续期：\npnpm release:watcha:login' \
+            "${GITHUB_REPOSITORY}" "$DAYS_LEFT")
+          PAYLOAD=$(jq -n --arg text "$TEXT" '{msg_type: "text", content: {text: $text}}')
+          curl -fsS -X POST -H "Content-Type: application/json" --max-time 20 -d "$PAYLOAD" "$FEISHU_BOT_WEBHOOK" || true
+
+      - name: Notify Feishu on non-blocking Watcha warning
+        if: ${{ steps.watcha.outcome == 'failure' && github.event_name != 'workflow_dispatch' }}
+        env:
+          FEISHU_BOT_WEBHOOK: ${{ secrets.FEISHU_BOT_WEBHOOK }}
+          VER: ${{ inputs.version || 'auth-check' }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${FEISHU_BOT_WEBHOOK:-}" ]; then exit 0; fi
+          TIME=$(date +"%Y-%m-%d %H:%M:%S")
+          TEXT=$(printf '⚠️ Steerable 观猹版本更新自动同步异常（未阻断主发版）\n\n目标：%s\n时间：%s\n若登录态已过期，可在本地运行 pnpm release:watcha:login 扫码续期后在 Actions 补发：\n%s' \
+            "$VER" "$TIME" "$RUN_URL")
+          PAYLOAD=$(jq -n --arg text "$TEXT" '{msg_type: "text", content: {text: $text}}')
+          curl -fsS -X POST -H "Content-Type: application/json" --max-time 20 -d "$PAYLOAD" "$FEISHU_BOT_WEBHOOK" || true
