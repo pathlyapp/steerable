@@ -33,6 +33,32 @@ def test_openai_compat_constructs() -> None:
     assert provider.name == "openai_compat"
 
 
+def test_openai_session_uses_record_id_then_chat_id() -> None:
+    record_first = default_llm_provider_factory(
+        {
+            "provider": "openai_compat",
+            "model": "deepseek-v4.1-flash",
+            "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+            "recordId": "record-1",
+            "chatId": "chat-1",
+        }
+    )
+    chat_fallback = default_llm_provider_factory(
+        {
+            "provider": "openai-responses",
+            "model": "gpt-5",
+            "chatId": "chat-2",
+        }
+    )
+    without_session = default_llm_provider_factory(
+        {"provider": "openai_compat", "model": "m"}
+    )
+
+    assert record_first.opencode_session == "record-1"
+    assert chat_fallback.opencode_session == "chat-2"
+    assert without_session.opencode_session is None
+
+
 def test_ollama_alias_constructs() -> None:
     provider = default_llm_provider_factory(
         {"provider": "ollama", "model": "gpt-oss:20b-cloud", "baseUrl": "http://127.0.0.1:11434/v1"}

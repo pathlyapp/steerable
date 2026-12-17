@@ -210,6 +210,13 @@ class TestBuildBody:
         assert body["temperature"] == 0.3
         assert body["top_p"] == 0.5
 
+    def test_opencode_session_header_is_optional(self) -> None:
+        session_provider = _provider(opencode_session="chat-2")
+        assert session_provider._headers()["x-opencode-session"] == "chat-2"
+
+        without_session = _provider()
+        assert "x-opencode-session" not in without_session._headers()
+
 
 class TestToolCallAssembler:
     def test_arguments_split_across_deltas(self) -> None:

@@ -52,6 +52,7 @@ export {
   type ToolDescriptor,
   type MetricsExportResult,
   type MetricsExportSample,
+  type ModelCatalogStatus,
   type TraceExportResult,
   type TraceFetchResult,
 } from './runtime.js';

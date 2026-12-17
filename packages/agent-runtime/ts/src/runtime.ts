@@ -180,6 +180,21 @@ export interface GatewayModelCatalog {
   current?: { model: string | null; reasoningEffort: string | null };
 }
 
+/** Provenance and coverage of the active model capability catalog. */
+export interface ModelCatalogStatus {
+  source: 'bundled' | 'cache';
+  generatedAt: string;
+  upstreamSha256: string;
+  sourceUrl: string | null;
+  etag: string | null;
+  cachePath: string | null;
+  overridesPath: string | null;
+  modelCount: number;
+  providerCount: number;
+  overrideCount: number;
+  fallbackReason: string | null;
+}
+
 /**
  * One built-in provider preset as served by `presets.describe`: the match
  * rule (`host` + `modelPrefix`) plus the parameter patch it applies. Host
@@ -857,6 +872,19 @@ export class AgentRuntime {
     }>;
   }> {
     return this.process.request('catalog.describe');
+  }
+
+  /** Provenance and coverage of the active model capability catalog. */
+  catalogStatus(): Promise<ModelCatalogStatus> {
+    return this.process.request('catalog.status');
+  }
+
+  /** Reload the model capability catalog and clear dependent gateway caches. */
+  reloadCatalog(params?: {
+    cachePath?: string;
+    overridesPath?: string;
+  }): Promise<ModelCatalogStatus> {
+    return this.process.request('catalog.reload', params);
   }
 
   /** Which preset a (baseUrl, model) pair would auto-match; null when none. */

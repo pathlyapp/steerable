@@ -6,8 +6,8 @@ Fetches ``https://models.dev/api.json`` (or reads a cached copy via
 ``catalog_v1`` JSON to:
 
 - ``packages/agent-runtime/py/src/steerable_agent_runtime/model_catalog.json``
-- ``../keel/packages/agent-runtime/rs/src/model_catalog.json`` (when the sibling
-  ``keel`` checkout exists and ``--no-keel`` is not passed)
+- the sibling ``keel`` checkout's ``model_catalog.json`` (when that checkout
+  exists and ``--no-keel`` is not passed)
 
 Design notes:
 

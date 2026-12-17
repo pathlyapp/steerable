@@ -56,6 +56,7 @@ BUILTIN_PRESENTATIONS: dict[str, dict[str, str]] = {
     "create_goal": {"card": "generic", "kind": "other", "title_from": "objective"},
     "update_goal": {"card": "generic", "kind": "other", "title_from": "action"},
     "present_files": {"card": "generic", "kind": "other", "title_from": ""},
+    "generate_image": {"card": "generic", "kind": "other", "title_from": "prompt"},
     "ui_surface_render": {"card": "generic", "kind": "other", "title_from": "title"},
     "memory_search": {"card": "search", "kind": "search", "title_from": "query"},
     "memory_read": {"card": "read", "kind": "read", "title_from": "topic"},

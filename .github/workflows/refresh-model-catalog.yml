@@ -62,4 +62,4 @@ jobs:
             - Models: `${{ steps.diff.outputs.models }}`
             - Providers: `${{ steps.diff.outputs.providers }}`
 
-            **Follow-up:** after merging, sync the matching snapshot to `keel/packages/agent-runtime/rs/src/model_catalog.json` via `python3 scripts/generate_rust_model_catalog.py`.
+            **Follow-up:** after merging, sync the matching snapshot to the sibling `keel` checkout via `python3 scripts/generate_rust_model_catalog.py`.

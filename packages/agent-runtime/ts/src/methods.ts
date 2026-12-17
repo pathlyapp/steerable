@@ -48,6 +48,8 @@ export const SIDECAR_METHODS = [
   'presets.describe',
   'presets.resolve',
   'catalog.describe',
+  'catalog.status',
+  'catalog.reload',
   'plugin.list',
   'plugin.enable',
   'plugin.disable',

@@ -41,60 +41,30 @@ async function loadStoryIndex(baseURL: string): Promise<StoryIndexEntry[]> {
 
 const BASE = process.env.STORYBOOK_URL ?? 'http://127.0.0.1:6006';
 
-const indexPromise = loadStoryIndex(BASE);
+const stories = (await loadStoryIndex(BASE)).filter(
+  (story) =>
+    !story.tags?.includes('mdx-docs') &&
+    // The interactive ChatPanel relies on user input and would snapshot the
+    // same idle state as `WithMessages`.
+    story.id !== 'components-chatpanel--interactive',
+);
+
+if (stories.length === 0) {
+  throw new Error('No stories found — did Storybook build fail?');
+}
 
 test.describe('@steerable/agent-ui visual regression', () => {
-  // Static enumeration so the per-story `test()` blocks register before the
-  // suite starts. Playwright doesn't allow `test.beforeAll(async)` to spawn
-  // tests, so we resolve the index synchronously via a top-level await.
-  // Workaround: we register a single dynamic block that fans out at runtime.
-  test('snapshots every component story', async ({ page }, testInfo) => {
-    const stories = await indexPromise;
-    if (stories.length === 0) {
-      throw new Error('No stories found — did Storybook build fail?');
-    }
-
-    const failures: Array<{ id: string; error: string }> = [];
-
-    for (const story of stories) {
-      // Skip MDX-derived "docs only" entries that occasionally slip through.
-      if (story.tags?.includes('mdx-docs')) continue;
-      // Skip the Interactive ChatPanel story — it relies on user input and
-      // would just snapshot the same idle state as `WithMessages`.
-      if (story.id === 'components-chatpanel--interactive') continue;
-
+  for (const story of stories) {
+    test(story.id, async ({ page }) => {
       const url = `${BASE}/iframe.html?id=${story.id}&viewMode=story`;
-      try {
-        await page.goto(url, { waitUntil: 'load' });
-        await page.evaluate(() => document.fonts?.ready);
-        // Storybook injects #storybook-root once the renderer mounts.
-        await page.waitForSelector('#storybook-root', { state: 'attached' });
-        // A short settle to ensure layout / images stabilised.
-        await page.waitForTimeout(200);
+      await page.goto(url, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts?.ready);
+      // Storybook injects #storybook-root once the renderer mounts.
+      await page.waitForSelector('#storybook-root', { state: 'attached' });
 
-        const filename = `${story.id}.png`;
-        await expect(page).toHaveScreenshot(filename, {
-          fullPage: false,
-        });
-      } catch (err) {
-        failures.push({
-          id: story.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
-    if (failures.length > 0) {
-      const summary = failures
-        .map((f) => `  • ${f.id}: ${f.error.split('\n')[0]}`)
-        .join('\n');
-      testInfo.attach('failures.json', {
-        body: JSON.stringify(failures, null, 2),
-        contentType: 'application/json',
+      await expect(page).toHaveScreenshot(`${story.id}.png`, {
+        fullPage: false,
       });
-      throw new Error(
-        `${failures.length} story snapshot(s) regressed:\n${summary}`,
-      );
-    }
-  });
+    });
+  }
 });

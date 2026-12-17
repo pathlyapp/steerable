@@ -2,6 +2,23 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.31](https://github.com/pathlyapp/steerable/compare/v0.14.30...v0.14.31) - 2026-12-17
+
+### Added
+
+- **runtime:** Forward OpenCode session identifiers.
+- **docs:** Add Chinese mobile QR funnel and Feishu lead worker.
+
+### Changed
+
+- Update homepage product marks and links.
+
+### Fixed
+
+- **runtime:** Expose model catalog status and reload through the TypeScript runtime.
+- **runtime:** Declare the Python `generate_image` tool presentation, matching the desktop host.
+- **shell:** Allow the platform-specific window builder mutability during Linux release checks.
+
 ## [0.14.30](https://github.com/pathlyapp/steerable/compare/v0.14.29...v0.14.30) - 2026-12-10
 
 ### Added
