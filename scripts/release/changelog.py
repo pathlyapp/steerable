@@ -42,6 +42,12 @@ CONVENTIONAL_RE = re.compile(
 )
 
 SKIP_TYPES = frozenset({"ci", "test", "style", "build"})
+SKIP_SCOPES = frozenset({"release", "ops", "infra", "deploy", "ci"})
+OPS_OR_MARKETING_NOISE_RE = re.compile(
+    r"\bwatcha\b|观猹|\bfeishu\b|飞书|\b(?:mobile\s+)?qr\s+funnel\b"
+    r"|^update\s+homepage\s+product\s+marks\b|^sync\s+.*\b(?:changelog|release\s+notes)\b",
+    re.IGNORECASE,
+)
 SECTION_ORDER = ("Breaking Changes", "Added", "Changed", "Fixed")
 
 # Guard against negative-capability trigger words enforced by check_doc_anchors.py
@@ -200,6 +206,8 @@ def parse_commit(sha: str, subject: str, body: str) -> CommitEntry | None:
         breaking = bool(match.group("breaking")) or ("BREAKING CHANGE" in body)
         if ctype == "chore" and (scope == "release" or desc.startswith("v0.") or desc.startswith("v1.")):
             return None
+        if not breaking and (scope.lower() in SKIP_SCOPES or OPS_OR_MARKETING_NOISE_RE.search(subj)):
+            return None
         return CommitEntry(
             sha=sha,
             subject=subj,
@@ -333,6 +341,8 @@ def resolve_llm_config(repo_root: Path) -> tuple[str, str, str] | None:
     if not base_url.endswith("/v1") and not base_url.endswith("/chat/completions"):
         base_url = f"{base_url}/v1"
     model = get_var("CHANGELOG_LLM_MODEL") or default_model
+    if "api.deepseek.com" in base_url and model == "deepseek-chat":
+        model = "deepseek-flash"
     return api_key, base_url, model
 
 

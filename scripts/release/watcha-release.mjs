@@ -26,7 +26,9 @@ const HEADING_RE =
   /^## \[([^\]]+)\](?:\([^)]*\))?(?:\s*-\s*(\d{4}-\d{2}-\d{2})|\s*\((\d{4}-\d{2}-\d{2})\))?\s*$/gm;
 
 const MARKETING_OR_CI_NOISE_RE =
-  /\bFeishu lead\b|\bmobile QR funnel\b|^Update homepage product marks\b|^Bind reusable publish workflows\b|^Keep pack-route integration tests\b/i;
+  /\bwatcha\b|观猹|\bfeishu\b|飞书|\b(?:mobile\s+)?qr\s+funnel\b|^Update homepage product marks\b|^Sync\s+.*\b(?:changelog|release\s+notes)\b|^Bind reusable publish workflows\b|^Keep pack-route integration tests\b|\bduring\s+linux\s+release\s+checks\b|\b(?:aliyun\s+cdn|aliyun\s+oss|cloudflare|wrangler|ossutil)\b|自动化发版|发版流水线|发布流水线|运维/i;
+
+const INTERNAL_RELEASE_SCOPE_RE = /^\*\*(?:release|ops|infra|deploy|ci):\*\*/i;
 
 const LOCKSTEP_FALLBACK_RE = /^Lockstep package and runtime alignment\b/i;
 
@@ -165,7 +167,7 @@ export function cleanSteerableWatchaMarkdown(rawMarkdown, { version } = {}) {
       if (skipCurrentItem || currentItems.length === 0) continue;
       const rawSub = subMatch[1].trim();
       const plainSub = rawSub.replace(/^\*\*[^*]+:\*\*\s*/, '').trim();
-      if (MARKETING_OR_CI_NOISE_RE.test(plainSub)) continue;
+      if (INTERNAL_RELEASE_SCOPE_RE.test(rawSub) || MARKETING_OR_CI_NOISE_RE.test(plainSub)) continue;
       currentItems[currentItems.length - 1].subs.push(stripScopeBoldPrefix(rawSub));
       continue;
     }
@@ -173,7 +175,7 @@ export function cleanSteerableWatchaMarkdown(rawMarkdown, { version } = {}) {
     const bulletMatch = trimmed.match(/^[-*+]\s+(.+)$/);
     const rawBody = (bulletMatch ? bulletMatch[1] : trimmed).trim();
     const plainBody = rawBody.replace(/^\*\*[^*]+:\*\*\s*/, '').trim();
-    if (!plainBody || MARKETING_OR_CI_NOISE_RE.test(plainBody)) {
+    if (!plainBody || INTERNAL_RELEASE_SCOPE_RE.test(rawBody) || MARKETING_OR_CI_NOISE_RE.test(plainBody)) {
       skipCurrentItem = true;
       continue;
     }
@@ -272,10 +274,13 @@ export function resolveTranslationLlmConfigs({ cwd = process.cwd(), env = proces
     const endpoint = baseUrl.endsWith('/chat/completions')
       ? baseUrl
       : `${baseUrl}/chat/completions`;
-    if (baseUrl.includes('deepseek.com') && !rawModel) {
-      defaultModel = 'deepseek-chat';
+    let model = rawModel || defaultModel;
+    if (baseUrl.includes('deepseek.com')) {
+      if (!rawModel || model === 'deepseek-chat') {
+        model = 'deepseek-flash';
+      }
     }
-    candidates.push({ apiKey, endpoint, model: rawModel || defaultModel });
+    candidates.push({ apiKey, endpoint, model });
   };
 
   addCandidate(
@@ -283,8 +288,8 @@ export function resolveTranslationLlmConfigs({ cwd = process.cwd(), env = proces
     get('CHANGELOG_LLM_BASE_URL'),
     get('CHANGELOG_LLM_MODEL'),
   );
-  addCandidate(get('DEEPSEEK_API_KEY'), get('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com/v1', 'deepseek-chat');
-  addCandidate(get('STEERABLE_API_KEY'), get('STEERABLE_BASE_URL'), get('STEERABLE_MODEL') || 'deepseek-chat');
+  addCandidate(get('DEEPSEEK_API_KEY'), get('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com/v1', 'deepseek-flash');
+  addCandidate(get('STEERABLE_API_KEY'), get('STEERABLE_BASE_URL'), get('STEERABLE_MODEL') || 'deepseek-flash');
   addCandidate(get('OPENAI_API_KEY'), get('OPENAI_BASE_URL'), 'gpt-4o-mini');
 
   const seen = new Set();
@@ -308,7 +313,7 @@ function validateChineseWatchaMarkdown(candidate) {
   if (!/^###\s+\S/m.test(text)) return null;
   if (!/^[-*]\s+\S/m.test(text)) return null;
   if (!/[\u4e00-\u9fff]/.test(text)) return null;
-  if (NEGATIVE_ANCHOR_TRIGGER_RE.test(text)) return null;
+  if (NEGATIVE_ANCHOR_TRIGGER_RE.test(text) || /\bwatcha\b|观猹/i.test(text)) return null;
   if (needsChineseTranslation(text)) return null;
   return cleanSteerableWatchaMarkdown(text);
 }
@@ -338,7 +343,7 @@ export async function localizeSteerableWatchaNotes({
     '1. 仅使用三级标题（`### 新增功能`、`### 架构与体验优化`、`### 问题修复` 或 `### 重要变更`）与 `- ` 无序列表；禁止输出顶层 `#` 或 `##` 版本号，禁止用代码块包裹全文。',
     '2. 每条可保留清晰的模块加粗前缀（如 `- **运行时（Runtime）**：...`、`- **桌面壳层（Shell）**：...`、`- **CLI**：...`）。',
     '3. 准确保留所有代码标识符、工具名、包名、协议术语与平台名（如 `OpenCode`、`generate_image`、TypeScript、Python、Linux、MCP，代码符号用反引号包裹）。',
-    '4. 剔除官网营销引流二维码、线索收集或纯内部测试流水线杂音，只陈述本次版本已经交付的能力与修复。',
+    '4. 剔除所有运维、CI 发版流水线、官网分站/CDN/OSS、营销引流二维码、飞书通知或观猹（Watcha）同步相关条目，只陈述本次版本交付的框架能力与修复。',
   ].join('\n');
 
   for (const cfg of configs) {
