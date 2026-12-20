@@ -128,13 +128,15 @@ export function ContextUsagePill({
   const estBytes = Math.max(0, status.estimatedBytes ?? 0);
   const rawPromptTokens = livePromptTokens ?? status.promptTokens ?? 0;
   const cachedTokens = liveCachedPromptTokens ?? status.cachedPromptTokens ?? 0;
-  const singleStepPromptTokens =
+  const cacheDenominator =
     rawPromptTokens > maxTokens
-      ? Math.max(estTokens, cachedTokens)
+      ? cachedTokens > estTokens
+        ? rawPromptTokens
+        : Math.max(estTokens, cachedTokens)
       : rawPromptTokens;
   const cacheHitPct =
-    singleStepPromptTokens > 0 && cachedTokens <= singleStepPromptTokens
-      ? Math.min(100, Math.round((cachedTokens / singleStepPromptTokens) * 100))
+    cacheDenominator > 0 && cachedTokens <= cacheDenominator
+      ? Math.min(100, Math.round((cachedTokens / cacheDenominator) * 100))
       : null;
 
   const tokenRatio = maxTokens > 0 ? Math.min(1, estTokens / maxTokens) : 0;

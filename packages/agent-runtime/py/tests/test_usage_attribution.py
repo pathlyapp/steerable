@@ -71,11 +71,23 @@ async def test_loop_accumulates_billable_usage_across_requests() -> None:
             {
                 "content": "",
                 "tool_calls": [tc("add", {"a": 1, "b": 2})],
-                "usage": LLMUsage(prompt_tokens=100, completion_tokens=20, total_tokens=120),
+                "usage": LLMUsage(
+                    prompt_tokens=100,
+                    completion_tokens=20,
+                    total_tokens=120,
+                    cached_prompt_tokens=60,
+                    cache_creation_tokens=40,
+                ),
             },
             {
                 "content": "sum is 3",
-                "usage": LLMUsage(prompt_tokens=150, completion_tokens=10, total_tokens=160),
+                "usage": LLMUsage(
+                    prompt_tokens=150,
+                    completion_tokens=10,
+                    total_tokens=160,
+                    cached_prompt_tokens=100,
+                    cache_creation_tokens=10,
+                ),
             },
         ]
     )
@@ -89,12 +101,16 @@ async def test_loop_accumulates_billable_usage_across_requests() -> None:
     assert usage.prompt_tokens == 250  # 100 + 150
     assert usage.completion_tokens == 30  # 20 + 10
     assert usage.total_tokens == 280
+    assert usage.cached_prompt_tokens == 160  # 60 + 100
+    assert usage.cache_creation_tokens == 50  # 40 + 10
 
     # The terminal completion event carries the run's final totals.
     completion = [e for e in events if e.kind == "completion"][-1]
     assert completion.data["usage"]["promptTokens"] == 250
     assert completion.data["usage"]["completionTokens"] == 30
     assert completion.data["usage"]["totalTokens"] == 280
+    assert completion.data["usage"]["cachedPromptTokens"] == 160
+    assert completion.data["usage"]["cacheCreationTokens"] == 50
 
 
 @pytest.mark.asyncio
