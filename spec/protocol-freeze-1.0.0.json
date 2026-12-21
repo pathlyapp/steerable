@@ -1,0 +1,1874 @@
+{
+  "contractVersion": "1.0.0",
+  "pyContractVersion": "1.0.0",
+  "pyExportedSymbols": [
+    "ActionSegmentPayload",
+    "AgentSession",
+    "AnalysisDocumentPayload",
+    "Any",
+    "AskUserQuestionsPayload",
+    "BaseModel",
+    "ChatAgent",
+    "ChatMessage",
+    "CommandSafetyPattern",
+    "ContentPart",
+    "CoverageReportPayload",
+    "HarnessTrace",
+    "OrchestrationPlanPayload",
+    "OutcomeReconcilePayload",
+    "PROTOCOL_CONTRACT_VERSION",
+    "PlanSelectorPayload",
+    "PlanStepsPayload",
+    "QuizPayload",
+    "ResearchPlanPayload",
+    "SSEEvent",
+    "SearchSourcesPayload",
+    "SidecarError",
+    "SidecarHealth",
+    "SidecarNotification",
+    "SidecarRequest",
+    "SidecarResponse",
+    "SuggestedRepliesPayload",
+    "SummaryMessagePayload",
+    "ThinkingProcessPayload",
+    "ToolCall",
+    "ToolExecutionPayload",
+    "ToolResult",
+    "TraceEvent",
+    "TraceSpan",
+    "UiSurfacePayload"
+  ],
+  "schemas": {
+    "ActionSegmentPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/ActionSegmentPayload.schema.json",
+      "path": "spec/blocks/ActionSegmentPayload.schema.json",
+      "root": {
+        "properties": {
+          "segments": {
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "segments"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ActionSegmentPayload"
+    },
+    "AgentSession": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/runtime/AgentSession.schema.json",
+      "path": "spec/runtime/AgentSession.schema.json",
+      "root": {
+        "properties": {
+          "chatId": {
+            "types": [
+              "string"
+            ]
+          },
+          "createdAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "currentStage": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "isActive": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "nextStage": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "projectId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "scenario": {
+            "types": [
+              "string"
+            ]
+          },
+          "sessionId": {
+            "types": [
+              "string"
+            ]
+          },
+          "stageData": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updatedAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "userId": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "chatId",
+          "createdAt",
+          "currentStage",
+          "isActive",
+          "sessionId",
+          "updatedAt",
+          "userId"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "AgentSession"
+    },
+    "AnalysisDocumentPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/AnalysisDocumentPayload.schema.json",
+      "path": "spec/blocks/AnalysisDocumentPayload.schema.json",
+      "root": {
+        "properties": {
+          "body": {
+            "types": [
+              "string"
+            ]
+          },
+          "createdAt": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "modelId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "AnalysisDocumentPayload"
+    },
+    "AskUserQuestionsPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/AskUserQuestionsPayload.schema.json",
+      "path": "spec/blocks/AskUserQuestionsPayload.schema.json",
+      "root": {
+        "properties": {
+          "answers": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "intro": {
+            "types": [
+              "string"
+            ]
+          },
+          "outro": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "questions": {
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "intro",
+          "questions"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "AskUserQuestionsPayload"
+    },
+    "ChatAgent": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/chat/ChatAgent.schema.json",
+      "path": "spec/chat/ChatAgent.schema.json",
+      "root": {
+        "properties": {
+          "allowExternalSkills": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "color": {
+            "types": [
+              "string"
+            ]
+          },
+          "createdAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "forbiddenPrompt": {
+            "types": [
+              "string"
+            ]
+          },
+          "icon": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "isArchived": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "isBuiltin": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "rolePrompt": {
+            "types": [
+              "string"
+            ]
+          },
+          "skillIds": {
+            "types": [
+              "array"
+            ]
+          },
+          "slug": {
+            "types": [
+              "string"
+            ]
+          },
+          "sortOrder": {
+            "types": [
+              "integer"
+            ]
+          },
+          "updatedAt": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "createdAt",
+          "id",
+          "name",
+          "updatedAt"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ChatAgent"
+    },
+    "ChatMessage": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/chat/ChatMessage.schema.json",
+      "path": "spec/chat/ChatMessage.schema.json",
+      "root": {
+        "properties": {
+          "agentId": {
+            "types": [
+              "string"
+            ]
+          },
+          "chatId": {
+            "types": [
+              "string"
+            ]
+          },
+          "content": {
+            "types": [
+              "string"
+            ]
+          },
+          "createdAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "parts": {
+            "types": [
+              "array"
+            ]
+          },
+          "role": {
+            "enum": [
+              "\"assistant\"",
+              "\"system\"",
+              "\"tool\"",
+              "\"user\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "toolCalls": {
+            "types": [
+              "array"
+            ]
+          },
+          "toolResult": {
+            "types": [
+              "$ref:../tools/ToolResult.schema.json"
+            ]
+          },
+          "updatedAt": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "content",
+          "createdAt",
+          "id",
+          "role"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ChatMessage"
+    },
+    "CommandSafetyPattern": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/safety/CommandSafetyPattern.schema.json",
+      "path": "spec/safety/CommandSafetyPattern.schema.json",
+      "root": {
+        "properties": {
+          "category": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "label": {
+            "types": [
+              "string"
+            ]
+          },
+          "pattern": {
+            "types": [
+              "string"
+            ]
+          },
+          "platform": {
+            "enum": [
+              "\"all\"",
+              "\"unix\"",
+              "\"windows\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "\"critical\"",
+              "\"warning\""
+            ],
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "category",
+          "description",
+          "id",
+          "label",
+          "pattern",
+          "platform",
+          "severity"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "CommandSafetyPattern"
+    },
+    "ContentPart": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/chat/ContentPart.schema.json",
+      "path": "spec/chat/ContentPart.schema.json",
+      "root": {
+        "properties": {
+          "data": {
+            "types": [
+              "string"
+            ]
+          },
+          "mediaType": {
+            "types": [
+              "string"
+            ]
+          },
+          "text": {
+            "types": [
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "\"image\"",
+              "\"text\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "url": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ContentPart"
+    },
+    "CoverageReportPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/CoverageReportPayload.schema.json",
+      "path": "spec/blocks/CoverageReportPayload.schema.json",
+      "root": {
+        "properties": {
+          "actions": {
+            "types": [
+              "object"
+            ]
+          },
+          "overallCoverage": {
+            "types": [
+              "number"
+            ]
+          },
+          "overallMastery": {
+            "types": [
+              "number"
+            ]
+          },
+          "reportId": {
+            "types": [
+              "string"
+            ]
+          },
+          "sections": {
+            "types": [
+              "array"
+            ]
+          },
+          "summary": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "types": [
+              "string"
+            ]
+          },
+          "weakPoints": {
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "actions",
+          "overallCoverage",
+          "overallMastery",
+          "reportId",
+          "sections",
+          "title",
+          "weakPoints"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "CoverageReportPayload"
+    },
+    "HarnessTrace": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/runtime/HarnessTrace.schema.json",
+      "path": "spec/runtime/HarnessTrace.schema.json",
+      "root": {
+        "properties": {
+          "assistantMessageId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "chatId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "createdAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "durationMs": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "eventCount": {
+            "types": [
+              "integer"
+            ]
+          },
+          "hadError": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "modelId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "sessionId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "spanCount": {
+            "types": [
+              "integer"
+            ]
+          },
+          "startedAtMs": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "\"budget_exhausted\"",
+              "\"cancelled\"",
+              "\"completed\"",
+              "\"error\"",
+              "\"running\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "totalTokens": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "traceId": {
+            "types": [
+              "string"
+            ]
+          },
+          "updatedAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "userId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "createdAt",
+          "eventCount",
+          "hadError",
+          "spanCount",
+          "status",
+          "traceId",
+          "updatedAt"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "HarnessTrace"
+    },
+    "OrchestrationPlanPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/OrchestrationPlanPayload.schema.json",
+      "path": "spec/blocks/OrchestrationPlanPayload.schema.json",
+      "root": {
+        "properties": {
+          "coordinator": {
+            "types": [
+              "object"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "\"dag\"",
+              "\"parallel\"",
+              "\"sequential\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "rationale": {
+            "types": [
+              "string"
+            ]
+          },
+          "tasks": {
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "OrchestrationPlanPayload"
+    },
+    "OutcomeReconcilePayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/OutcomeReconcilePayload.schema.json",
+      "path": "spec/blocks/OutcomeReconcilePayload.schema.json",
+      "root": {
+        "properties": {
+          "argsPreview": {
+            "types": [
+              "string"
+            ]
+          },
+          "errorDetail": {
+            "types": [
+              "string"
+            ]
+          },
+          "reconciliationId": {
+            "types": [
+              "string"
+            ]
+          },
+          "resolutionNote": {
+            "types": [
+              "string"
+            ]
+          },
+          "resolvedAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "resolvedBy": {
+            "types": [
+              "string"
+            ]
+          },
+          "status": {
+            "enum": [
+              "\"confirmed_executed\"",
+              "\"confirmed_not_executed\"",
+              "\"pending\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "toolName": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "reconciliationId",
+          "status",
+          "toolName"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "OutcomeReconcilePayload"
+    },
+    "PlanSelectorPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/PlanSelectorPayload.schema.json",
+      "path": "spec/blocks/PlanSelectorPayload.schema.json",
+      "root": {
+        "properties": {
+          "comparison": {
+            "types": [
+              "string"
+            ]
+          },
+          "goalAttribution": {
+            "types": [
+              "object"
+            ]
+          },
+          "plans": {
+            "types": [
+              "array"
+            ]
+          },
+          "selectedPlan": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "comparison",
+          "goalAttribution",
+          "plans"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "PlanSelectorPayload"
+    },
+    "PlanStepsPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/PlanStepsPayload.schema.json",
+      "path": "spec/blocks/PlanStepsPayload.schema.json",
+      "root": {
+        "properties": {
+          "steps": {
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "PlanStepsPayload"
+    },
+    "QuizPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/QuizPayload.schema.json",
+      "path": "spec/blocks/QuizPayload.schema.json",
+      "root": {
+        "properties": {
+          "description": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "questions": {
+            "types": [
+              "array"
+            ]
+          },
+          "quizId": {
+            "types": [
+              "string"
+            ]
+          },
+          "submitActionLabel": {
+            "types": [
+              "string"
+            ]
+          },
+          "submittedAnswers": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "title": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "questions",
+          "quizId",
+          "submitActionLabel",
+          "title"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "QuizPayload"
+    },
+    "ResearchPlanPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/ResearchPlanPayload.schema.json",
+      "path": "spec/blocks/ResearchPlanPayload.schema.json",
+      "root": {
+        "properties": {
+          "decision": {
+            "types": [
+              "object"
+            ]
+          },
+          "final": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "round": {
+            "types": [
+              "integer"
+            ]
+          },
+          "subQuestions": {
+            "types": [
+              "array"
+            ]
+          },
+          "topic": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "decision",
+          "final",
+          "round",
+          "subQuestions",
+          "topic"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ResearchPlanPayload"
+    },
+    "SSEEvent": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/events/SSEEvent.schema.json",
+      "path": "spec/events/SSEEvent.schema.json",
+      "root": {
+        "properties": {
+          "code": {
+            "types": [
+              "string"
+            ]
+          },
+          "content": {
+            "types": [
+              "string"
+            ]
+          },
+          "event": {
+            "types": [
+              "string"
+            ]
+          },
+          "hint": {
+            "types": [
+              "string"
+            ]
+          },
+          "message": {
+            "types": [
+              "string"
+            ]
+          },
+          "messageId": {
+            "types": [
+              "string"
+            ]
+          },
+          "orchestrationGroupId": {
+            "types": [
+              "string"
+            ]
+          },
+          "payload": {
+            "types": [
+              "object"
+            ]
+          },
+          "taskId": {
+            "types": [
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "\"agent\"",
+              "\"budget_exhausted\"",
+              "\"content\"",
+              "\"done\"",
+              "\"error\"",
+              "\"keepalive\"",
+              "\"loader-hint\"",
+              "\"orchestration\"",
+              "\"tool_call\"",
+              "\"tool_result\""
+            ],
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SSEEvent"
+    },
+    "SearchSourcesPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/SearchSourcesPayload.schema.json",
+      "path": "spec/blocks/SearchSourcesPayload.schema.json",
+      "root": {
+        "properties": {
+          "sources": {
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SearchSourcesPayload"
+    },
+    "SidecarError": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/sidecar/SidecarError.schema.json",
+      "path": "spec/sidecar/SidecarError.schema.json",
+      "root": {
+        "properties": {
+          "code": {
+            "types": [
+              "integer"
+            ]
+          },
+          "data": {
+            "types": [
+              "array",
+              "boolean",
+              "null",
+              "number",
+              "object",
+              "string"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "\"budget_exhausted\"",
+              "\"cancelled\"",
+              "\"internal\"",
+              "\"invalid_params\"",
+              "\"invalid_request\"",
+              "\"method_not_found\"",
+              "\"parse\"",
+              "\"policy_denied\"",
+              "\"timeout\"",
+              "\"tool_failed\"",
+              "\"transport_closed\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "message": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SidecarError"
+    },
+    "SidecarHealth": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/sidecar/SidecarHealth.schema.json",
+      "path": "spec/sidecar/SidecarHealth.schema.json",
+      "root": {
+        "properties": {
+          "activeTraces": {
+            "types": [
+              "integer"
+            ]
+          },
+          "checks": {
+            "types": [
+              "object"
+            ]
+          },
+          "loadedProviders": {
+            "types": [
+              "array"
+            ]
+          },
+          "loadedTools": {
+            "types": [
+              "integer"
+            ]
+          },
+          "pid": {
+            "types": [
+              "integer"
+            ]
+          },
+          "platform": {
+            "types": [
+              "string"
+            ]
+          },
+          "protocolVersion": {
+            "types": [
+              "string"
+            ]
+          },
+          "pythonVersion": {
+            "types": [
+              "string"
+            ]
+          },
+          "status": {
+            "enum": [
+              "\"degraded\"",
+              "\"ok\"",
+              "\"shutting_down\"",
+              "\"starting\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "uptimeMs": {
+            "types": [
+              "integer"
+            ]
+          },
+          "version": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "uptimeMs",
+          "version"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SidecarHealth"
+    },
+    "SidecarNotification": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/sidecar/SidecarNotification.schema.json",
+      "path": "spec/sidecar/SidecarNotification.schema.json",
+      "root": {
+        "properties": {
+          "jsonrpc": {
+            "types": [
+              "string"
+            ]
+          },
+          "method": {
+            "types": [
+              "string"
+            ]
+          },
+          "params": {
+            "types": [
+              "array",
+              "null",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "jsonrpc",
+          "method"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SidecarNotification"
+    },
+    "SidecarRequest": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/sidecar/SidecarRequest.schema.json",
+      "path": "spec/sidecar/SidecarRequest.schema.json",
+      "root": {
+        "properties": {
+          "id": {
+            "types": [
+              "integer",
+              "null",
+              "string"
+            ]
+          },
+          "jsonrpc": {
+            "types": [
+              "string"
+            ]
+          },
+          "method": {
+            "types": [
+              "string"
+            ]
+          },
+          "params": {
+            "types": [
+              "array",
+              "null",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc",
+          "method"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SidecarRequest"
+    },
+    "SidecarResponse": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/sidecar/SidecarResponse.schema.json",
+      "path": "spec/sidecar/SidecarResponse.schema.json",
+      "root": {
+        "properties": {
+          "error": {
+            "types": [
+              "$ref:https://steerable.dev/spec/sidecar/SidecarError.schema.json"
+            ]
+          },
+          "id": {
+            "types": [
+              "integer",
+              "null",
+              "string"
+            ]
+          },
+          "jsonrpc": {
+            "types": [
+              "string"
+            ]
+          },
+          "result": {
+            "types": []
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SidecarResponse"
+    },
+    "SuggestedRepliesPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/SuggestedRepliesPayload.schema.json",
+      "path": "spec/blocks/SuggestedRepliesPayload.schema.json",
+      "root": {
+        "properties": {
+          "suggestions": {
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "suggestions"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SuggestedRepliesPayload"
+    },
+    "SummaryMessagePayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/SummaryMessagePayload.schema.json",
+      "path": "spec/blocks/SummaryMessagePayload.schema.json",
+      "root": {
+        "properties": {
+          "body": {
+            "types": [
+              "string"
+            ]
+          },
+          "status": {
+            "enum": [
+              "\"complete\"",
+              "\"failed\"",
+              "\"pending\"",
+              "null"
+            ],
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "summarizedCount": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "type": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "SummaryMessagePayload"
+    },
+    "ThinkingProcessPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/ThinkingProcessPayload.schema.json",
+      "path": "spec/blocks/ThinkingProcessPayload.schema.json",
+      "root": {
+        "properties": {
+          "body": {
+            "types": [
+              "string"
+            ]
+          },
+          "defaultExpanded": {
+            "types": [
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ThinkingProcessPayload"
+    },
+    "ToolCall": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/tools/ToolCall.schema.json",
+      "path": "spec/tools/ToolCall.schema.json",
+      "root": {
+        "properties": {
+          "arguments": {
+            "types": [
+              "object"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "arguments",
+          "id",
+          "name"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ToolCall"
+    },
+    "ToolExecutionPayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/ToolExecutionPayload.schema.json",
+      "path": "spec/blocks/ToolExecutionPayload.schema.json",
+      "root": {
+        "properties": {
+          "args": {
+            "types": []
+          },
+          "durationMs": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "expandable": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "icon": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "output": {
+            "types": []
+          },
+          "status": {
+            "enum": [
+              "\"cancelled\"",
+              "\"failed\"",
+              "\"pending\"",
+              "\"running\"",
+              "\"succeeded\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "summary": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ToolExecutionPayload"
+    },
+    "ToolResult": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/tools/ToolResult.schema.json",
+      "path": "spec/tools/ToolResult.schema.json",
+      "root": {
+        "properties": {
+          "data": {
+            "types": [
+              "object"
+            ]
+          },
+          "effect": {
+            "enum": [
+              "\"committed\"",
+              "\"none\"",
+              "\"unknown\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "error": {
+            "types": [
+              "string"
+            ]
+          },
+          "message": {
+            "types": [
+              "string"
+            ]
+          },
+          "needsFollowup": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "nextAction": {
+            "types": [
+              "string"
+            ]
+          },
+          "outcomeUnknown": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "reconciliationId": {
+            "types": [
+              "string"
+            ]
+          },
+          "retryable": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "success": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "terminal": {
+            "types": [
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "ToolResult"
+    },
+    "TraceEvent": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/runtime/TraceEvent.schema.json",
+      "path": "spec/runtime/TraceEvent.schema.json",
+      "root": {
+        "properties": {
+          "createdAt": {
+            "types": [
+              "string"
+            ]
+          },
+          "durationMs": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "\"budget\"",
+              "\"completion\"",
+              "\"custom\"",
+              "\"error\"",
+              "\"lifecycle\"",
+              "\"llm_request\"",
+              "\"llm_response\"",
+              "\"log\"",
+              "\"policy\"",
+              "\"retry\"",
+              "\"tool_call\"",
+              "\"tool_result\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "payload": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "sequence": {
+            "types": [
+              "integer"
+            ]
+          },
+          "status": {
+            "enum": [
+              "\"error\"",
+              "\"ok\"",
+              "\"warning\"",
+              "null"
+            ],
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "timestampMs": {
+            "types": [
+              "integer"
+            ]
+          },
+          "traceId": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "sequence",
+          "timestampMs",
+          "traceId"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "TraceEvent"
+    },
+    "TraceSpan": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/runtime/TraceSpan.schema.json",
+      "path": "spec/runtime/TraceSpan.schema.json",
+      "root": {
+        "properties": {
+          "attrs": {
+            "types": [
+              "object"
+            ]
+          },
+          "durationMs": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "endMs": {
+            "types": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "\"budget\"",
+              "\"completion\"",
+              "\"custom\"",
+              "\"llm\"",
+              "\"policy\"",
+              "\"retry\"",
+              "\"storage\"",
+              "\"tool\"",
+              "\"transport\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "parentSpanId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "spanId": {
+            "types": [
+              "string"
+            ]
+          },
+          "startMs": {
+            "types": [
+              "integer"
+            ]
+          },
+          "status": {
+            "enum": [
+              "\"cancelled\"",
+              "\"error\"",
+              "\"ok\"",
+              "\"running\"",
+              "\"timeout\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "traceId": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "spanId",
+          "startMs",
+          "status"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "TraceSpan"
+    },
+    "UiSurfacePayload": {
+      "defs": {},
+      "id": "https://steerable.dev/spec/blocks/UiSurfacePayload.schema.json",
+      "path": "spec/blocks/UiSurfacePayload.schema.json",
+      "root": {
+        "properties": {
+          "actions": {
+            "types": [
+              "array"
+            ]
+          },
+          "components": {
+            "types": [
+              "array"
+            ]
+          },
+          "data": {
+            "types": [
+              "object"
+            ]
+          },
+          "placement": {
+            "enum": [
+              "\"inline\"",
+              "\"workbench\""
+            ],
+            "types": [
+              "string"
+            ]
+          },
+          "resolvedData": {
+            "types": [
+              "object"
+            ]
+          },
+          "revision": {
+            "types": [
+              "integer"
+            ]
+          },
+          "sourceHashes": {
+            "types": [
+              "object"
+            ]
+          },
+          "staleKeys": {
+            "types": [
+              "array"
+            ]
+          },
+          "subtitle": {
+            "types": [
+              "string"
+            ]
+          },
+          "surfaceId": {
+            "types": [
+              "string"
+            ]
+          },
+          "title": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "components",
+          "revision",
+          "surfaceId",
+          "title"
+        ],
+        "types": [
+          "object"
+        ]
+      },
+      "title": "UiSurfacePayload"
+    }
+  },
+  "tsContractVersion": "1.0.0",
+  "tsGeneratedExports": [
+    "ActionSegmentPayload",
+    "AgentSession",
+    "AnalysisDocumentPayload",
+    "AskUserQuestionsPayload",
+    "ChatAgent",
+    "ChatMessage",
+    "CommandSafetyPattern",
+    "ContentPart",
+    "CoverageReportPayload",
+    "HarnessTrace",
+    "OrchestrationPlanPayload",
+    "OutcomeReconcilePayload",
+    "PlanSelectorPayload",
+    "PlanStepsPayload",
+    "QuizPayload",
+    "ResearchPlanPayload",
+    "SSEEvent",
+    "SearchSourcesPayload",
+    "SidecarError",
+    "SidecarHealth",
+    "SidecarNotification",
+    "SidecarRequest",
+    "SidecarResponse",
+    "SuggestedRepliesPayload",
+    "SummaryMessagePayload",
+    "ThinkingProcessPayload",
+    "ToolCall",
+    "ToolExecutionPayload",
+    "ToolResult",
+    "TraceEvent",
+    "TraceSpan",
+    "UiSurfacePayload"
+  ],
+  "tsHandwrittenModules": [
+    "proposed-plan-parser",
+    "runtime-target",
+    "shell-command-classifier",
+    "tool-transcript-model",
+    "turn-failure-kind"
+  ]
+}

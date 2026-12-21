@@ -54,10 +54,16 @@ import {
   executePresentFiles,
 } from './present-files.js';
 import {
+  EMBED_TEXT_TOOL_NAME,
+  EMBED_TEXT_TOOL_SCHEMA,
   GENERATE_IMAGE_TOOL_NAME,
   GENERATE_IMAGE_TOOL_SCHEMA,
   INSPECT_VISUAL_TOOL_NAME,
   INSPECT_VISUAL_TOOL_SCHEMA,
+  SYNTHESIZE_SPEECH_TOOL_NAME,
+  SYNTHESIZE_SPEECH_TOOL_SCHEMA,
+  TRANSCRIBE_AUDIO_TOOL_NAME,
+  TRANSCRIBE_AUDIO_TOOL_SCHEMA,
 } from './capabilities/index.js';
 import {
   executeLspTool,
@@ -339,6 +345,31 @@ export class ToolRouter {
       },
     ) => Promise<unknown>;
   } | null = null;
+  private embeddingHost: {
+    isConfigured: () => boolean;
+    execute: (
+      args: Record<string, unknown>,
+      ctx: { signal?: AbortSignal },
+    ) => Promise<unknown>;
+  } | null = null;
+  private asrHost: {
+    isConfigured: () => boolean;
+    execute: (
+      args: Record<string, unknown>,
+      ctx: {
+        projectRoot: string | null;
+        additionalReadRoots?: readonly string[] | null;
+        signal?: AbortSignal;
+      },
+    ) => Promise<unknown>;
+  } | null = null;
+  private ttsHost: {
+    isConfigured: () => boolean;
+    execute: (
+      args: Record<string, unknown>,
+      ctx: { projectRoot: string | null; chatId?: string; signal?: AbortSignal },
+    ) => Promise<unknown>;
+  } | null = null;
   private lspManager: LspManager | null = null;
 
   setImageGenHost(
@@ -369,6 +400,46 @@ export class ToolRouter {
     this.visionHost = host;
   }
 
+  setEmbeddingHost(
+    host: {
+      isConfigured: () => boolean;
+      execute: (
+        args: Record<string, unknown>,
+        ctx: { signal?: AbortSignal },
+      ) => Promise<unknown>;
+    } | null,
+  ): void {
+    this.embeddingHost = host;
+  }
+
+  setAsrHost(
+    host: {
+      isConfigured: () => boolean;
+      execute: (
+        args: Record<string, unknown>,
+        ctx: {
+          projectRoot: string | null;
+          additionalReadRoots?: readonly string[] | null;
+          signal?: AbortSignal;
+        },
+      ) => Promise<unknown>;
+    } | null,
+  ): void {
+    this.asrHost = host;
+  }
+
+  setTtsHost(
+    host: {
+      isConfigured: () => boolean;
+      execute: (
+        args: Record<string, unknown>,
+        ctx: { projectRoot: string | null; chatId?: string; signal?: AbortSignal },
+      ) => Promise<unknown>;
+    } | null,
+  ): void {
+    this.ttsHost = host;
+  }
+
   setLspManager(manager: LspManager | null): void {
     this.lspManager = manager;
   }
@@ -380,6 +451,10 @@ export class ToolRouter {
   setTaskServices(services: { taskService: TaskService; worktreeService: WorktreeService } | null): void {
     this.taskService = services?.taskService ?? null;
     this.worktreeService = services?.worktreeService ?? null;
+  }
+
+  getWorktreeService(): WorktreeService | null {
+    return this.worktreeService;
   }
 
   setLoopMonitor(monitor: Pick<LoopPtyMonitor, 'start' | 'list' | 'stop'> | null): void {
@@ -802,6 +877,9 @@ export class ToolRouter {
       ...this.listTaskAndWorktreeSchemas(),
       ...this.listImageGenToolSchemas(),
       ...this.listVisionToolSchemas(),
+      ...this.listEmbeddingToolSchemas(),
+      ...this.listAsrToolSchemas(),
+      ...this.listTtsToolSchemas(),
       ...this.listLspToolSchemas(),
       ...this.listWebToolSchemas(),
       ...this.listRegisteredMcpToolSchemas(),
@@ -840,6 +918,21 @@ export class ToolRouter {
   private listVisionToolSchemas(): ToolSchema[] {
     if (!this.visionHost?.isConfigured()) return [];
     return [INSPECT_VISUAL_TOOL_SCHEMA];
+  }
+
+  private listEmbeddingToolSchemas(): ToolSchema[] {
+    if (!this.embeddingHost?.isConfigured()) return [];
+    return [EMBED_TEXT_TOOL_SCHEMA];
+  }
+
+  private listAsrToolSchemas(): ToolSchema[] {
+    if (!this.asrHost?.isConfigured()) return [];
+    return [TRANSCRIBE_AUDIO_TOOL_SCHEMA];
+  }
+
+  private listTtsToolSchemas(): ToolSchema[] {
+    if (!this.ttsHost?.isConfigured()) return [];
+    return [SYNTHESIZE_SPEECH_TOOL_SCHEMA];
   }
 
   private listLspToolSchemas(): ToolSchema[] {
@@ -1116,6 +1209,44 @@ export class ToolRouter {
         inputSchema: {
           type: 'object',
           properties: {},
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'worktree_status',
+        description:
+          'Inspect a managed git worktree\'s uncommitted files, ahead commit count, changed file list, and diff stat relative to the main checkout HEAD before merging.',
+        mode: 'read',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Worktree name or path.' },
+          },
+          required: ['name'],
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'worktree_merge',
+        description:
+          'Commit any uncommitted changes inside a managed git worktree and merge its `steerable/<name>` branch back into the main checkout (`--no-ff`), then clean up the worktree. '
+          + 'Pass dryRun:true to run a non-destructive 3-way conflict preflight without modifying the main checkout or deleting the worktree. '
+          + 'If a merge conflict occurs, the main checkout is rolled back cleanly (`merge --abort`) and the worktree is preserved.',
+        mode: 'destructive',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Worktree name or path to merge.' },
+            commitMessage: {
+              type: 'string',
+              description: 'Optional commit message for uncommitted changes inside the worktree.',
+            },
+            dryRun: {
+              type: 'boolean',
+              description: 'When true, run a 3-way merge conflict preflight without touching the main checkout.',
+            },
+          },
+          required: ['name'],
           additionalProperties: false,
         },
       },
@@ -1506,6 +1637,49 @@ export class ToolRouter {
           additionalReadRoots: context?.additionalReadRoots ?? null,
           signal: context?.signal,
         });
+      case EMBED_TEXT_TOOL_NAME:
+        if (!this.embeddingHost) {
+          return {
+            success: false,
+            code: 'CAPABILITY_NOT_CONFIGURED',
+            capability: 'embedding',
+            error:
+              'Embedding capability is not configured. Enable the embedding capability slot in Settings -> Model services.',
+          };
+        }
+        return await this.embeddingHost.execute(args, {
+          signal: context?.signal,
+        });
+      case TRANSCRIBE_AUDIO_TOOL_NAME:
+        if (!this.asrHost) {
+          return {
+            success: false,
+            code: 'CAPABILITY_NOT_CONFIGURED',
+            capability: 'asr',
+            error:
+              'Speech recognition (ASR) capability is not configured. Enable the asr capability slot in Settings -> Model services.',
+          };
+        }
+        return await this.asrHost.execute(args, {
+          projectRoot,
+          additionalReadRoots: context?.additionalReadRoots ?? null,
+          signal: context?.signal,
+        });
+      case SYNTHESIZE_SPEECH_TOOL_NAME:
+        if (!this.ttsHost) {
+          return {
+            success: false,
+            code: 'CAPABILITY_NOT_CONFIGURED',
+            capability: 'tts',
+            error:
+              'Speech synthesis (TTS) capability is not configured. Enable the tts capability slot in Settings -> Model services.',
+          };
+        }
+        return await this.ttsHost.execute(args, {
+          projectRoot,
+          chatId: context?.chatId,
+          signal: context?.signal,
+        });
       case UI_SURFACE_RENDER_TOOL_NAME: {
         const activeStore = context?.store ?? this.phase9Store;
         if (!activeStore || !context?.chatId) {
@@ -1720,6 +1894,24 @@ export class ToolRouter {
         const chatId = this.requireTaskContext(context);
         const worktrees = await this.worktreeService!.listWorktrees(chatId);
         return { success: true, total: worktrees.length, worktrees };
+      }
+      case 'worktree_status': {
+        const chatId = this.requireTaskContext(context);
+        const status = await this.worktreeService!.inspectWorktree(
+          chatId,
+          String(args.name || ''),
+        );
+        return { success: true, ...status };
+      }
+      case 'worktree_merge': {
+        const chatId = this.requireTaskContext(context);
+        const result = await this.worktreeService!.mergeWorktree(
+          chatId,
+          String(args.name || ''),
+          typeof args.commitMessage === 'string' ? args.commitMessage : undefined,
+          { dryRun: args.dryRun === true },
+        );
+        return { success: true, ...result };
       }
       case 'worktree_remove': {
         const chatId = this.requireTaskContext(context);

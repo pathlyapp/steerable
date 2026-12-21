@@ -7,6 +7,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getUserDataDir } from '../runtime.js';
+import {
+  assertSkillNameNotImpersonating,
+  downloadRemoteSkillArchive,
+  extractAndVerifySkillArchive,
+  scanSkillDirectoryNoSymlinks,
+  SKILL_PROVENANCE_FILENAME,
+  verifySkillDirectory,
+  type InstalledSkillProvenance,
+  type SkillTrustPolicy,
+  type VerifiedSkillReport,
+} from '../security/skill-trust.js';
 import { fileLockPath } from '../storage/process-locks.js';
 import { acquireWriteLease } from '../storage/write-lease.js';
 import { getSkillsDir, getUserSkillsDir, listSkillRoots } from './skill-loader.js';
@@ -47,6 +58,8 @@ export function installSkillFromDirectory(sourceDir: string): { name: string; de
     fs.readFileSync(skillMdPath, 'utf8'),
     path.basename(sourceDir),
   );
+  assertSkillNameNotImpersonating(skillName);
+  scanSkillDirectoryNoSymlinks(sourceDir);
   const dest = path.join(getUserSkillsDir(), skillName);
   const lease = acquireWriteLease(fileLockPath(getUserDataDir(), 'user-skills'), 5_000);
   try {
@@ -56,6 +69,127 @@ export function installSkillFromDirectory(sourceDir: string): { name: string; de
     lease.release();
   }
   return { name: skillName, dest };
+}
+
+export async function installVerifiedSkillBundle(options: {
+  readonly sourceDir?: string;
+  readonly archivePath?: string;
+  readonly archiveUrl?: string;
+  readonly expectedSha256?: string;
+  readonly policy?: SkillTrustPolicy;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<{
+  readonly name: string;
+  readonly dest: string;
+  readonly report: VerifiedSkillReport;
+  readonly provenance: InstalledSkillProvenance;
+}> {
+  let cleanupDirs: string[] = [];
+  try {
+    let stageDir: string;
+    let report: VerifiedSkillReport;
+    let effectiveUrl = options.archiveUrl;
+
+    if (options.archiveUrl) {
+      const dl = await downloadRemoteSkillArchive({
+        archiveUrl: options.archiveUrl,
+        expectedSha256: options.expectedSha256,
+        policy: options.policy,
+        fetchImpl: options.fetchImpl,
+      });
+      cleanupDirs.push(path.dirname(dl.tempArchivePath));
+      const extracted = extractAndVerifySkillArchive({
+        archivePath: dl.tempArchivePath,
+        expectedSha256: dl.archiveSha256,
+        policy: options.policy,
+        sourceUrlOverride: options.archiveUrl,
+      });
+      cleanupDirs.push(extracted.extractDir);
+      stageDir = extracted.extractDir;
+      report = extracted.report;
+    } else if (options.archivePath) {
+      const resolvedArchive = resolveUserPath(options.archivePath);
+      const extracted = extractAndVerifySkillArchive({
+        archivePath: resolvedArchive,
+        expectedSha256: options.expectedSha256,
+        policy: options.policy,
+      });
+      cleanupDirs.push(extracted.extractDir);
+      stageDir = extracted.extractDir;
+      report = extracted.report;
+    } else if (options.sourceDir) {
+      stageDir = resolveUserPath(options.sourceDir);
+      report = verifySkillDirectory({
+        dir: stageDir,
+        policy: options.policy,
+      });
+      effectiveUrl = report.manifest.sourceUrl;
+    } else {
+      throw new Error('One of sourceDir, archivePath, or archiveUrl is required');
+    }
+
+    const skillId = report.manifest.id.trim().toLowerCase();
+    const dest = path.join(getUserSkillsDir(), skillId);
+    const provenance: InstalledSkillProvenance = {
+      formatVersion: 1,
+      installedAt: new Date().toISOString(),
+      kind: report.manifest.kind,
+      id: skillId,
+      version: report.manifest.version,
+      ...(report.manifest.publisher ? { publisher: report.manifest.publisher } : {}),
+      ...(effectiveUrl ? { sourceUrl: effectiveUrl } : {}),
+      sourceDomain: report.sourceDomain,
+      archiveSha256: report.archiveSha256,
+      trustLevel: report.trustLevel,
+      signerFingerprintSha256: report.signerFingerprintSha256,
+      permissions: report.manifest.permissions ?? [],
+    };
+
+    const lease = acquireWriteLease(fileLockPath(getUserDataDir(), 'user-skills'), 5_000);
+    try {
+      fs.rmSync(dest, { recursive: true, force: true });
+      fs.mkdirSync(dest, { recursive: true });
+      fs.cpSync(stageDir, dest, { recursive: true });
+      fs.writeFileSync(
+        path.join(dest, SKILL_PROVENANCE_FILENAME),
+        `${JSON.stringify(provenance, null, 2)}\n`,
+        'utf8',
+      );
+    } finally {
+      lease.release();
+    }
+
+    return {
+      name: skillId,
+      dest,
+      report,
+      provenance,
+    };
+  } finally {
+    for (const dir of cleanupDirs) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+export function listInstalledSkillProvenance(): InstalledSkillProvenance[] {
+  const root = getUserSkillsDir();
+  if (!fs.existsSync(root)) return [];
+  const out: InstalledSkillProvenance[] = [];
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const provPath = path.join(root, entry.name, SKILL_PROVENANCE_FILENAME);
+    if (!fs.existsSync(provPath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(provPath, 'utf8')) as InstalledSkillProvenance;
+      if (parsed && parsed.formatVersion === 1 && typeof parsed.id === 'string') {
+        out.push(parsed);
+      }
+    } catch {
+      // Ignore malformed manually-edited provenance files
+    }
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function isInside(candidate: string, root: string): boolean {

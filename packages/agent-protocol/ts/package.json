@@ -31,9 +31,10 @@
   "scripts": {
     "gen": "node ../../../scripts/generate_ts.mjs",
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "check:drift": "node ../../../scripts/check_ts_drift.mjs"
+    "check:drift": "node ../../../scripts/check_ts_drift.mjs",
+    "check:freeze": "python3 ../../../scripts/check_protocol_freeze.py"
   },
   "dependencies": {
     "zod": "^3.25.76"

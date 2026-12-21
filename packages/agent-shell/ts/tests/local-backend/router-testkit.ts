@@ -666,6 +666,7 @@ vi.mock('../../src/local-backend/coreloop-stream.js', () => ({
 }));
 
 vi.mock('../../src/local-backend/skill-loader.js', () => ({
+  SHELL_BUILTIN_SKILLS: [],
   loadSkills: h.loadSkills,
   findSkill: h.findSkill,
   getUserSkillsDir: () => h.userSkillsDir,
@@ -680,6 +681,7 @@ vi.mock('../../src/local-backend/skill-loader.js', () => ({
 
 vi.mock('../../src/local-backend/skill-install.js', () => ({
   installSkillFromDirectory: h.installSkillFromDirectory,
+  listInstalledSkillProvenance: () => [],
 }));
 
 vi.mock('../../src/local-backend/ai-title.js', () => ({

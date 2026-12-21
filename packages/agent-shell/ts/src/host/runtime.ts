@@ -89,8 +89,18 @@ import {
   loadVerifiedExternalPacks,
 } from './external-pack-loader.js';
 import { LspManager } from '../lsp/index.js';
-import { defaultVisionInspectService } from '../capabilities/index.js';
-import { resolveVisionBinding } from '../storage/llm-settings.js';
+import {
+  defaultAsrService,
+  defaultEmbeddingService,
+  defaultTtsService,
+  defaultVisionInspectService,
+} from '../capabilities/index.js';
+import {
+  resolveAsrBinding,
+  resolveEmbeddingBinding,
+  resolveTtsBinding,
+  resolveVisionBinding,
+} from '../storage/llm-settings.js';
 
 export interface HostRuntimeOptions {
   /** Storage ownership for this host process. Defaults to local personal use. */
@@ -306,6 +316,79 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
           issues: verdict.issues,
           model: verdict.model,
           connectionId: verdict.connectionId,
+        };
+      },
+      embedTexts: async (input) => {
+        const activeStore = localBackendRouter?.activeStore ?? defaultStore;
+        const doc = await activeStore.getLlmSettingsDocument?.();
+        const resolved = resolveEmbeddingBinding(doc);
+        if (!resolved) return null;
+        const res = await defaultEmbeddingService.embed({
+          connection: resolved.connection,
+          model: resolved.binding.model,
+          protocol: resolved.binding.protocol,
+          dimensions: resolved.binding.dimensions,
+          inputs: input.texts,
+          signal: input.signal,
+          timeoutMs: input.timeoutMs,
+        });
+        return {
+          vectors: res.vectors,
+          dimensions: res.dimensions,
+          model: res.model,
+          connectionId: res.connectionId,
+        };
+      },
+      transcribeAudio: async (input) => {
+        const activeStore = localBackendRouter?.activeStore ?? defaultStore;
+        const doc = await activeStore.getLlmSettingsDocument?.();
+        const resolved = resolveAsrBinding(doc);
+        if (!resolved) return null;
+        const res = await defaultAsrService.transcribe({
+          connection: resolved.connection,
+          model: resolved.binding.model,
+          protocol: resolved.binding.protocol,
+          audio: {
+            bytes: Buffer.from(input.bytes),
+            fileName: input.fileName,
+            mimeType: input.mimeType,
+          },
+          language: input.language ?? resolved.binding.language,
+          prompt: input.prompt,
+          signal: input.signal,
+          timeoutMs: input.timeoutMs,
+        });
+        return {
+          text: res.text,
+          ...(res.language ? { language: res.language } : {}),
+          ...(res.durationSeconds !== undefined ? { durationSeconds: res.durationSeconds } : {}),
+          model: res.model,
+          connectionId: res.connectionId,
+        };
+      },
+      synthesizeSpeech: async (input) => {
+        const activeStore = localBackendRouter?.activeStore ?? defaultStore;
+        const doc = await activeStore.getLlmSettingsDocument?.();
+        const resolved = resolveTtsBinding(doc);
+        if (!resolved) return null;
+        const res = await defaultTtsService.synthesize({
+          connection: resolved.connection,
+          model: resolved.binding.model,
+          protocol: resolved.binding.protocol,
+          text: input.text,
+          voice: input.voice ?? resolved.binding.voice,
+          outputFormat: input.outputFormat ?? resolved.binding.outputFormat,
+          speed: input.speed,
+          signal: input.signal,
+          timeoutMs: input.timeoutMs,
+        });
+        return {
+          bytes: new Uint8Array(res.bytes),
+          mimeType: res.mimeType,
+          format: res.format,
+          voice: res.voice,
+          model: res.model,
+          connectionId: res.connectionId,
         };
       },
       recordUsage: (input) =>

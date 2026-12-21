@@ -151,6 +151,8 @@ const FAMILY_TOOL_PREFIX: Record<HostToolFamilyId, readonly string[]> = {
     'task_result',
     'worktree_create',
     'worktree_list',
+    'worktree_status',
+    'worktree_merge',
     'worktree_remove',
     'job_list',
     'job_output',

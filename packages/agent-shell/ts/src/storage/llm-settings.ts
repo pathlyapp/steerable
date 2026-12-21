@@ -680,10 +680,52 @@ export interface HelperCapabilityBinding {
   model?: string;
 }
 
+export type EmbeddingProtocol =
+  | 'auto'
+  | 'openai-embeddings'
+  | 'gemini-embeddings'
+  | 'ollama-embeddings';
+
+export interface EmbeddingCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: EmbeddingProtocol;
+  dimensions?: number;
+}
+
+export type AsrProtocol =
+  | 'auto'
+  | 'openai-audio-transcriptions'
+  | 'gemini-audio';
+
+export interface AsrCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: AsrProtocol;
+  language?: string;
+}
+
+export type TtsProtocol = 'auto' | 'openai-audio-speech';
+export type TtsOutputFormat = 'mp3' | 'wav' | 'opus' | 'aac';
+
+export interface TtsCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: TtsProtocol;
+  voice?: string;
+  outputFormat?: TtsOutputFormat;
+}
+
 export interface LlmCapabilitiesConfig {
   imageGen?: ImageGenCapabilityBinding;
   vision?: VisionCapabilityBinding;
   helper?: HelperCapabilityBinding;
+  embedding?: EmbeddingCapabilityBinding;
+  asr?: AsrCapabilityBinding;
+  tts?: TtsCapabilityBinding;
   /** Unknown future capability slots pass through verbatim on read/write. */
   [extra: string]: unknown;
 }
@@ -794,6 +836,19 @@ const VISION_PROTOCOLS: ReadonlySet<string> = new Set([
   'anthropic-vision',
   'gemini-vision',
 ]);
+const EMBEDDING_PROTOCOLS: ReadonlySet<string> = new Set([
+  'auto',
+  'openai-embeddings',
+  'gemini-embeddings',
+  'ollama-embeddings',
+]);
+const ASR_PROTOCOLS: ReadonlySet<string> = new Set([
+  'auto',
+  'openai-audio-transcriptions',
+  'gemini-audio',
+]);
+const TTS_PROTOCOLS: ReadonlySet<string> = new Set(['auto', 'openai-audio-speech']);
+const TTS_OUTPUT_FORMATS: ReadonlySet<string> = new Set(['mp3', 'wav', 'opus', 'aac']);
 const IMAGE_GEN_ASPECTS: ReadonlySet<string> = new Set([
   'auto',
   '1:1',
@@ -911,6 +966,77 @@ function sanitizeVisionBinding(
   };
 }
 
+function sanitizeEmbeddingBinding(
+  raw: unknown,
+  connectionMap: ReadonlyMap<string, LlmConnection>,
+): EmbeddingCapabilityBinding | undefined {
+  if (!isRecord(raw)) return undefined;
+  const connectionId = optionalText(raw.connectionId);
+  const model = optionalText(raw.model);
+  if (!connectionId || !model || !connectionMap.has(connectionId)) return undefined;
+  const out: EmbeddingCapabilityBinding = {
+    enabled: raw.enabled !== false,
+    connectionId,
+    model,
+  };
+  if (typeof raw.protocol === 'string' && EMBEDDING_PROTOCOLS.has(raw.protocol)) {
+    out.protocol = raw.protocol as EmbeddingProtocol;
+  }
+  if (
+    typeof raw.dimensions === 'number' &&
+    Number.isFinite(raw.dimensions) &&
+    raw.dimensions > 0
+  ) {
+    out.dimensions = Math.floor(raw.dimensions);
+  }
+  return out;
+}
+
+function sanitizeAsrBinding(
+  raw: unknown,
+  connectionMap: ReadonlyMap<string, LlmConnection>,
+): AsrCapabilityBinding | undefined {
+  if (!isRecord(raw)) return undefined;
+  const connectionId = optionalText(raw.connectionId);
+  const model = optionalText(raw.model);
+  if (!connectionId || !model || !connectionMap.has(connectionId)) return undefined;
+  const out: AsrCapabilityBinding = {
+    enabled: raw.enabled !== false,
+    connectionId,
+    model,
+  };
+  if (typeof raw.protocol === 'string' && ASR_PROTOCOLS.has(raw.protocol)) {
+    out.protocol = raw.protocol as AsrProtocol;
+  }
+  const language = optionalText(raw.language);
+  if (language) out.language = language;
+  return out;
+}
+
+function sanitizeTtsBinding(
+  raw: unknown,
+  connectionMap: ReadonlyMap<string, LlmConnection>,
+): TtsCapabilityBinding | undefined {
+  if (!isRecord(raw)) return undefined;
+  const connectionId = optionalText(raw.connectionId);
+  const model = optionalText(raw.model);
+  if (!connectionId || !model || !connectionMap.has(connectionId)) return undefined;
+  const out: TtsCapabilityBinding = {
+    enabled: raw.enabled !== false,
+    connectionId,
+    model,
+  };
+  if (typeof raw.protocol === 'string' && TTS_PROTOCOLS.has(raw.protocol)) {
+    out.protocol = raw.protocol as TtsProtocol;
+  }
+  const voice = optionalText(raw.voice);
+  if (voice) out.voice = voice;
+  if (typeof raw.outputFormat === 'string' && TTS_OUTPUT_FORMATS.has(raw.outputFormat)) {
+    out.outputFormat = raw.outputFormat as TtsOutputFormat;
+  }
+  return out;
+}
+
 function sanitizeCapabilities(
   raw: unknown,
   connections: readonly LlmConnection[],
@@ -922,13 +1048,28 @@ function sanitizeCapabilities(
 
   if (isRecord(raw)) {
     for (const [key, value] of Object.entries(raw)) {
-      if (key === 'imageGen' || key === 'vision' || key === 'helper') continue;
+      if (
+        key === 'imageGen' ||
+        key === 'vision' ||
+        key === 'helper' ||
+        key === 'embedding' ||
+        key === 'asr' ||
+        key === 'tts'
+      ) {
+        continue;
+      }
       if (value !== undefined) out[key] = value;
     }
     const imageGen = sanitizeImageGenBinding(raw.imageGen, connectionMap);
     if (imageGen) out.imageGen = imageGen;
     const vision = sanitizeVisionBinding(raw.vision, connectionMap);
     if (vision) out.vision = vision;
+    const embedding = sanitizeEmbeddingBinding(raw.embedding, connectionMap);
+    if (embedding) out.embedding = embedding;
+    const asr = sanitizeAsrBinding(raw.asr, connectionMap);
+    if (asr) out.asr = asr;
+    const tts = sanitizeTtsBinding(raw.tts, connectionMap);
+    if (tts) out.tts = tts;
   }
 
   const helper = sanitizeHelperBinding(
@@ -1030,6 +1171,15 @@ export function findCapabilityReferences(
   ) {
     refs.push('helper');
   }
+  if (normalized.capabilities?.embedding?.connectionId === connectionId) {
+    refs.push('embedding');
+  }
+  if (normalized.capabilities?.asr?.connectionId === connectionId) {
+    refs.push('asr');
+  }
+  if (normalized.capabilities?.tts?.connectionId === connectionId) {
+    refs.push('tts');
+  }
   return refs;
 }
 
@@ -1068,6 +1218,15 @@ export function removeConnectionWithCleanup(
     nextCapabilities.helper.connectionId === connectionId
   ) {
     nextCapabilities.helper = { mode: 'follow_chat' };
+  }
+  if (nextCapabilities?.embedding?.connectionId === connectionId) {
+    delete nextCapabilities.embedding;
+  }
+  if (nextCapabilities?.asr?.connectionId === connectionId) {
+    delete nextCapabilities.asr;
+  }
+  if (nextCapabilities?.tts?.connectionId === connectionId) {
+    delete nextCapabilities.tts;
   }
   return normalizeLlmSettingsDocument({
     ...normalized,
@@ -1136,6 +1295,42 @@ export function resolveHelperBinding(
     if (connection) return { binding, connection };
   }
   return { binding: { mode: 'follow_chat' }, connection: null };
+}
+
+export function resolveEmbeddingBinding(
+  document: LlmSettingsDocument | null | undefined,
+): { binding: EmbeddingCapabilityBinding; connection: LlmConnection } | null {
+  if (!document) return null;
+  const normalized = normalizeLlmSettingsDocument(document);
+  const binding = normalized.capabilities?.embedding;
+  if (!binding || !binding.enabled) return null;
+  const connection = normalized.connections.find((c) => c.id === binding.connectionId);
+  if (!connection) return null;
+  return { binding, connection };
+}
+
+export function resolveAsrBinding(
+  document: LlmSettingsDocument | null | undefined,
+): { binding: AsrCapabilityBinding; connection: LlmConnection } | null {
+  if (!document) return null;
+  const normalized = normalizeLlmSettingsDocument(document);
+  const binding = normalized.capabilities?.asr;
+  if (!binding || !binding.enabled) return null;
+  const connection = normalized.connections.find((c) => c.id === binding.connectionId);
+  if (!connection) return null;
+  return { binding, connection };
+}
+
+export function resolveTtsBinding(
+  document: LlmSettingsDocument | null | undefined,
+): { binding: TtsCapabilityBinding; connection: LlmConnection } | null {
+  if (!document) return null;
+  const normalized = normalizeLlmSettingsDocument(document);
+  const binding = normalized.capabilities?.tts;
+  if (!binding || !binding.enabled) return null;
+  const connection = normalized.connections.find((c) => c.id === binding.connectionId);
+  if (!connection) return null;
+  return { binding, connection };
 }
 
 /**

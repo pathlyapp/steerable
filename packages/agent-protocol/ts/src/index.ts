@@ -1,3 +1,6 @@
+/** Semantic wire-contract freeze version for Tier 1/3/4 protocol schemas. */
+export const PROTOCOL_CONTRACT_VERSION = "1.0.0" as const;
+
 export * from "./generated/SSEEvent.js";
 export * from "./generated/ToolCall.js";
 export * from "./generated/ToolResult.js";

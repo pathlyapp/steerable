@@ -62,6 +62,49 @@ export interface PackAssemblyDeps {
     readonly model: string;
     readonly connectionId: string;
   } | null>;
+  /** 可选文本向量化钩子（走 CapabilityRegistry 'embedding' 槽位；未启用时返回 null）。 */
+  readonly embedTexts?: (input: {
+    readonly texts: readonly string[];
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  }) => Promise<{
+    readonly vectors: readonly (readonly number[])[];
+    readonly dimensions: number;
+    readonly model: string;
+    readonly connectionId: string;
+  } | null>;
+  /** 可选语音转写钩子（走 CapabilityRegistry 'asr' 槽位；未启用时返回 null）。 */
+  readonly transcribeAudio?: (input: {
+    readonly bytes: Uint8Array;
+    readonly fileName: string;
+    readonly mimeType: string;
+    readonly language?: string;
+    readonly prompt?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  }) => Promise<{
+    readonly text: string;
+    readonly language?: string;
+    readonly durationSeconds?: number;
+    readonly model: string;
+    readonly connectionId: string;
+  } | null>;
+  /** 可选语音合成钩子（走 CapabilityRegistry 'tts' 槽位；未启用时返回 null）。 */
+  readonly synthesizeSpeech?: (input: {
+    readonly text: string;
+    readonly voice?: string;
+    readonly outputFormat?: 'mp3' | 'wav' | 'opus' | 'aac';
+    readonly speed?: number;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  }) => Promise<{
+    readonly bytes: Uint8Array;
+    readonly mimeType: string;
+    readonly format: 'mp3' | 'wav' | 'opus' | 'aac';
+    readonly voice: string;
+    readonly model: string;
+    readonly connectionId: string;
+  } | null>;
   /** Agent Profile 注册口（R3）。 */
   readonly registerAgentProfiles?: (items: readonly AgentProfileSpec[]) => void;
   /** Application 应用形态注册口（R3）。 */
