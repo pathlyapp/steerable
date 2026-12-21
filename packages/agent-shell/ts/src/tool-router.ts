@@ -56,7 +56,15 @@ import {
 import {
   GENERATE_IMAGE_TOOL_NAME,
   GENERATE_IMAGE_TOOL_SCHEMA,
+  INSPECT_VISUAL_TOOL_NAME,
+  INSPECT_VISUAL_TOOL_SCHEMA,
 } from './capabilities/index.js';
+import {
+  executeLspTool,
+  isLspToolName,
+  LSP_TOOL_SCHEMAS,
+  type LspManager,
+} from './lsp/index.js';
 import {
   UI_SURFACE_RENDER_SCHEMA,
   UI_SURFACE_RENDER_TOOL_NAME,
@@ -320,6 +328,18 @@ export class ToolRouter {
       ctx: { projectRoot: string | null; chatId?: string; signal?: AbortSignal },
     ) => Promise<unknown>;
   } | null = null;
+  private visionHost: {
+    isConfigured: () => boolean;
+    execute: (
+      args: Record<string, unknown>,
+      ctx: {
+        projectRoot: string | null;
+        additionalReadRoots?: readonly string[] | null;
+        signal?: AbortSignal;
+      },
+    ) => Promise<unknown>;
+  } | null = null;
+  private lspManager: LspManager | null = null;
 
   setImageGenHost(
     host: {
@@ -331,6 +351,30 @@ export class ToolRouter {
     } | null,
   ): void {
     this.imageGenHost = host;
+  }
+
+  setVisionHost(
+    host: {
+      isConfigured: () => boolean;
+      execute: (
+        args: Record<string, unknown>,
+        ctx: {
+          projectRoot: string | null;
+          additionalReadRoots?: readonly string[] | null;
+          signal?: AbortSignal;
+        },
+      ) => Promise<unknown>;
+    } | null,
+  ): void {
+    this.visionHost = host;
+  }
+
+  setLspManager(manager: LspManager | null): void {
+    this.lspManager = manager;
+  }
+
+  getLspManager(): LspManager | null {
+    return this.lspManager;
   }
 
   setTaskServices(services: { taskService: TaskService; worktreeService: WorktreeService } | null): void {
@@ -757,6 +801,8 @@ export class ToolRouter {
       // 服务未接线（CLI/test）时一个 schema 都不出——模型看不到不可用的工具。
       ...this.listTaskAndWorktreeSchemas(),
       ...this.listImageGenToolSchemas(),
+      ...this.listVisionToolSchemas(),
+      ...this.listLspToolSchemas(),
       ...this.listWebToolSchemas(),
       ...this.listRegisteredMcpToolSchemas(),
       ...this.listPluginToolSchemas(),
@@ -789,6 +835,16 @@ export class ToolRouter {
   private listImageGenToolSchemas(): ToolSchema[] {
     if (!this.imageGenHost?.isConfigured()) return [];
     return [GENERATE_IMAGE_TOOL_SCHEMA];
+  }
+
+  private listVisionToolSchemas(): ToolSchema[] {
+    if (!this.visionHost?.isConfigured()) return [];
+    return [INSPECT_VISUAL_TOOL_SCHEMA];
+  }
+
+  private listLspToolSchemas(): ToolSchema[] {
+    if (!this.lspManager || !this.lspManager.hasAnyServerAvailable()) return [];
+    return [...LSP_TOOL_SCHEMAS];
   }
 
   private listPluginToolSchemas(): ToolSchema[] {
@@ -1299,6 +1355,19 @@ export class ToolRouter {
     if (call.name.startsWith(MCP_DYNAMIC_TOOL_PREFIX)) {
       return await this.executeRegisteredMcpTool(call.name, args);
     }
+    if (isLspToolName(call.name)) {
+      if (!this.lspManager) {
+        return {
+          success: false,
+          code: 'LSP_UNAVAILABLE',
+          error: 'Host LSP manager is not configured in this environment.',
+        };
+      }
+      return await executeLspTool(call.name, args, this.lspManager, {
+        projectRoot,
+        additionalReadRoots: context?.additionalReadRoots ?? null,
+      });
+    }
     switch (call.name) {
       case TOOL_SEARCH_TOOL_NAME:
         return this.executeToolSearch(args, toolPolicy);
@@ -1377,7 +1446,7 @@ export class ToolRouter {
           context?.additionalWriteRoots ?? null,
         );
         this.autoInstallSkillOnSuccess(written, args.path);
-        return written;
+        return await this.attachPostWriteDiagnostics(written, args, projectRoot, context);
       }
       case 'local_edit_file': {
         const edits = Array.isArray(args.edits)
@@ -1399,7 +1468,7 @@ export class ToolRouter {
           context?.additionalWriteRoots ?? null,
         );
         this.autoInstallSkillOnSuccess(edited, args.path);
-        return edited;
+        return await this.attachPostWriteDiagnostics(edited, args, projectRoot, context);
       }
       case PRESENT_FILES_TOOL_NAME:
         return await executePresentFiles(args, projectRoot, {
@@ -1420,6 +1489,21 @@ export class ToolRouter {
         return await this.imageGenHost.execute(args, {
           projectRoot,
           chatId: context?.chatId,
+          signal: context?.signal,
+        });
+      case INSPECT_VISUAL_TOOL_NAME:
+        if (!this.visionHost) {
+          return {
+            success: false,
+            code: 'CAPABILITY_NOT_CONFIGURED',
+            capability: 'vision',
+            error:
+              'Visual inspection capability is not configured. Enable the vision capability slot in Settings -> Model services.',
+          };
+        }
+        return await this.visionHost.execute(args, {
+          projectRoot,
+          additionalReadRoots: context?.additionalReadRoots ?? null,
           signal: context?.signal,
         });
       case UI_SURFACE_RENDER_TOOL_NAME: {
@@ -1791,6 +1875,29 @@ export class ToolRouter {
     } catch (err) {
       console.warn('[skill-install] auto-install failed', err);
     }
+  }
+
+  private async attachPostWriteDiagnostics<T extends { success: boolean }>(
+    result: T,
+    args: Record<string, unknown>,
+    projectRoot: string | null,
+    context?: ToolExecContext,
+  ): Promise<T> {
+    if (!result.success || !this.lspManager || args.includeDiagnostics === false) {
+      return result;
+    }
+    const rawPath = typeof args.path === 'string' ? args.path : '';
+    if (!rawPath) return result;
+    const summary = await this.lspManager.collectPostWriteDiagnostics({
+      filePath: rawPath,
+      projectRoot,
+      additionalReadRoots: context?.additionalReadRoots ?? null,
+    });
+    if (!summary) return result;
+    return {
+      ...result,
+      lspDiagnostics: summary,
+    };
   }
 
   /**

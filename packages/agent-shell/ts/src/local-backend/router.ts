@@ -76,8 +76,8 @@ import {
 import { getBrand } from '../brand.js';
 import { recordInsightEvent, recordInsightTurn, recordInsightProfile } from '../insights/record.js';
 import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle } from '../insights/flush.js';
-import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, isLegacyFactorySystemPrompt, normalizeLlmSettingsDocument, resolveConnectionSettings, resolveImageGenBinding, resolveHelperBinding, type ImageGenProtocol } from '../storage/llm-settings.js';
-import { defaultCapabilityRegistry, executeGenerateImageTool, ImageGenService } from '../capabilities/index.js';
+import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, isLegacyFactorySystemPrompt, normalizeLlmSettingsDocument, resolveConnectionSettings, resolveImageGenBinding, resolveVisionBinding, resolveHelperBinding, type ImageGenProtocol, type VisionProtocol } from '../storage/llm-settings.js';
+import { defaultCapabilityRegistry, executeGenerateImageTool, executeInspectVisualTool, ImageGenService, VisionInspectService } from '../capabilities/index.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
 import { ensureCodeScratchDir } from '../code-scratch.js';
@@ -695,7 +695,9 @@ export class LocalBackendRouter {
   private readonly taskService: TaskService | null;
   private readonly modelCatalogSync: ModelCatalogSyncService;
   private readonly imageGenService: ImageGenService;
+  private readonly visionInspectService: VisionInspectService;
   private imageGenConfigured = false;
+  private visionConfigured = false;
   private takeAskReplay: ((chatId: string) => ResolvedAsk | undefined) | null = null;
   private readonly activeTurnRuns = new Map<
     string,
@@ -711,6 +713,7 @@ export class LocalBackendRouter {
       taskService?: TaskService;
       modelCatalogSync?: ModelCatalogSyncService;
       imageGenService?: ImageGenService;
+      visionInspectService?: VisionInspectService;
     },
   ) {
     this.defaultStore = options.store;
@@ -718,6 +721,7 @@ export class LocalBackendRouter {
     this.broadcast = options.broadcast ?? null;
     this.taskService = options.taskService ?? null;
     this.imageGenService = options.imageGenService ?? new ImageGenService();
+    this.visionInspectService = options.visionInspectService ?? new VisionInspectService();
     this.modelCatalogSync =
       options.modelCatalogSync ??
       new ModelCatalogSyncService({
@@ -760,6 +764,33 @@ export class LocalBackendRouter {
         });
       },
     });
+    (this.toolRouter as ToolRouter & {
+      setVisionHost?: (
+        host: {
+          isConfigured: () => boolean;
+          execute: (
+            args: Record<string, unknown>,
+            ctx: {
+              projectRoot: string | null;
+              additionalReadRoots?: readonly string[] | null;
+              signal?: AbortSignal;
+            },
+          ) => Promise<unknown>;
+        } | null,
+      ) => void;
+    }).setVisionHost?.({
+      isConfigured: () => this.visionConfigured,
+      execute: async (args, ctx) => {
+        const doc = await this.store.getLlmSettingsDocument?.();
+        return await executeInspectVisualTool(args, {
+          document: doc,
+          service: this.visionInspectService,
+          projectRoot: ctx.projectRoot,
+          additionalReadRoots: ctx.additionalReadRoots,
+          signal: ctx.signal,
+        });
+      },
+    });
     void this.syncImageGenFlag(options.store);
     const goals = (this.toolRouter as ToolRouter & {
       goals?: () => { onChange(listener: (chatId: string, goal: unknown) => void): () => void };
@@ -773,8 +804,10 @@ export class LocalBackendRouter {
     try {
       const doc = await store.getLlmSettingsDocument?.();
       this.imageGenConfigured = Boolean(resolveImageGenBinding(doc));
+      this.visionConfigured = Boolean(resolveVisionBinding(doc));
     } catch {
       this.imageGenConfigured = false;
+      this.visionConfigured = false;
     }
   }
 
@@ -2973,13 +3006,15 @@ export class LocalBackendRouter {
       return { status: 200, data: status };
     }
 
-    // Phase 30: multi-capability model routing & image generation test endpoints.
+    // Phase 30: multi-capability model routing & image generation / vision test endpoints.
     if (method === 'GET' && pathname === '/api/v2/llm/capabilities') {
       const doc = normalizeLlmSettingsDocument(
         (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
       );
       this.imageGenConfigured = Boolean(resolveImageGenBinding(doc));
+      this.visionConfigured = Boolean(resolveVisionBinding(doc));
       const imageGenResolved = resolveImageGenBinding(doc);
+      const visionResolved = resolveVisionBinding(doc);
       const helperResolved = resolveHelperBinding(doc);
       return {
         status: 200,
@@ -2994,6 +3029,15 @@ export class LocalBackendRouter {
                   connectionId: imageGenResolved.connection.id,
                   model: imageGenResolved.binding.model,
                   protocol: imageGenResolved.binding.protocol ?? 'auto',
+                }
+              : null,
+            vision: visionResolved
+              ? {
+                  enabled: visionResolved.binding.enabled,
+                  mode: visionResolved.binding.mode ?? 'follow_chat',
+                  connectionId: visionResolved.connection.id,
+                  model: visionResolved.model,
+                  protocol: visionResolved.binding.protocol ?? 'auto',
                 }
               : null,
             helper: {
@@ -3037,6 +3081,30 @@ export class LocalBackendRouter {
         }
       }
 
+      if ('vision' in payload) {
+        const raw = payload.vision;
+        if (raw === null) {
+          delete nextCaps.vision;
+        } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const obj = raw as Record<string, unknown>;
+          const mode =
+            obj.mode === 'custom' || obj.mode === 'follow_chat'
+              ? obj.mode
+              : typeof obj.connectionId === 'string' && obj.connectionId.trim()
+                ? 'custom'
+                : 'follow_chat';
+          if (mode === 'custom') {
+            const cid = typeof obj.connectionId === 'string' ? obj.connectionId.trim() : '';
+            if (!cid || !connIds.has(cid)) {
+              return { status: 400, data: { error: 'vision.connectionId must reference an existing provider' } };
+            }
+          }
+          nextCaps.vision = { ...obj, mode };
+        } else {
+          return { status: 400, data: { error: 'vision must be an object or null' } };
+        }
+      }
+
       if ('helper' in payload) {
         const raw = payload.helper;
         if (raw === null) {
@@ -3062,6 +3130,7 @@ export class LocalBackendRouter {
         }),
       );
       this.imageGenConfigured = Boolean(resolveImageGenBinding(saved));
+      this.visionConfigured = Boolean(resolveVisionBinding(saved));
       return {
         status: 200,
         data: {
@@ -3069,6 +3138,39 @@ export class LocalBackendRouter {
           document: saved,
         },
       };
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/llm/capabilities/vision/test') {
+      const payload = this.toRecord(request.body);
+      const current = normalizeLlmSettingsDocument(
+        (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
+      );
+      const connectionId = typeof payload.connectionId === 'string' ? payload.connectionId.trim() : '';
+      const matchedConn = connectionId
+        ? current.connections.find((c) => c.id === connectionId)
+        : current.connections.find((c) => c.id === current.defaultConnectionId) ?? current.connections[0];
+      const model =
+        (typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : undefined) ??
+        matchedConn?.model ??
+        '';
+      if (!model) {
+        return { status: 400, data: { ok: false, error: 'model is required' } };
+      }
+      const provider = sanitizeLlmProvider(payload.provider ?? matchedConn?.provider ?? 'openai-compat');
+      const baseUrl =
+        (typeof payload.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : undefined) ??
+        matchedConn?.baseUrl;
+      const apiKey =
+        (typeof payload.apiKey === 'string' && payload.apiKey.trim() ? payload.apiKey.trim() : undefined) ??
+        matchedConn?.apiKey;
+      const protocol =
+        typeof payload.protocol === 'string' ? (payload.protocol as VisionProtocol) : 'auto';
+      const result = await this.visionInspectService.testConnection({
+        connection: { provider, baseUrl, apiKey },
+        model,
+        protocol,
+      });
+      return { status: 200, data: result };
     }
 
     if (method === 'POST' && pathname === '/api/v2/llm/capabilities/image-gen/test') {

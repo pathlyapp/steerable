@@ -40,6 +40,28 @@ export interface PackAssemblyDeps {
   readonly registerDataSources?: (items: readonly PackDataSource[]) => void;
   /** 交付物质检钩子注册口（R5）。 */
   readonly registerDeliverableVerifiers?: (items: readonly DeliverableVerifier[]) => void;
+  /** 可选多模态视觉质检钩子（走 CapabilityRegistry 'vision' 槽位；未启用时返回 null）。 */
+  readonly inspectVisual?: (input: {
+    readonly images: readonly {
+      readonly bytes: Uint8Array;
+      readonly mimeType: string;
+      readonly label?: string;
+    }[];
+    readonly prompt?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  }) => Promise<{
+    readonly status: 'verified' | 'warnings' | 'failed';
+    readonly summary: string;
+    readonly issues: readonly {
+      readonly severity: 'blocking' | 'warning';
+      readonly code: string;
+      readonly message: string;
+      readonly location?: string;
+    }[];
+    readonly model: string;
+    readonly connectionId: string;
+  } | null>;
   /** Agent Profile 注册口（R3）。 */
   readonly registerAgentProfiles?: (items: readonly AgentProfileSpec[]) => void;
   /** Application 应用形态注册口（R3）。 */

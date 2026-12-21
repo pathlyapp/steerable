@@ -31,3 +31,27 @@ export type {
   ReferenceImageInput,
   ResolvedImageGenProtocol,
 } from './image-gen/types.js';
+export {
+  DEFAULT_VISION_TIMEOUT_MS,
+  defaultVisionInspectService,
+  loadVisionImageFile,
+  parseVisionVerdictJson,
+  resolveVisionProtocol,
+  VisionInspectService,
+} from './vision/service.js';
+export {
+  executeInspectVisualTool,
+  INSPECT_VISUAL_TOOL_NAME,
+  INSPECT_VISUAL_TOOL_SCHEMA,
+  type ExecuteInspectVisualOptions,
+} from './vision/tool.js';
+export type {
+  ResolvedVisionProtocol,
+  VisionImageInput,
+  VisionInspectionIssue,
+  VisionInspectionResult,
+  VisionInspectRequest,
+  VisionProtocolAdapter,
+  VisionProtocolAdapterRequest,
+  VisionTestResult,
+} from './vision/types.js';

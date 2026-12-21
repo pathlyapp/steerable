@@ -627,11 +627,26 @@ export interface ModelCatalogSyncSettings {
 export type CapabilityKind =
   | 'chat'
   | 'image_gen'
+  | 'vision'
   | 'helper'
   | 'tts'
   | 'asr'
   | 'video_gen'
   | 'embedding';
+
+export type VisionProtocol =
+  | 'auto'
+  | 'openai-vision'
+  | 'anthropic-vision'
+  | 'gemini-vision';
+
+export interface VisionCapabilityBinding {
+  enabled: boolean;
+  mode?: 'follow_chat' | 'custom';
+  connectionId?: string;
+  model?: string;
+  protocol?: VisionProtocol;
+}
 
 export type ImageGenProtocol =
   | 'auto'
@@ -667,6 +682,7 @@ export interface HelperCapabilityBinding {
 
 export interface LlmCapabilitiesConfig {
   imageGen?: ImageGenCapabilityBinding;
+  vision?: VisionCapabilityBinding;
   helper?: HelperCapabilityBinding;
   /** Unknown future capability slots pass through verbatim on read/write. */
   [extra: string]: unknown;
@@ -772,6 +788,12 @@ const IMAGE_GEN_PROTOCOLS: ReadonlySet<string> = new Set([
   'gemini-native',
   'openai-chat-image',
 ]);
+const VISION_PROTOCOLS: ReadonlySet<string> = new Set([
+  'auto',
+  'openai-vision',
+  'anthropic-vision',
+  'gemini-vision',
+]);
 const IMAGE_GEN_ASPECTS: ReadonlySet<string> = new Set([
   'auto',
   '1:1',
@@ -852,6 +874,43 @@ function sanitizeHelperBinding(
   return undefined;
 }
 
+function sanitizeVisionBinding(
+  raw: unknown,
+  connectionMap: ReadonlyMap<string, LlmConnection>,
+): VisionCapabilityBinding | undefined {
+  if (!isRecord(raw)) return undefined;
+  const rawMode =
+    raw.mode === 'follow_chat' || raw.mode === 'custom'
+      ? raw.mode
+      : optionalText(raw.connectionId)
+        ? 'custom'
+        : 'follow_chat';
+  const protocol =
+    typeof raw.protocol === 'string' && VISION_PROTOCOLS.has(raw.protocol)
+      ? (raw.protocol as VisionProtocol)
+      : undefined;
+  if (rawMode === 'custom') {
+    const connectionId = optionalText(raw.connectionId);
+    if (!connectionId || !connectionMap.has(connectionId)) return undefined;
+    const target = connectionMap.get(connectionId)!;
+    const model = optionalText(raw.model) ?? target.model;
+    return {
+      enabled: raw.enabled !== false,
+      mode: 'custom',
+      connectionId,
+      model,
+      ...(protocol ? { protocol } : {}),
+    };
+  }
+  const model = optionalText(raw.model);
+  return {
+    enabled: raw.enabled !== false,
+    mode: 'follow_chat',
+    ...(model ? { model } : {}),
+    ...(protocol ? { protocol } : {}),
+  };
+}
+
 function sanitizeCapabilities(
   raw: unknown,
   connections: readonly LlmConnection[],
@@ -863,11 +922,13 @@ function sanitizeCapabilities(
 
   if (isRecord(raw)) {
     for (const [key, value] of Object.entries(raw)) {
-      if (key === 'imageGen' || key === 'helper') continue;
+      if (key === 'imageGen' || key === 'vision' || key === 'helper') continue;
       if (value !== undefined) out[key] = value;
     }
     const imageGen = sanitizeImageGenBinding(raw.imageGen, connectionMap);
     if (imageGen) out.imageGen = imageGen;
+    const vision = sanitizeVisionBinding(raw.vision, connectionMap);
+    if (vision) out.vision = vision;
   }
 
   const helper = sanitizeHelperBinding(
@@ -958,6 +1019,12 @@ export function findCapabilityReferences(
     refs.push('image_gen');
   }
   if (
+    normalized.capabilities?.vision?.mode === 'custom' &&
+    normalized.capabilities.vision.connectionId === connectionId
+  ) {
+    refs.push('vision');
+  }
+  if (
     normalized.capabilities?.helper?.mode === 'custom' &&
     normalized.capabilities.helper.connectionId === connectionId
   ) {
@@ -991,6 +1058,12 @@ export function removeConnectionWithCleanup(
     delete nextCapabilities.imageGen;
   }
   if (
+    nextCapabilities?.vision?.mode === 'custom' &&
+    nextCapabilities.vision.connectionId === connectionId
+  ) {
+    delete nextCapabilities.vision;
+  }
+  if (
     nextCapabilities?.helper?.mode === 'custom' &&
     nextCapabilities.helper.connectionId === connectionId
   ) {
@@ -1016,6 +1089,37 @@ export function resolveImageGenBinding(
   const connection = normalized.connections.find((c) => c.id === binding.connectionId);
   if (!connection) return null;
   return { binding, connection };
+}
+
+/**
+ * 解析当前已启用的多模态视觉质检能力绑定及其目标连接；未配置或停用时返回 null。
+ */
+export function resolveVisionBinding(
+  document: LlmSettingsDocument | null | undefined,
+): { binding: VisionCapabilityBinding; connection: LlmConnection; model: string } | null {
+  if (!document) return null;
+  const normalized = normalizeLlmSettingsDocument(document);
+  const binding = normalized.capabilities?.vision;
+  if (!binding || !binding.enabled) return null;
+  const mode = binding.mode ?? (binding.connectionId ? 'custom' : 'follow_chat');
+  if (mode === 'custom') {
+    const connection = normalized.connections.find((c) => c.id === binding.connectionId);
+    if (!connection) return null;
+    return {
+      binding,
+      connection,
+      model: binding.model ?? connection.model,
+    };
+  }
+  const defaultConn =
+    normalized.connections.find((c) => c.id === normalized.defaultConnectionId) ??
+    normalized.connections[0];
+  if (!defaultConn) return null;
+  return {
+    binding,
+    connection: defaultConn,
+    model: binding.model ?? defaultConn.model,
+  };
 }
 
 /**

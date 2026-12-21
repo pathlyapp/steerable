@@ -30,6 +30,12 @@ export const BUILTIN_CAPABILITY_DESCRIPTORS: readonly CapabilityDescriptor[] = [
     supportsTest: true,
   },
   {
+    kind: 'vision',
+    label: 'Visual inspection',
+    description: 'Multimodal layout and visual deliverable quality inspection.',
+    supportsTest: true,
+  },
+  {
     kind: 'helper',
     label: 'Helper model',
     description: 'Titles, routing, and background summaries.',

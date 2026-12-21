@@ -162,8 +162,18 @@ function guessMimeType(filePath: string): string {
       return 'text/csv';
     case '.txt':
       return 'text/plain';
+    case '.html':
+    case '.htm':
+      return 'text/html';
+    case '.svg':
+      return 'image/svg+xml';
     case '.png':
       return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
     default:
       return 'application/octet-stream';
   }

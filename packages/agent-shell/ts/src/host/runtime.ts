@@ -88,6 +88,9 @@ import {
   ExternalPackIntegrityError,
   loadVerifiedExternalPacks,
 } from './external-pack-loader.js';
+import { LspManager } from '../lsp/index.js';
+import { defaultVisionInspectService } from '../capabilities/index.js';
+import { resolveVisionBinding } from '../storage/llm-settings.js';
 
 export interface HostRuntimeOptions {
   /** Storage ownership for this host process. Defaults to local personal use. */
@@ -246,6 +249,10 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
     mcpServerRegistry,
     projectRegistry,
   );
+  const lspManager = new LspManager();
+  (toolRouter as ToolRouter & { setLspManager?: (m: LspManager) => void }).setLspManager?.(
+    lspManager,
+  );
   toolRouter.setPhase9Store(defaultStore);
   // 4.6a/4.6b：跨 turn 后台任务 + git worktree 隔离。任务流由宿主独立驱动
   // （不绑父 turn 生命周期，见 task-service.ts 模块头）；终态经广播推到
@@ -275,6 +282,32 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
       resolveChatProject: resolveChatProjectRoot,
       broadcast,
       registerTools: (tools) => toolRouter.registerToolContributions(tools),
+      inspectVisual: async (input) => {
+        const activeStore = localBackendRouter?.activeStore ?? defaultStore;
+        const doc = await activeStore.getLlmSettingsDocument?.();
+        const resolved = resolveVisionBinding(doc);
+        if (!resolved) return null;
+        const verdict = await defaultVisionInspectService.inspect({
+          connection: resolved.connection,
+          model: resolved.model,
+          protocol: resolved.binding.protocol,
+          images: input.images.map((img) => ({
+            bytes: Buffer.from(img.bytes),
+            mimeType: img.mimeType,
+            label: img.label,
+          })),
+          prompt: input.prompt,
+          signal: input.signal,
+          timeoutMs: input.timeoutMs,
+        });
+        return {
+          status: verdict.status,
+          summary: verdict.summary,
+          issues: verdict.issues,
+          model: verdict.model,
+          connectionId: verdict.connectionId,
+        };
+      },
       recordUsage: (input) =>
         (localBackendRouter?.activeStore ?? defaultStore).recordUsageEvent(input),
       recordInsight: (input) =>
@@ -568,6 +601,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
       }
       loopMonitor.dispose();
       terminalManager.killAll();
+      await lspManager.dispose();
       // 包装配逆序关停（后装配的先停）。
       for (const handle of [...packHandles.values()].reverse()) {
         await handle.dispose?.();

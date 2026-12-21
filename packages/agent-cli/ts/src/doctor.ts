@@ -16,6 +16,7 @@ import {
   type PlatformRuntimeResult,
 } from '@steerable/agent-runtime';
 import { getEgressPosture } from '@steerable/agent-shell/sidecar/egress-proxy';
+import { detectLanguageServers } from '@steerable/agent-shell/lsp';
 
 import { cliText } from './copy.js';
 import { EXIT_CONFIG, EXIT_OK } from './exit-codes.js';
@@ -70,6 +71,7 @@ export async function runDoctorChecks(context: DoctorContext): Promise<DoctorChe
   checks.push(key);
   checks.push(await sidecarCheck(context, key));
   checks.push(busyCheck(context.busyChats ?? null));
+  checks.push(lspServersCheck(env));
   return checks;
 }
 
@@ -318,6 +320,41 @@ function busyCheck(busy: string[] | null): DoctorCheck {
     status: 'ok',
     detail: busy.length === 0 ? '无' : `${busy.length} 个（${busy.join(', ')}）`,
   };
+}
+
+function lspServersCheck(env: NodeJS.ProcessEnv): DoctorCheck {
+  try {
+    const servers = detectLanguageServers({ env });
+    const installedCount = servers.filter((s) => s.available).length;
+    const summary = servers
+      .map((s) =>
+        s.available && s.resolved
+          ? `${s.group}:${s.resolved.serverName}`
+          : `${s.group}:未安装`,
+      )
+      .join(' · ');
+    if (installedCount === 0) {
+      return {
+        id: 'lsp_servers',
+        label: 'LSP 语言服务',
+        status: 'skip',
+        detail: `${summary}（可选增强，按需安装）`,
+      };
+    }
+    return {
+      id: 'lsp_servers',
+      label: 'LSP 语言服务',
+      status: 'ok',
+      detail: summary,
+    };
+  } catch (error) {
+    return {
+      id: 'lsp_servers',
+      label: 'LSP 语言服务',
+      status: 'warn',
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 /** @returns The default log file path under a data directory. */
