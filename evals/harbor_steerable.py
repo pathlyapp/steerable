@@ -175,7 +175,9 @@ class SteerableHarborAgent(BaseInstalledAgent):
         if restored:
             # Cached venv is third-party wheels; overlay workspace sources so
             # later trials pick up headless/runtime fixes without a full pip.
-            await self._overlay_source(environment, proxy_env)
+            # When an overlaid package adds a new third-party dependency, fall
+            # back to full dependency resolution and refresh the cached tarball.
+            restored = await self._overlay_source(environment, proxy_env)
         else:
             await self._pip_install_packages(environment, proxy_env)
         await self._install_native_coreloop(environment)
@@ -435,7 +437,7 @@ class SteerableHarborAgent(BaseInstalledAgent):
 
     async def _overlay_source(
         self, environment: BaseEnvironment, proxy_env: dict[str, str]
-    ) -> None:
+    ) -> bool:
         remote_pkgs = await self._upload_packages(environment)
         await self._pip_install(
             environment,
@@ -443,6 +445,14 @@ class SteerableHarborAgent(BaseInstalledAgent):
             proxy_env,
             extra_args=("--no-deps", "--upgrade", "--force-reinstall"),
         )
+        check = await environment.exec(
+            command=f"{shlex.quote(_VENV_PYTHON)} -m steerable_sidecar.headless --version",
+            user="root",
+        )
+        if check.return_code == 0:
+            return True
+        await self._pip_install(environment, remote_pkgs, proxy_env)
+        return False
 
     async def _pip_install_packages(
         self,

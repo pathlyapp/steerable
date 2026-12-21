@@ -50,6 +50,25 @@ def test_full_pip_install_resolves_deps() -> None:
     assert "--no-deps" not in cmd
 
 
+def test_overlay_source_verifies_headless_import_and_heals_stale_venv() -> None:
+    """When workspace packages add a new third-party dep (e.g. ``mcp``), a cached
+    venv tarball passes ``_restore_venv`` before overlay and then fails import
+    after ``--no-deps`` overlay unless ``_overlay_source`` re-verifies and falls
+    back to full pip resolution + cache refresh."""
+    src = Path(__file__).resolve().parents[1] / "harbor_steerable.py"
+    text = src.read_text()
+    assert "restored = await self._overlay_source(environment, proxy_env)" in text
+    overlay_fn = text[
+        text.index("async def _overlay_source") : text.index(
+            "async def _pip_install_packages"
+        )
+    ]
+    assert 'extra_args=("--no-deps", "--upgrade", "--force-reinstall")' in overlay_fn
+    assert "-m steerable_sidecar.headless --version" in overlay_fn
+    assert "await self._pip_install(environment, remote_pkgs, proxy_env)" in overlay_fn
+    assert "return False" in overlay_fn
+
+
 def test_loopback_proxy_rewrites_to_host_docker() -> None:
     assert (
         rewrite_loopback_host("http://127.0.0.1:7890")
@@ -137,15 +156,16 @@ def test_linux_cpython_tarball_rejects_tiny_cache(tmp_path, monkeypatch) -> None
     assert linux_cpython_tarball(fetch=False) is None
 
 
-def test_uv_seed_installs_from_tsinghua_without_github() -> None:
-    assert "pypi.tuna.tsinghua.edu.cn" in _UV_PIP_INSTALL
+def test_uv_seed_installs_from_mirror_without_github() -> None:
+    assert "mirrors.aliyun.com" in _UV_PIP_INSTALL
     assert "uv==0.9.5" in _UV_PIP_INSTALL
     assert "github.com" not in _UV_PIP_INSTALL
     assert "/root/.local/bin/uv" in _UV_SEED
     assert "/usr/local/bin/curl" in _UV_SEED
     assert "astral.sh/uv" in _UV_SEED
     assert "exec /usr/bin/curl" in _UV_SEED
-    assert "pypi.tuna.tsinghua.edu.cn" in _UV_SEED
+    assert "mirrors.aliyun.com" in _UV_SEED
+    assert "pypi.tuna.tsinghua.edu.cn" not in _UV_SEED
     assert "UV_INDEX_URL" in _UV_SEED
     assert "HTTP_PROXY" in _UV_SEED
     assert "uvx.real" in _UV_SEED

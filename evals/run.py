@@ -45,6 +45,8 @@ _ENV_START_MARKERS = (
     "docker compose command failed",
     "_run_docker_compose_command",
     "error response from daemon",
+    "environment start timed out",
+    "environmentstarttimeouterror",
     "toomanyrequests",
     "429 too many requests",
     "net/http: tls handshake timeout",
