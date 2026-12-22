@@ -2,6 +2,18 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.33](https://github.com/pathlyapp/steerable/compare/v0.14.32...v0.14.33) - 2026-12-22
+
+### Added
+
+- **runtime,shell,protocol:** Close multi-agent P2P/worktree flow, add audio/embedding capabilities, skill signing, and 1.0.0 protocol freeze.
+- **shell,cli:** Add host LSP tools, post-write diagnostics, and vision capability slot.
+- **evals,runtime:** Track cumulative cache hit rates in run attribution.
+
+### Fixed
+
+- **evals:** Heal stale cached trial venvs and replace 403 TUNA uv mirror.
+
 ## [0.14.32](https://github.com/pathlyapp/steerable/compare/v0.14.31...v0.14.32) - 2026-12-17
 
 ### Added
