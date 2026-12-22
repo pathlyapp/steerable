@@ -308,11 +308,101 @@ _IMAGE_GEN_NAME_PATTERNS = (
     "-i2i",
 )
 
+_VISION_NAME_PATTERNS = (
+    "vision",
+    "-vl",
+    "vl-",
+    "pixtral",
+    "llava",
+    "internvl",
+    "minicpm-v",
+    "glm-4v",
+    "glm-4.5v",
+    "glm-4.6v",
+    "gpt-4o",
+    "gpt-4.1",
+    "gpt-5",
+    "claude-3",
+    "claude-sonnet-4",
+    "claude-opus-4",
+    "claude-haiku-4",
+    "gemini-",
+    "omni",
+)
+
+_EMBEDDING_NAME_PATTERNS = (
+    "embed",
+    "bge-",
+    "gte-",
+    "e5-",
+    "jina-embeddings",
+    "nomic-embed",
+    "mxbai-embed",
+    "voyage-",
+    "arctic-embed",
+    "text-embedding",
+)
+
+_ASR_NAME_PATTERNS = (
+    "whisper",
+    "transcribe",
+    "asr",
+    "sensevoice",
+    "paraformer",
+    "fun-asr",
+    "qwen-audio",
+    "qwen2-audio",
+    "voxtral",
+    "canary-",
+    "parakeet",
+)
+
+_TTS_NAME_PATTERNS = (
+    "tts",
+    "speech",
+    "cosyvoice",
+    "kokoro",
+    "fish-speech",
+    "bark",
+    "eleven",
+    "melotts",
+    "chattts",
+    "qwen-tts",
+)
+
+
+def _model_id_leaf(model_id: str) -> str:
+    return model_id.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+
 
 def is_likely_image_gen_model_id(model_id: str) -> bool:
     """Heuristic name check used only for ranking image-gen candidates."""
-    leaf = model_id.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+    leaf = _model_id_leaf(model_id)
     return any(token in leaf for token in _IMAGE_GEN_NAME_PATTERNS)
+
+
+def is_likely_vision_model_id(model_id: str) -> bool:
+    """Heuristic name check used only for ranking vision candidates."""
+    leaf = _model_id_leaf(model_id)
+    return any(token in leaf for token in _VISION_NAME_PATTERNS)
+
+
+def is_likely_embedding_model_id(model_id: str) -> bool:
+    """Heuristic name check used only for ranking embedding candidates."""
+    leaf = _model_id_leaf(model_id)
+    return any(token in leaf for token in _EMBEDDING_NAME_PATTERNS)
+
+
+def is_likely_asr_model_id(model_id: str) -> bool:
+    """Heuristic name check used only for ranking ASR candidates."""
+    leaf = _model_id_leaf(model_id)
+    return any(token in leaf for token in _ASR_NAME_PATTERNS)
+
+
+def is_likely_tts_model_id(model_id: str) -> bool:
+    """Heuristic name check used only for ranking TTS candidates."""
+    leaf = _model_id_leaf(model_id)
+    return any(token in leaf for token in _TTS_NAME_PATTERNS)
 
 
 def filter_catalog_rows_by_capability(
@@ -325,6 +415,14 @@ def filter_catalog_rows_by_capability(
       image-only / embedding / audio-only models) while preserving unknown IDs.
     - ``"image_gen"``: prioritizes verified image-output models, then likely
       image-model IDs, while keeping remaining entries accessible for custom IDs.
+    - ``"vision"``: prioritizes verified image-input models, then likely
+      multimodal vision IDs, while keeping remaining entries accessible.
+    - ``"embedding"``: prioritizes embedding-modality / catalog-matched embedding
+      models, then likely embedding IDs, while keeping remaining entries accessible.
+    - ``"asr"``: prioritizes audio-input models, then likely speech-to-text IDs,
+      while keeping remaining entries accessible.
+    - ``"tts"``: prioritizes audio-output models, then likely text-to-speech IDs,
+      while keeping remaining entries accessible.
     - ``"all"`` or ``None``: returns rows unchanged.
     """
     if not capability or capability == "all":
@@ -336,7 +434,7 @@ def filter_catalog_rows_by_capability(
             if row.joined_from is None or row.info.supports_chat
         ]
     if capability == "image_gen":
-        def _rank(item: tuple[int, GatewayCatalogRow]) -> tuple[int, int]:
+        def _rank_image_gen(item: tuple[int, GatewayCatalogRow]) -> tuple[int, int]:
             idx, row = item
             if row.info.supports_image_output:
                 return (0, idx)
@@ -344,7 +442,49 @@ def filter_catalog_rows_by_capability(
                 return (1, idx)
             return (2, idx)
 
-        return [row for _, row in sorted(enumerate(rows), key=_rank)]
+        return [row for _, row in sorted(enumerate(rows), key=_rank_image_gen)]
+    if capability == "vision":
+        def _rank_vision(item: tuple[int, GatewayCatalogRow]) -> tuple[int, int]:
+            idx, row = item
+            if row.info.supports_vision:
+                return (0, idx)
+            if is_likely_vision_model_id(row.id):
+                return (1, idx)
+            return (2, idx)
+
+        return [row for _, row in sorted(enumerate(rows), key=_rank_vision)]
+    if capability == "embedding":
+        def _rank_embedding(item: tuple[int, GatewayCatalogRow]) -> tuple[int, int]:
+            idx, row = item
+            if "embedding" in row.info.output_modalities or (
+                row.joined_from is not None and is_likely_embedding_model_id(row.id)
+            ):
+                return (0, idx)
+            if is_likely_embedding_model_id(row.id):
+                return (1, idx)
+            return (2, idx)
+
+        return [row for _, row in sorted(enumerate(rows), key=_rank_embedding)]
+    if capability == "asr":
+        def _rank_asr(item: tuple[int, GatewayCatalogRow]) -> tuple[int, int]:
+            idx, row = item
+            if "audio" in row.info.modalities:
+                return (0, idx)
+            if is_likely_asr_model_id(row.id):
+                return (1, idx)
+            return (2, idx)
+
+        return [row for _, row in sorted(enumerate(rows), key=_rank_asr)]
+    if capability == "tts":
+        def _rank_tts(item: tuple[int, GatewayCatalogRow]) -> tuple[int, int]:
+            idx, row = item
+            if "audio" in row.info.output_modalities:
+                return (0, idx)
+            if is_likely_tts_model_id(row.id):
+                return (1, idx)
+            return (2, idx)
+
+        return [row for _, row in sorted(enumerate(rows), key=_rank_tts)]
     return rows
 
 

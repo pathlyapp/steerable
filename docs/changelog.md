@@ -2,6 +2,18 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.34](https://github.com/pathlyapp/steerable/compare/v0.14.33...v0.14.34) - 2026-12-22
+
+### Added
+
+- **runtime,shell:** Add vision/embedding/audio capability slot editors and verified skill bundle UI.
+
+### Fixed
+
+- **shell:** Use a light-lettered Steerable wordmark in dark mode.
+- **runtime,shell,ui:** Sync Python tool presenters, harden URL/fence parsing for CodeQL, and wait for Storybook story mount.
+- **shell:** Declare presenters for new host tools and refresh unknown capability fixture.
+
 ## [0.14.33](https://github.com/pathlyapp/steerable/compare/v0.14.32...v0.14.33) - 2026-12-22
 
 ### Added

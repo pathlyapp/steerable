@@ -1,4 +1,5 @@
 import { BRAND_NAME, BRAND_TITLE, getBrandLockupHeight, getBrandLockupUrl } from '@/brand';
+import { useDarkMode } from '@/lib/color-scheme';
 
 export interface BrandLockupProps {
   className?: string;
@@ -13,6 +14,7 @@ export interface BrandLockupProps {
 export function BrandLockup({ className, onClick }: BrandLockupProps = {}) {
   const title = BRAND_TITLE.trim();
   const lockupHeight = title ? null : getBrandLockupHeight();
+  const isDark = useDarkMode();
   return (
     <div
       onClick={onClick}
@@ -27,7 +29,7 @@ export function BrandLockup({ className, onClick }: BrandLockupProps = {}) {
         .join(' ')}
     >
       <img
-        src={getBrandLockupUrl()}
+        src={getBrandLockupUrl(isDark)}
         alt={title || BRAND_NAME}
         className={`${title ? 'h-5 max-w-[10rem] flex-shrink-0' : `${lockupHeight ? '' : 'h-6'} min-w-0 max-w-full`} w-auto select-none object-contain object-left`}
         style={lockupHeight ? { height: lockupHeight } : undefined}

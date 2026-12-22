@@ -930,7 +930,7 @@ export async function getLlmModels(draft?: {
   apiKey?: string;
   provider?: LlmProvider;
   refresh?: boolean;
-  capability?: 'chat' | 'image_gen' | 'all';
+  capability?: 'chat' | 'image_gen' | 'vision' | 'embedding' | 'asr' | 'tts' | 'all';
 }) {
   const query = new URLSearchParams();
   if (draft?.connectionId) query.set('connectionId', draft.connectionId);
@@ -1114,10 +1114,52 @@ export interface HelperCapabilityBinding {
   model?: string;
 }
 
+export type EmbeddingProtocol =
+  | 'auto'
+  | 'openai-embeddings'
+  | 'gemini-embeddings'
+  | 'ollama-embeddings';
+
+export interface EmbeddingCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: EmbeddingProtocol;
+  dimensions?: number;
+}
+
+export type AsrProtocol =
+  | 'auto'
+  | 'openai-audio-transcriptions'
+  | 'gemini-audio';
+
+export interface AsrCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: AsrProtocol;
+  language?: string;
+}
+
+export type TtsProtocol = 'auto' | 'openai-audio-speech';
+export type TtsOutputFormat = 'mp3' | 'wav' | 'opus' | 'aac';
+
+export interface TtsCapabilityBinding {
+  enabled: boolean;
+  connectionId: string;
+  model: string;
+  protocol?: TtsProtocol;
+  voice?: string;
+  outputFormat?: TtsOutputFormat;
+}
+
 export interface LlmCapabilitiesConfig {
   imageGen?: ImageGenCapabilityBinding;
   vision?: VisionCapabilityBinding;
   helper?: HelperCapabilityBinding;
+  embedding?: EmbeddingCapabilityBinding;
+  asr?: AsrCapabilityBinding;
+  tts?: TtsCapabilityBinding;
   [extra: string]: unknown;
 }
 
@@ -1130,6 +1172,39 @@ export interface ImageGenTestResult {
   mimeType?: string;
   previewDataUrl?: string;
   revisedPrompt?: string;
+  error?: string;
+}
+
+export interface VisionTestResult {
+  ok: boolean;
+  protocol: Exclude<VisionProtocol, 'auto'>;
+  durationMs: number;
+  summary?: string;
+  error?: string;
+}
+
+export interface EmbeddingTestResult {
+  ok: boolean;
+  protocol: Exclude<EmbeddingProtocol, 'auto'>;
+  durationMs: number;
+  dimensions?: number;
+  error?: string;
+}
+
+export interface AsrTestResult {
+  ok: boolean;
+  protocol: Exclude<AsrProtocol, 'auto'>;
+  durationMs: number;
+  text?: string;
+  error?: string;
+}
+
+export interface TtsTestResult {
+  ok: boolean;
+  protocol: Exclude<TtsProtocol, 'auto'>;
+  durationMs: number;
+  sizeBytes?: number;
+  mimeType?: string;
   error?: string;
 }
 
@@ -1151,6 +1226,70 @@ export async function testImageGenCapability(draft: {
   return bridge().localBackend.request<ImageGenTestResult>({
     method: 'POST',
     path: '/api/v2/llm/capabilities/image-gen/test',
+    body: draft,
+  });
+}
+
+export async function testVisionCapability(draft: {
+  connectionId?: string;
+  provider?: LlmProvider;
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+  protocol?: VisionProtocol;
+}) {
+  return bridge().localBackend.request<VisionTestResult>({
+    method: 'POST',
+    path: '/api/v2/llm/capabilities/vision/test',
+    body: draft,
+  });
+}
+
+export async function testEmbeddingCapability(draft: {
+  connectionId?: string;
+  provider?: LlmProvider;
+  baseUrl?: string;
+  apiKey?: string;
+  model: string;
+  protocol?: EmbeddingProtocol;
+  dimensions?: number;
+}) {
+  return bridge().localBackend.request<EmbeddingTestResult>({
+    method: 'POST',
+    path: '/api/v2/llm/capabilities/embedding/test',
+    body: draft,
+  });
+}
+
+export async function testAsrCapability(draft: {
+  connectionId?: string;
+  provider?: LlmProvider;
+  baseUrl?: string;
+  apiKey?: string;
+  model: string;
+  protocol?: AsrProtocol;
+  language?: string;
+}) {
+  return bridge().localBackend.request<AsrTestResult>({
+    method: 'POST',
+    path: '/api/v2/llm/capabilities/asr/test',
+    body: draft,
+  });
+}
+
+export async function testTtsCapability(draft: {
+  connectionId?: string;
+  provider?: LlmProvider;
+  baseUrl?: string;
+  apiKey?: string;
+  model: string;
+  protocol?: TtsProtocol;
+  voice?: string;
+  outputFormat?: TtsOutputFormat;
+}) {
+  return bridge().localBackend.request<TtsTestResult>({
+    method: 'POST',
+    path: '/api/v2/llm/capabilities/tts/test',
     body: draft,
   });
 }
@@ -1263,6 +1402,108 @@ export async function proposeMemoryRefinement(input: {
   return bridge().localBackend.request<ProposeMemoryRefinementResponse>({
     method: 'POST',
     path: '/api/v2/memory/propose',
+    body: input,
+  });
+}
+
+/* ---------------- Skill trust & verified bundles ---------------- */
+
+export type SkillTrustLevel =
+  | 'signed-trusted'
+  | 'signed-unpinned'
+  | 'unsigned-digest-verified';
+
+export interface SignedSkillManifest {
+  formatVersion: 1;
+  kind: 'skill' | 'plugin';
+  id: string;
+  version: string;
+  publisher?: string;
+  description?: string;
+  sourceUrl?: string;
+  permissions?: string[];
+  files: Record<string, string>;
+  publicKeyDerHex?: string;
+  publicKeyFingerprintSha256?: string;
+  signatureHex?: string;
+}
+
+export interface VerifiedSkillReport {
+  manifest: SignedSkillManifest;
+  trustLevel: SkillTrustLevel;
+  signerFingerprintSha256: string | null;
+  sourceDomain: string | null;
+  archiveSha256: string | null;
+  fileCount: number;
+}
+
+export interface InstalledSkillProvenance {
+  formatVersion: 1;
+  installedAt: string;
+  kind: 'skill' | 'plugin';
+  id: string;
+  version: string;
+  publisher?: string;
+  sourceUrl?: string;
+  sourceDomain: string | null;
+  archiveSha256: string | null;
+  trustLevel: SkillTrustLevel;
+  signerFingerprintSha256: string | null;
+  permissions: string[];
+}
+
+export interface SkillTrustPolicySummary {
+  requireSignature: boolean;
+  trustedKeyFingerprints: string[];
+  protectedNames: string[];
+  blockedDomains: string[];
+  blockedIds: string[];
+  installedProvenance: InstalledSkillProvenance[];
+}
+
+export interface SkillBundleVerifyInput {
+  sourceDir?: string;
+  archivePath?: string;
+  archiveUrl?: string;
+  expectedSha256?: string;
+  policy?: Record<string, unknown>;
+}
+
+export interface VerifySkillBundleResponse {
+  ok: boolean;
+  report?: VerifiedSkillReport;
+  code?: string;
+  error?: string;
+}
+
+export interface InstallVerifiedSkillBundleResponse {
+  success: boolean;
+  name?: string;
+  trustLevel?: SkillTrustLevel;
+  provenance?: InstalledSkillProvenance;
+  code?: string;
+  error?: string;
+}
+
+export async function getSkillTrustPolicy() {
+  return bridge().localBackend.request<SkillTrustPolicySummary>({
+    method: 'GET',
+    path: '/api/v2/skills/trust-policy',
+  });
+}
+
+export async function verifySkillBundle(input: SkillBundleVerifyInput) {
+  return bridge().localBackend.request<VerifySkillBundleResponse>({
+    method: 'POST',
+    path: '/api/v2/skills/verify',
+    body: input,
+  });
+}
+
+export async function installVerifiedSkillBundle(input: SkillBundleVerifyInput) {
+  return bridge().localBackend.request<InstallVerifiedSkillBundleResponse>({
+    method: 'POST',
+    path: '/api/v2/skills/install-verified',
     body: input,
   });
 }
