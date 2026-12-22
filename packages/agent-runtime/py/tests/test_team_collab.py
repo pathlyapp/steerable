@@ -384,3 +384,31 @@ async def test_a_delegated_child_is_a_peer_too() -> None:
 
     assert {"agent_send", "agent_list"} <= names
     assert "agent_spawn" not in names
+
+
+@pytest.mark.asyncio
+async def test_a_nested_child_sending_to_closed_sibling_gets_unknown_member() -> None:
+    """Nested OrchestrationExecutor (max_depth >= 2) and leaf PeerToolsExecutor
+    must report the same `unknown_member` refusal after a sibling is closed."""
+    tree = AgentTree()
+    executor = _executor(tree=tree, max_depth=2)
+    await _call(executor, "agent_spawn", {"task": "first child"}, "s1")
+    await _call(executor, "agent_spawn", {"task": "second child"}, "s2")
+    await executor.pool.wait("0.1", 5)
+    await executor.pool.wait("0.2", 5)
+    await _call(executor, "agent_close", {"childId": "0.2"}, "c1")
+
+    nested_loop, _schemas = executor._child_loop("0.1", None, depth=1)
+    result = await nested_loop._executor.execute(  # type: ignore[attr-defined]
+        ToolCall(
+            id="p_closed",
+            name="agent_send",
+            arguments={"childId": "0.2", "message": "are you still there?"},
+        ),
+        None,  # type: ignore[arg-type]
+    )
+    await executor.shutdown()
+
+    assert result.success is False
+    assert "unknown_member" in (result.error or "")
+    assert "0.1" in (result.error or "")

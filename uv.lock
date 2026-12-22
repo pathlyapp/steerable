@@ -1709,7 +1709,7 @@ wheels = [
 
 [[package]]
 name = "steerable-agent-harness"
-version = "0.14.32"
+version = "0.14.33"
 source = { editable = "packages/agent-harness/py" }
 dependencies = [
     { name = "pydantic" },
@@ -1724,7 +1724,7 @@ requires-dist = [
 
 [[package]]
 name = "steerable-agent-protocol"
-version = "0.14.32"
+version = "0.14.33"
 source = { editable = "packages/agent-protocol/py" }
 dependencies = [
     { name = "pydantic" },
@@ -1735,7 +1735,7 @@ requires-dist = [{ name = "pydantic", specifier = ">=2.10.0" }]
 
 [[package]]
 name = "steerable-agent-runtime"
-version = "0.14.32"
+version = "0.14.33"
 source = { editable = "packages/agent-runtime/py" }
 dependencies = [
     { name = "httpx", extra = ["socks"] },
@@ -1779,21 +1779,21 @@ requires-dist = [
     { name = "starlette", marker = "extra == 'fastapi'", specifier = ">=0.37" },
     { name = "steerable-agent-harness", editable = "packages/agent-harness/py" },
     { name = "steerable-agent-protocol", editable = "packages/agent-protocol/py" },
-    { name = "steerable-agent-runtime-native", specifier = "==1.0.17" },
+    { name = "steerable-agent-runtime-native", specifier = "==1.0.18" },
 ]
 
 [[package]]
 name = "steerable-agent-runtime-native"
-version = "1.0.17"
+version = "1.0.18"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/67/18/af248205efb12b980331416654399b9644c9762c4f88328f533768a92312/steerable_agent_runtime_native-1.0.17-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:d8626410e6396ed10cef26fa45a5f0b026bdcb9ddf91b9f67a8744455c28b239", size = 633004 },
-    { url = "https://files.pythonhosted.org/packages/4b/1f/a7e0adf78adf79c59abf01785770d66e2d454e07de92f38d28e0ece7199b/steerable_agent_runtime_native-1.0.17-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:d6fd118c722dd79f53eeefedd246995498ca0f0080e3ac2e3577941ca37f4c4e", size = 600159 },
-    { url = "https://files.pythonhosted.org/packages/b7/76/a92bf53aa7b2f6078cba4512fa8fb9267f40f9555a815cde69a0637a06b1/steerable_agent_runtime_native-1.0.17-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:54d5a3549c5a2d83b09d39c944638366b9f1ca6799bba040aec071025eda61a2", size = 657197 },
-    { url = "https://files.pythonhosted.org/packages/ac/cc/aa1caf0732f5efe18971624cb1b02749d2dbf4f734a138f58ba89be9913b/steerable_agent_runtime_native-1.0.17-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:9e7ff4c524601525e73207e7f71fdfab060aacd121dfb6fa15a9a9d72d143fe1", size = 685401 },
-    { url = "https://files.pythonhosted.org/packages/b4/6a/bae3a96b951787b5085267e958a0e3012c1741566a05c5095006b2d0fcba/steerable_agent_runtime_native-1.0.17-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:1f6a946525aaf9efbf0fb174b48e67057fd22400f0771ee7662a90dcc6791429", size = 837164 },
-    { url = "https://files.pythonhosted.org/packages/b1/32/85b875e869877544af10b5d57fb41fb708d991bbd264bac6ed2e10089d1a/steerable_agent_runtime_native-1.0.17-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:217fe4839802d5419f8da81bd9f59efc3b59104212a28778900a26a542da5b6d", size = 881764 },
-    { url = "https://files.pythonhosted.org/packages/f1/a6/787410a8e0ea6670db6f7d86db5d0c3e6d6f01fe35a63ed433c6e9d21a82/steerable_agent_runtime_native-1.0.17-cp310-abi3-win_amd64.whl", hash = "sha256:d9eb6e06828cd2a8278127259975f179410422ebbf4efddf298fa9da90e81e2c", size = 513559 },
+    { url = "https://files.pythonhosted.org/packages/ab/92/c193dd9fea370f0cd4055db951783ed13d6f80ec34d45a47f1cba3c21f52/steerable_agent_runtime_native-1.0.18-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:b64a93f422ba5ba52b3ffc79b8efa0c3e5b94dc3148db0beb14ea590519c7aaf", size = 754720 },
+    { url = "https://files.pythonhosted.org/packages/41/e1/ccc8b55fe403c2e9c89e2a8d6fdf4d7550a92cefd5d81aaf4a56750ff563/steerable_agent_runtime_native-1.0.18-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:7322085ab48aaff38a5474a77797c09bcce5848b11fdd651caa8227edb337ae5", size = 743305 },
+    { url = "https://files.pythonhosted.org/packages/72/96/730b4c996febf407d52789d58c7171de4bdf3214e4e0835336b997d7f8a7/steerable_agent_runtime_native-1.0.18-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:065dfc0a81b92cb5503918592383c956687b45a3e3a81779123a7fc6d5961296", size = 784718 },
+    { url = "https://files.pythonhosted.org/packages/4f/05/d8b239c0331060d150e686666ef36a5de1aae9a686f67acba2e1b6120956/steerable_agent_runtime_native-1.0.18-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ee0c36de98776cff887c76f54ab11f1433327329757ef864e2d5cb97d4d49c95", size = 822032 },
+    { url = "https://files.pythonhosted.org/packages/ed/71/70c865082b9f3cee8ca629684e45c0107b6463394d6f9a53e323263f6d95/steerable_agent_runtime_native-1.0.18-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:ff00e9e4feb0d91c3ee59f8e284bdc7f9ad041be545f7bff5668ef88a2d6ce9a", size = 963367 },
+    { url = "https://files.pythonhosted.org/packages/8d/5c/89c77a4ab2271630f6ad2447d63d1b2f2e983b3cc42cc8792ceb33dd5928/steerable_agent_runtime_native-1.0.18-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:01058008c3207f0149c4cdfabf0f3107e35bb5e40a636d3d6f7cd526895c07c6", size = 1017714 },
+    { url = "https://files.pythonhosted.org/packages/51/e5/e19d5dc983f12f2fea54142bcfd5c6aa44d26f7136b05a5e3cbe61e290ff/steerable_agent_runtime_native-1.0.18-cp310-abi3-win_amd64.whl", hash = "sha256:dfd83c45058ce5ea392987c80b0033245c31e82f820fcfe8b1208003a0a7c900", size = 663935 },
 ]
 
 [[package]]
@@ -1856,14 +1856,14 @@ dev = [
     { name = "steerable-agent-harness", editable = "packages/agent-harness/py" },
     { name = "steerable-agent-protocol", editable = "packages/agent-protocol/py" },
     { name = "steerable-agent-runtime", editable = "packages/agent-runtime/py" },
-    { name = "steerable-agent-runtime-native", specifier = "==1.0.17" },
+    { name = "steerable-agent-runtime-native", specifier = "==1.0.18" },
     { name = "steerable-plugin-sdk", editable = "packages/plugin-sdk/py" },
     { name = "steerable-sidecar", editable = "packages/sidecar/py" },
 ]
 
 [[package]]
 name = "steerable-plugin-sdk"
-version = "0.14.32"
+version = "0.14.33"
 source = { editable = "packages/plugin-sdk/py" }
 dependencies = [
     { name = "steerable-agent-harness" },
@@ -1878,7 +1878,7 @@ requires-dist = [
 
 [[package]]
 name = "steerable-sidecar"
-version = "0.14.32"
+version = "0.14.33"
 source = { editable = "packages/sidecar/py" }
 dependencies = [
     { name = "ag-ui-protocol" },

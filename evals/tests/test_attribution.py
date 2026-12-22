@@ -196,14 +196,15 @@ def test_run_summary_line_supplies_full_metrics(tmp_path: Path) -> None:
         [
             "[tool bash {}]",
             'STEERABLE_RUN_SUMMARY {"rounds": 7, "input_tokens": 12000,'
-            ' "output_tokens": 800, "cost_usd": 0.0042, "peak_context_tokens": 31000,'
-            ' "tool_errors": 2, "tool_recoveries": 1}',
+            ' "output_tokens": 800, "cache_tokens": 9000, "cost_usd": 0.0042,'
+            ' "peak_context_tokens": 31000, "tool_errors": 2, "tool_recoveries": 1}',
         ],
     )
     m = load_job(job_dir, harness="default").metrics["t/a"]
     assert m.rounds == 7  # summary overrides the marker count
     assert m.input_tokens == 12000
     assert m.output_tokens == 800
+    assert m.cached_tokens == 9000
     assert m.cost_usd == pytest.approx(0.0042)
     assert m.peak_context_tokens == 31000
     assert m.tool_errors == 2
@@ -224,7 +225,7 @@ def test_efficiency_renders_na_when_metrics_absent(tmp_path: Path) -> None:
     trial = next(p for p in job_dir.iterdir() if p.is_dir())
     _write_log(trial, ["[tool bash {}]", "[tool bash {}]"])
     text = render_markdown(attribute([load_job(job_dir, harness="default")]))
-    assert "| `default` | 2.0 | n/a | n/a | n/a | n/a | n/a |" in text
+    assert "| `default` | 2.0 | n/a | n/a | n/a | n/a | n/a | n/a |" in text
 
 
 def test_efficiency_aggregates_full_data(tmp_path: Path) -> None:
@@ -234,15 +235,19 @@ def test_efficiency_aggregates_full_data(tmp_path: Path) -> None:
             trial,
             [
                 f'STEERABLE_RUN_SUMMARY {{"rounds": {4 + i * 2}, "input_tokens": 10000,'
-                f' "output_tokens": 1000, "tool_errors": 2, "tool_recoveries": 1}}'
+                f' "output_tokens": 1000, "cache_tokens": {6000 + i * 2000},'
+                f' "tool_errors": 2, "tool_recoveries": 1}}'
             ],
         )
     report = attribute([load_job(job_dir, harness="default")])
     eff = report.efficiency["default"]
     assert eff.mean_rounds == pytest.approx(5.0)
     assert eff.mean_tokens == pytest.approx(11_000)
+    assert eff.mean_cached_tokens == pytest.approx(7_000)
+    assert eff.cache_hit_rate == pytest.approx(14_000 / 20_000)
     assert eff.tool_error_rate == pytest.approx(4 / 10)
     assert eff.recovery_rate == pytest.approx(2 / 4)
+    assert "| 70.0% |" in render_markdown(report)
 
 
 def test_efficiency_refuses_partial_data(tmp_path: Path) -> None:
@@ -283,3 +288,28 @@ def test_attribute_input_tokens_splits_four_buckets() -> None:
     assert breakdown.retry_and_guard_tokens == 500
     assert breakdown.cache_miss_and_compaction_tokens == 1000
     assert breakdown.top_tool_output_sources[0] == ("local_exec_shell", 1500)
+
+
+def test_attribute_input_tokens_reads_top_level_coreloop_stage_complete() -> None:
+    from evals.attribution import attribute_input_tokens
+
+    events = [
+        {"kind": "prefix_estimate", "tokens": 1000},
+        {"kind": "tool_result", "name": "bash", "tokens": 600},
+        {
+            "kind": "stage_complete",
+            "round": 0,
+            "promptTokens": 4000,
+            "cachedPromptTokens": 3000,
+        },
+        {
+            "kind": "stage_complete",
+            "round": 1,
+            "promptTokens": 4800,
+            "cachedPromptTokens": 4000,
+        },
+    ]
+    breakdown = attribute_input_tokens(events)
+    assert breakdown.total_prompt_tokens == 8800
+    assert breakdown.cached_prompt_tokens == 7000
+    assert breakdown.cache_miss_and_compaction_tokens == 200

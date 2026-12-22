@@ -133,6 +133,11 @@ export const LOCAL_FS_TOOL_NAMES = [
   'grep',
   'glob',
   'pwsh',
+  'lsp_diagnostics',
+  'lsp_definition',
+  'lsp_references',
+  'lsp_hover',
+  'lsp_document_symbols',
 ] as const;
 
 const FAMILY_TOOL_PREFIX: Record<HostToolFamilyId, readonly string[]> = {
@@ -146,6 +151,8 @@ const FAMILY_TOOL_PREFIX: Record<HostToolFamilyId, readonly string[]> = {
     'task_result',
     'worktree_create',
     'worktree_list',
+    'worktree_status',
+    'worktree_merge',
     'worktree_remove',
     'job_list',
     'job_output',

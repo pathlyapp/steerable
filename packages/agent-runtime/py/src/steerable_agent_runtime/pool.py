@@ -907,9 +907,15 @@ class AgentPool:
                             "promptTokens": usage.prompt_tokens,
                             "completionTokens": usage.completion_tokens,
                             "totalTokens": usage.total_tokens,
+                            "cachedPromptTokens": usage.cached_prompt_tokens,
                         }
                         if usage is not None
-                        else {"promptTokens": 0, "completionTokens": 0, "totalTokens": 0}
+                        else {
+                            "promptTokens": 0,
+                            "completionTokens": 0,
+                            "totalTokens": 0,
+                            "cachedPromptTokens": 0,
+                        }
                     ),
                     **({"profile": handle.profile} if handle.profile else {}),
                 }

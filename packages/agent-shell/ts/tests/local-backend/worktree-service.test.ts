@@ -170,4 +170,63 @@ describe.skipIf(!HAS_GIT)('worktree-service', () => {
   it('remove 不认识的 worktree 响亮失败', async () => {
     await expect(service.removeWorktree(chatId, 'ghost')).rejects.toThrow('未找到');
   });
+
+  it('inspectWorktree 返回未提交文件、领先提交数与相对主仓变更列表', async () => {
+    const wt = await service.createWorktree(chatId, 'worker-a');
+    writeFileSync(path.join(wt.path, 'module-a.ts'), 'export const a = 1;\n');
+
+    const dirtyStatus = await service.inspectWorktree(chatId, 'worker-a');
+    expect(dirtyStatus.dirty).toBe(true);
+    expect(dirtyStatus.uncommittedFiles).toContain('module-a.ts');
+    expect(dirtyStatus.changedFiles).toContain('module-a.ts');
+    expect(dirtyStatus.aheadCommits).toBe(0);
+
+    // dryRun merge 会先提交 worktree 里的未提交改动，再无损预检三方合并且保留 worktree
+    const preflight = await service.mergeWorktree(
+      chatId,
+      'worker-a',
+      'feat: add module-a',
+      { dryRun: true },
+    );
+    expect(preflight.dryRun).toBe(true);
+    expect(preflight.clean).toBe(true);
+    expect(preflight.conflicts).toEqual([]);
+    expect(existsSync(wt.path)).toBe(true);
+    expect(existsSync(path.join(repoDir, 'module-a.ts'))).toBe(false);
+
+    const committedStatus = await service.inspectWorktree(chatId, 'worker-a');
+    expect(committedStatus.dirty).toBe(false);
+    expect(committedStatus.aheadCommits).toBe(1);
+    expect(committedStatus.changedFiles).toContain('module-a.ts');
+    expect(committedStatus.diffStat).toContain('module-a.ts');
+  });
+
+  it('两个并行子代理 worktree 无冲突时按序合入，冲突时 dryRun 检出冲突文件且不污染主检出', async () => {
+    const wt1 = await service.createWorktree(chatId, 'subagent-1');
+    const wt2 = await service.createWorktree(chatId, 'subagent-2');
+    const wtConflict = await service.createWorktree(chatId, 'subagent-conflict');
+
+    writeFileSync(path.join(wt1.path, 'api.ts'), 'export const api = true;\n');
+    writeFileSync(path.join(wt2.path, 'ui.ts'), 'export const ui = true;\n');
+    writeFileSync(path.join(wt1.path, 'README.md'), 'subagent-1 readme\n');
+    writeFileSync(path.join(wtConflict.path, 'README.md'), 'subagent-conflict readme\n');
+
+    await service.mergeWorktree(chatId, 'subagent-1', 'subagent 0.1: api + readme');
+    await service.mergeWorktree(chatId, 'subagent-2', 'subagent 0.2: ui');
+
+    expect(existsSync(path.join(repoDir, 'api.ts'))).toBe(true);
+    expect(existsSync(path.join(repoDir, 'ui.ts'))).toBe(true);
+
+    // 第三个 worktree 与已合入的 subagent-1 修改了同一行 README.md，dryRun 预检应识别冲突
+    const conflictCheck = await service.mergeWorktree(
+      chatId,
+      'subagent-conflict',
+      'subagent 0.3: conflict readme',
+      { dryRun: true },
+    );
+    expect(conflictCheck.dryRun).toBe(true);
+    expect(conflictCheck.clean).toBe(false);
+    expect(conflictCheck.conflicts).toContain('README.md');
+    expect(readFileSync(path.join(repoDir, 'README.md'), 'utf8')).toBe('subagent-1 readme\n');
+  });
 });

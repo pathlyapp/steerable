@@ -43,6 +43,7 @@ class TrialMetrics:
     rounds: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cached_tokens: int | None = None
     cost_usd: float | None = None
     peak_context_tokens: int | None = None
     tool_errors: int | None = None
@@ -72,6 +73,8 @@ class HarnessEfficiency:
     mean_peak_context: float | None
     tool_error_rate: float | None
     recovery_rate: float | None
+    mean_cached_tokens: float | None = None
+    cache_hit_rate: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,10 +170,14 @@ def _trial_metrics(trial_dir: Path) -> TrialMetrics:
         return value if isinstance(value, int) else None
 
     cost = summary.get("cost_usd")
+    cached = integer("cache_tokens")
+    if cached is None:
+        cached = integer("cached_tokens")
     return TrialMetrics(
         rounds=integer("rounds") or (rounds or None),
         input_tokens=integer("input_tokens"),
         output_tokens=integer("output_tokens"),
+        cached_tokens=cached,
         cost_usd=cost if isinstance(cost, (int, float)) else None,
         peak_context_tokens=integer("peak_context_tokens"),
         tool_errors=integer("tool_errors"),
@@ -249,9 +256,17 @@ def _efficiency(jobs: list[JobResult], shared: set[str]) -> HarnessEfficiency:
     mean_rounds = mean_of("rounds")
     input_tokens = [m.input_tokens for m in trials]
     output_tokens = [m.output_tokens for m in trials]
+    cached_tokens = [m.cached_tokens for m in trials]
     mean_tokens = (
         sum(i + o for i, o in zip(input_tokens, output_tokens)) / len(trials)
         if trials and all(v is not None for v in (*input_tokens, *output_tokens))
+        else None
+    )
+    cache_hit_rate = (
+        min(1.0, max(0.0, sum(cached_tokens) / sum(input_tokens)))  # type: ignore[operator,arg-type]
+        if trials
+        and all(v is not None for v in (*cached_tokens, *input_tokens))
+        and sum(input_tokens)  # type: ignore[arg-type]
         else None
     )
     errors = [m.tool_errors for m in trials]
@@ -274,6 +289,8 @@ def _efficiency(jobs: list[JobResult], shared: set[str]) -> HarnessEfficiency:
         mean_peak_context=mean_of("peak_context_tokens"),
         tool_error_rate=tool_error_rate,
         recovery_rate=recovery_rate,
+        mean_cached_tokens=mean_of("cached_tokens"),
+        cache_hit_rate=cache_hit_rate,
     )
 
 
@@ -354,8 +371,8 @@ def render_markdown(report: AttributionReport) -> str:
         "",
         "## Efficiency (cost-normalized axis, W1.4.3.3)",
         "",
-        "| harness | mean rounds | mean tokens | mean cost | peak ctx | tool err | recovery |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| harness | mean rounds | mean tokens | cache hit | mean cost | peak ctx | tool err | recovery |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
 
     def num(value: float | None, digits: int = 1) -> str:
@@ -364,6 +381,7 @@ def render_markdown(report: AttributionReport) -> str:
     for harness, eff in report.efficiency.items():
         lines.append(
             f"| `{harness}` | {num(eff.mean_rounds)} | {num(eff.mean_tokens, 0)} "
+            f"| {pct(eff.cache_hit_rate)} "
             f"| {('n/a' if eff.mean_cost_usd is None else f'${eff.mean_cost_usd:.4f}')} "
             f"| {num(eff.mean_peak_context, 0)} | {pct(eff.tool_error_rate)} "
             f"| {pct(eff.recovery_rate)} |"
@@ -400,30 +418,22 @@ def attribute_input_tokens(events: list[dict[str, object]]) -> InputTokenAttribu
         kind = str(ev.get("kind") or ev.get("type") or "")
         if kind == "stage_complete":
             usage = ev.get("usage")
-            if isinstance(usage, dict):
-                pt = int(usage.get("prompt_tokens") or usage.get("promptTokens") or 0)
-                ct = int(
-                    usage.get("cached_prompt_tokens")
-                    or usage.get("cachedPromptTokens")
-                    or 0
-                )
-                total_prompt += max(0, pt)
-                cached_prompt += max(0, min(pt, ct))
+            source = usage if isinstance(usage, dict) else ev
+            pt = int(source.get("prompt_tokens") or source.get("promptTokens") or 0)
+            ct = int(
+                source.get("cached_prompt_tokens")
+                or source.get("cachedPromptTokens")
+                or 0
+            )
+            total_prompt += max(0, pt)
+            cached_prompt += max(0, min(pt, ct))
             if ev.get("retry") or ev.get("reason") in {
                 "deferred_execution",
                 "claimed_execution",
                 "fabricated_data",
                 "narration",
             }:
-                usage_d = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
-                retry_and_guard += max(
-                    0,
-                    int(
-                        usage_d.get("prompt_tokens")
-                        or usage_d.get("promptTokens")
-                        or 0
-                    ),
-                )
+                retry_and_guard += max(0, pt)
         elif kind == "prefix_estimate":
             system_and_tools += max(0, int(ev.get("tokens") or 0))
         elif kind == "tool_result":

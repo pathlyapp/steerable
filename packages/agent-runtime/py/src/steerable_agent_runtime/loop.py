@@ -235,6 +235,8 @@ class LoopContext:
     #: attribution needs the running totals, not the latest single request.
     accumulated_prompt_tokens: int = 0
     accumulated_completion_tokens: int = 0
+    accumulated_cached_prompt_tokens: int = 0
+    accumulated_cache_creation_tokens: int = 0
     #: Set by an upstream ApprovalExecutor on its allow path; read by
     #: RouterToolExecutor to bridge the verdict into the router's
     #: require_consent gate. Plain False when no approval layer is wired.
@@ -569,8 +571,8 @@ class CoreLoop:
             prompt_tokens=ctx.accumulated_prompt_tokens,
             completion_tokens=ctx.accumulated_completion_tokens,
             total_tokens=ctx.accumulated_prompt_tokens + ctx.accumulated_completion_tokens,
-            cached_prompt_tokens=ctx.last_cached_prompt_tokens,
-            cache_creation_tokens=ctx.last_cache_creation_tokens,
+            cached_prompt_tokens=ctx.accumulated_cached_prompt_tokens,
+            cache_creation_tokens=ctx.accumulated_cache_creation_tokens,
         )
 
     async def _flush_history(

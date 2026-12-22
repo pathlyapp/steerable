@@ -28,6 +28,27 @@ export interface WorktreeInfo {
   branch: string;
 }
 
+export interface WorktreeStatusInfo extends WorktreeInfo {
+  /** worktree 内是否有未提交改动（含未跟踪文件）。 */
+  dirty: boolean;
+  /** worktree 内未提交文件路径列表（`git status --porcelain`）。 */
+  uncommittedFiles: string[];
+  /** worktree 分支领先主检出 HEAD 的提交数。 */
+  aheadCommits: number;
+  /** 相对于主检出 HEAD 的全部已提交变更文件列表。 */
+  changedFiles: string[];
+  /** `git diff --stat HEAD...<branch>` 摘要文本。 */
+  diffStat: string;
+}
+
+export interface WorktreeMergeResult {
+  merged: string;
+  commit: string | null;
+  dryRun?: boolean;
+  clean?: boolean;
+  conflicts?: string[];
+}
+
 export interface WorktreeProject {
   name: string;
   folderPath: string;
@@ -47,9 +68,10 @@ const defaultGitRunner: GitRunner = (args, cwd) =>
       { cwd, maxBuffer: 8 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
+          const detail = [stderr.trim(), stdout.trim()].filter(Boolean).join('\n');
           reject(
             new Error(
-              `git ${args.join(' ')} 失败: ${stderr.trim() || error.message}`,
+              `git ${args.join(' ')} 失败: ${detail || error.message}`,
             ),
           );
           return;
@@ -248,25 +270,89 @@ export class WorktreeService {
   }
 
   /**
-   * 把 worktree 里的改动合并回主仓当前分支：
-   *   1. worktree 内 `git add -A` + 提交（任务 agent 只改文件，不提交）；
-   *   2. 主仓 `git merge --no-ff <branch>`；
-   *   3. 移除 worktree 并删除已合并分支。
-   * 冲突时 `merge --abort` 把主检出还原到干净状态（主检出是用户的工作区，
-   * 不能留半合并的冲突现场），worktree 与分支保留，错误如实上抛——用户
-   * 可稍后重试或手工处理。
+   * 检视某个托管 worktree 的未提交文件、领先提交数与相对主仓 HEAD 的变更统计，
+   * 供父代理或界面在合并前无损审查多个并行子代理的工作区改动。
    */
-  async mergeWorktree(
+  async inspectWorktree(
     chatId: string,
     name: string,
-    commitMessage: string,
-  ): Promise<{ merged: string; commit: string | null }> {
+  ): Promise<WorktreeStatusInfo> {
     const project = await this.requireProject(chatId);
     const worktrees = await this.listWorktrees(chatId);
     const target = worktrees.find((w) => w.name === name || w.path === name);
     if (!target) {
       throw new Error(`未找到托管 worktree：${name}`);
     }
+
+    const { stdout: porcelain } = await this.git(target.path, [
+      'status',
+      '--porcelain',
+    ]);
+    const uncommittedFiles = porcelain
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .filter(Boolean)
+      .map((line) => line.slice(3).trim());
+
+    const { stdout: aheadRaw } = await this.git(project.folderPath, [
+      'rev-list',
+      '--count',
+      `HEAD..${target.branch}`,
+    ]);
+    const aheadCommits = Number.parseInt(aheadRaw.trim(), 10) || 0;
+
+    const { stdout: changedRaw } = await this.git(project.folderPath, [
+      'diff',
+      '--name-only',
+      `HEAD...${target.branch}`,
+    ]);
+    const committedFiles = changedRaw
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const changedFiles = [...new Set([...committedFiles, ...uncommittedFiles])];
+
+    const { stdout: diffStat } = await this.git(project.folderPath, [
+      'diff',
+      '--stat',
+      `HEAD...${target.branch}`,
+    ]);
+
+    return {
+      ...target,
+      dirty: uncommittedFiles.length > 0,
+      uncommittedFiles,
+      aheadCommits,
+      changedFiles,
+      diffStat: diffStat.trim(),
+    };
+  }
+
+  /**
+   * 把 worktree 里的改动合并回主仓当前分支：
+   *   1. worktree 内 `git add -A` + 提交（任务/子代理只改文件，不提交）；
+   *   2. 若 `options.dryRun === true`，在不动主检出与不删 worktree 的前提下用
+   *      `git merge-tree --write-tree HEAD <branch>` 预检三方合并冲突；
+   *   3. 正式合并：主仓 `git merge --no-ff <branch>`，随后移除 worktree 并删除分支。
+   * 冲突时 `merge --abort` 把主检出还原到干净状态（主检出是用户的工作区，
+   * 不能留半合并的冲突现场），worktree 与分支保留，错误如实上抛——用户或父代理
+   * 可稍后重试或手工处理。
+   */
+  async mergeWorktree(
+    chatId: string,
+    name: string,
+    commitMessage?: string,
+    options: { dryRun?: boolean } = {},
+  ): Promise<WorktreeMergeResult> {
+    const project = await this.requireProject(chatId);
+    const worktrees = await this.listWorktrees(chatId);
+    const target = worktrees.find((w) => w.name === name || w.path === name);
+    if (!target) {
+      throw new Error(`未找到托管 worktree：${name}`);
+    }
+    const effectiveMessage =
+      (commitMessage && commitMessage.trim()) ||
+      `steerable(${target.name}): checkpoint worktree changes`;
     let commit: string | null = null;
     const { stdout: status } = await this.git(target.path, [
       'status',
@@ -274,13 +360,44 @@ export class WorktreeService {
     ]);
     if (status.trim()) {
       await this.git(target.path, ['add', '-A']);
-      await this.git(target.path, ['commit', '-m', commitMessage]);
+      await this.git(target.path, ['commit', '-m', effectiveMessage]);
       const { stdout: sha } = await this.git(target.path, [
         'rev-parse',
         'HEAD',
       ]);
       commit = sha.trim();
     }
+
+    if (options.dryRun) {
+      try {
+        await this.git(project.folderPath, [
+          'merge-tree',
+          '--write-tree',
+          'HEAD',
+          target.branch,
+        ]);
+        return {
+          merged: target.branch,
+          commit,
+          dryRun: true,
+          clean: true,
+          conflicts: [],
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const conflicts = [...msg.matchAll(/CONFLICT \([^)]+\): Merge conflict in ([^\n]+)/g)]
+          .map((m) => m[1].trim())
+          .filter(Boolean);
+        return {
+          merged: target.branch,
+          commit,
+          dryRun: true,
+          clean: false,
+          conflicts,
+        };
+      }
+    }
+
     try {
       await this.git(project.folderPath, [
         'merge',

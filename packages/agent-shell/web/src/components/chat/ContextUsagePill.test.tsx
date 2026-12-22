@@ -119,6 +119,37 @@ describe('ContextUsagePill (Phase 10 R3 / P2-02)', () => {
     expect(screen.queryByTestId('context-byte-dominant-hint')).toBeNull();
   });
 
+  it('computes multi-round cumulative cache hit rate against cumulative promptTokens', async () => {
+    getChatContextStatusMock.mockResolvedValue({
+      chatId: 'chat-multi-round',
+      recordId: 'chat-multi-round',
+      estimatedTokens: 32_000,
+      maxContextTokens: 128_000,
+      estimatedBytes: 180_000,
+      maxRequestBytes: 4_194_304,
+      promptTokens: 4_000_000,
+      cachedPromptTokens: 3_200_000,
+      cacheCreationTokens: 0,
+      compactionCount: 0,
+      compactionEpoch: 0,
+    });
+
+    render(
+      <ContextUsagePill
+        chatId="chat-multi-round"
+        messageCount={12}
+        isStreaming={false}
+        livePromptTokens={4_000_000}
+        liveCachedPromptTokens={3_200_000}
+      />,
+    );
+
+    const pill = await screen.findByTestId('context-usage-pill');
+    fireEvent.click(pill);
+    const popover = await screen.findByTestId('context-usage-popover');
+    expect(popover.textContent).toContain('80%');
+  });
+
   it('T-WEB-07 renders byte-dominant attachment/image hint in popover when bytes far exceed token ratio', async () => {
     getChatContextStatusMock.mockResolvedValue({
       chatId: 'chat-img',

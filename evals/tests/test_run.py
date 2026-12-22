@@ -568,3 +568,16 @@ def test_print_summary_rejects_incomplete_job(tmp_path: Path, capsys) -> None:
     assert _print_summary(tmp_path) == EXIT_HARBOR
     assert "1 incomplete trial" in capsys.readouterr().err
 
+
+def test_env_start_error_tasks_detects_environment_start_timeout(
+    tmp_path: Path,
+) -> None:
+    job = tmp_path / "2026-12-21__00-30-40"
+    trial = job / "fix-git__LtX98Sx"
+    trial.mkdir(parents=True)
+    (trial / "trial.log").write_text(
+        "Trial fix-git__LtX98Sx failed: Environment start timed out after 600.0 seconds\n"
+    )
+    (trial / "exception.txt").write_text("EnvironmentStartTimeoutError\n")
+    assert env_start_error_tasks(tmp_path) == ("fix-git",)
+

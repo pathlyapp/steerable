@@ -930,6 +930,18 @@ class OrchestrationExecutor:
             resumed = await self._resume_from_registry(child_id, message)
             if resumed is not None:
                 return resumed
+            # When this pool never owned `child_id` and a shared tree is wired
+            # (e.g. a nested child addressing a closed or unknown sibling),
+            # refuse with the tree's `unknown_member` wording and reachable
+            # member list so nested agents and leaf agents speak one contract.
+            if self._tree is not None and self._pool.get(child_id) is None:
+                verdict = await self._tree.send(self._lineage, child_id, message)
+                if verdict.startswith("error:"):
+                    return ToolResult(
+                        success=False,
+                        error=verdict[len("error:"):],
+                        needsFollowup=True,
+                    )
             return ToolResult(
                 success=False,
                 error=outcome[len("error:"):],
@@ -994,8 +1006,14 @@ class OrchestrationExecutor:
         if self._registry is None or self._parent_record_id is None:
             return None
         view = await self._registry.find_child(self._parent_record_id, child_id)
-        if view is None or view.record.status == "closed":
+        if view is None:
             return None
+        if view.record.status == "closed":
+            return ToolResult(
+                success=False,
+                error=f"child_closed: {child_id!r} is closed; spawn a new child",
+                needsFollowup=True,
+            )
         if view.live:
             # It is running in a pool we cannot see (another executor sharing
             # the registry). Steering it is not ours to do; say so.

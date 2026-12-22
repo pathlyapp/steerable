@@ -247,10 +247,46 @@ const PRESENTERS: Record<string, Presenter> = {
     title: (args) => str(args, 'name') || '新建工作区',
   },
   worktree_list: { card: 'read', kind: 'read', title: () => '工作区列表' },
+  worktree_status: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => str(args, 'name') || '工作区状态',
+  },
+  worktree_merge: {
+    card: 'generic',
+    kind: 'edit',
+    title: (args) => str(args, 'name') || '合并工作区',
+  },
   worktree_remove: {
     card: 'generic',
     kind: 'delete',
     title: (args) => str(args, 'name') || '移除工作区',
+  },
+
+  lsp_diagnostics: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => pathTitle(args, 'LSP 诊断'),
+  },
+  lsp_definition: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => pathTitle(args, '跳转定义'),
+  },
+  lsp_references: {
+    card: 'search',
+    kind: 'search',
+    title: (args) => pathTitle(args, '查找引用'),
+  },
+  lsp_hover: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => pathTitle(args, '类型悬停'),
+  },
+  lsp_document_symbols: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => pathTitle(args, '文档符号'),
   },
 
   get_goal: { card: 'generic', kind: 'read', title: () => '当前目标' },
@@ -270,6 +306,26 @@ const PRESENTERS: Record<string, Presenter> = {
     card: 'generic',
     kind: 'other',
     title: (args) => clip(str(args, 'prompt'), 48) || '生成图像',
+  },
+  inspect_visual: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => pathTitle(args, '视觉检查'),
+  },
+  embed_text: {
+    card: 'generic',
+    kind: 'other',
+    title: (args) => clip(str(args, 'text'), 48) || '向量嵌入',
+  },
+  transcribe_audio: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => pathTitle(args, '音频转写'),
+  },
+  synthesize_speech: {
+    card: 'generic',
+    kind: 'other',
+    title: (args) => clip(str(args, 'text'), 48) || '语音合成',
   },
   ui_surface_render: {
     card: 'generic',

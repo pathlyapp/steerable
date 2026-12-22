@@ -1061,11 +1061,26 @@ export interface LlmConnection extends Omit<LlmSettings, 'systemPrompt' | 'execT
 export type CapabilityKind =
   | 'chat'
   | 'image_gen'
+  | 'vision'
   | 'helper'
   | 'tts'
   | 'asr'
   | 'video_gen'
   | 'embedding';
+
+export type VisionProtocol =
+  | 'auto'
+  | 'openai-vision'
+  | 'anthropic-vision'
+  | 'gemini-vision';
+
+export interface VisionCapabilityBinding {
+  enabled: boolean;
+  mode?: 'follow_chat' | 'custom';
+  connectionId?: string;
+  model?: string;
+  protocol?: VisionProtocol;
+}
 
 export type ImageGenProtocol =
   | 'auto'
@@ -1101,6 +1116,7 @@ export interface HelperCapabilityBinding {
 
 export interface LlmCapabilitiesConfig {
   imageGen?: ImageGenCapabilityBinding;
+  vision?: VisionCapabilityBinding;
   helper?: HelperCapabilityBinding;
   [extra: string]: unknown;
 }

@@ -287,6 +287,7 @@ describe('createCli', () => {
     const rows = JSON.parse(stdout.text()) as Array<{ id: string; status: string }>;
     expect(rows.map((row) => row.id)).toContain('node');
     expect(rows.map((row) => row.id)).toContain('sidecar_python');
+    expect(rows.map((row) => row.id)).toContain('lsp_servers');
     for (const row of rows) expect(['ok', 'warn', 'fail', 'skip']).toContain(row.status);
   });
 

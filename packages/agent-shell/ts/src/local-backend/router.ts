@@ -76,8 +76,8 @@ import {
 import { getBrand } from '../brand.js';
 import { recordInsightEvent, recordInsightTurn, recordInsightProfile } from '../insights/record.js';
 import { buildInsightsExportPayload, flushInsightsOutbox, uploadInsightsBundle } from '../insights/flush.js';
-import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, isLegacyFactorySystemPrompt, normalizeLlmSettingsDocument, resolveConnectionSettings, resolveImageGenBinding, resolveHelperBinding, type ImageGenProtocol } from '../storage/llm-settings.js';
-import { defaultCapabilityRegistry, executeGenerateImageTool, ImageGenService } from '../capabilities/index.js';
+import { sanitizeCompatOverrides, sanitizePresetsChoice, sanitizePreTurnRouting, sanitizeLlmProvider, sanitizeVendorId, sidecarWireProvider, listingBaseUrl, vendorModelsListUrl, usesOpenAiCompatExtras, withResolvedApiKey, resolveApiKey, resolveAntiHallucinationPolicy, factoryLlmSettingsDocument, isLegacyFactorySystemPrompt, normalizeLlmSettingsDocument, resolveConnectionSettings, resolveImageGenBinding, resolveVisionBinding, resolveHelperBinding, resolveEmbeddingBinding, resolveAsrBinding, resolveTtsBinding, type ImageGenProtocol, type VisionProtocol, type EmbeddingProtocol, type AsrProtocol, type TtsProtocol, type TtsOutputFormat } from '../storage/llm-settings.js';
+import { AsrService, defaultCapabilityRegistry, EmbeddingService, executeEmbedTextTool, executeGenerateImageTool, executeInspectVisualTool, executeSynthesizeSpeechTool, executeTranscribeAudioTool, ImageGenService, TtsService, VisionInspectService } from '../capabilities/index.js';
 import { ToolRouter } from '../tool-router.js';
 import { setDefaultExecTimeoutMs } from '../local-executor.js';
 import { ensureCodeScratchDir } from '../code-scratch.js';
@@ -695,7 +695,15 @@ export class LocalBackendRouter {
   private readonly taskService: TaskService | null;
   private readonly modelCatalogSync: ModelCatalogSyncService;
   private readonly imageGenService: ImageGenService;
+  private readonly visionInspectService: VisionInspectService;
+  private readonly embeddingService: EmbeddingService;
+  private readonly asrService: AsrService;
+  private readonly ttsService: TtsService;
   private imageGenConfigured = false;
+  private visionConfigured = false;
+  private embeddingConfigured = false;
+  private asrConfigured = false;
+  private ttsConfigured = false;
   private takeAskReplay: ((chatId: string) => ResolvedAsk | undefined) | null = null;
   private readonly activeTurnRuns = new Map<
     string,
@@ -711,6 +719,10 @@ export class LocalBackendRouter {
       taskService?: TaskService;
       modelCatalogSync?: ModelCatalogSyncService;
       imageGenService?: ImageGenService;
+      visionInspectService?: VisionInspectService;
+      embeddingService?: EmbeddingService;
+      asrService?: AsrService;
+      ttsService?: TtsService;
     },
   ) {
     this.defaultStore = options.store;
@@ -718,6 +730,10 @@ export class LocalBackendRouter {
     this.broadcast = options.broadcast ?? null;
     this.taskService = options.taskService ?? null;
     this.imageGenService = options.imageGenService ?? new ImageGenService();
+    this.visionInspectService = options.visionInspectService ?? new VisionInspectService();
+    this.embeddingService = options.embeddingService ?? new EmbeddingService();
+    this.asrService = options.asrService ?? new AsrService();
+    this.ttsService = options.ttsService ?? new TtsService();
     this.modelCatalogSync =
       options.modelCatalogSync ??
       new ModelCatalogSyncService({
@@ -760,6 +776,77 @@ export class LocalBackendRouter {
         });
       },
     });
+    (this.toolRouter as ToolRouter & {
+      setVisionHost?: (
+        host: {
+          isConfigured: () => boolean;
+          execute: (
+            args: Record<string, unknown>,
+            ctx: {
+              projectRoot: string | null;
+              additionalReadRoots?: readonly string[] | null;
+              signal?: AbortSignal;
+            },
+          ) => Promise<unknown>;
+        } | null,
+      ) => void;
+    }).setVisionHost?.({
+      isConfigured: () => this.visionConfigured,
+      execute: async (args, ctx) => {
+        const doc = await this.store.getLlmSettingsDocument?.();
+        return await executeInspectVisualTool(args, {
+          document: doc,
+          service: this.visionInspectService,
+          projectRoot: ctx.projectRoot,
+          additionalReadRoots: ctx.additionalReadRoots,
+          signal: ctx.signal,
+        });
+      },
+    });
+    (this.toolRouter as ToolRouter & {
+      setEmbeddingHost?: ToolRouter['setEmbeddingHost'];
+    }).setEmbeddingHost?.({
+      isConfigured: () => this.embeddingConfigured,
+      execute: async (args, ctx) => {
+        const doc = await this.store.getLlmSettingsDocument?.();
+        return await executeEmbedTextTool(args, {
+          document: doc,
+          service: this.embeddingService,
+          signal: ctx.signal,
+        });
+      },
+    });
+    (this.toolRouter as ToolRouter & {
+      setAsrHost?: ToolRouter['setAsrHost'];
+    }).setAsrHost?.({
+      isConfigured: () => this.asrConfigured,
+      execute: async (args, ctx) => {
+        const doc = await this.store.getLlmSettingsDocument?.();
+        return await executeTranscribeAudioTool(args, {
+          document: doc,
+          service: this.asrService,
+          projectRoot: ctx.projectRoot,
+          additionalReadRoots: ctx.additionalReadRoots,
+          signal: ctx.signal,
+        });
+      },
+    });
+    (this.toolRouter as ToolRouter & {
+      setTtsHost?: ToolRouter['setTtsHost'];
+    }).setTtsHost?.({
+      isConfigured: () => this.ttsConfigured,
+      execute: async (args, ctx) => {
+        const doc = await this.store.getLlmSettingsDocument?.();
+        return await executeSynthesizeSpeechTool(args, {
+          document: doc,
+          service: this.ttsService,
+          userDataDir: getUserDataDir(),
+          projectRoot: ctx.projectRoot,
+          chatId: ctx.chatId,
+          signal: ctx.signal,
+        });
+      },
+    });
     void this.syncImageGenFlag(options.store);
     const goals = (this.toolRouter as ToolRouter & {
       goals?: () => { onChange(listener: (chatId: string, goal: unknown) => void): () => void };
@@ -773,8 +860,16 @@ export class LocalBackendRouter {
     try {
       const doc = await store.getLlmSettingsDocument?.();
       this.imageGenConfigured = Boolean(resolveImageGenBinding(doc));
+      this.visionConfigured = Boolean(resolveVisionBinding(doc));
+      this.embeddingConfigured = Boolean(resolveEmbeddingBinding(doc));
+      this.asrConfigured = Boolean(resolveAsrBinding(doc));
+      this.ttsConfigured = Boolean(resolveTtsBinding(doc));
     } catch {
       this.imageGenConfigured = false;
+      this.visionConfigured = false;
+      this.embeddingConfigured = false;
+      this.asrConfigured = false;
+      this.ttsConfigured = false;
     }
   }
 
@@ -1757,6 +1852,78 @@ export class LocalBackendRouter {
       }
     }
 
+    // Subagent / chat-bound Git worktree inspection, merge-back & discard routes.
+    const worktreesListMatch = pathname.match(/^\/api\/v2\/chats\/([^/]+)\/worktrees$/);
+    if (worktreesListMatch && method === 'GET') {
+      const worktreeService = this.toolRouter.getWorktreeService?.() ?? null;
+      if (!worktreeService) {
+        return { status: 503, data: { detail: 'worktree service unavailable' } };
+      }
+      const chatId = decodeURIComponent(worktreesListMatch[1]);
+      const includeStatus = url.searchParams.get('status') === '1';
+      try {
+        const worktrees = await worktreeService.listWorktrees(chatId);
+        if (!includeStatus) {
+          return { status: 200, data: { worktrees } };
+        }
+        const detailed = await Promise.all(
+          worktrees.map((w) => worktreeService.inspectWorktree(chatId, w.name)),
+        );
+        return { status: 200, data: { worktrees: detailed } };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { status: 400, data: { detail: message } };
+      }
+    }
+
+    const worktreeItemMatch = pathname.match(/^\/api\/v2\/chats\/([^/]+)\/worktrees\/([^/]+)$/);
+    if (worktreeItemMatch && (method === 'GET' || method === 'DELETE')) {
+      const worktreeService = this.toolRouter.getWorktreeService?.() ?? null;
+      if (!worktreeService) {
+        return { status: 503, data: { detail: 'worktree service unavailable' } };
+      }
+      const chatId = decodeURIComponent(worktreeItemMatch[1]);
+      const wtName = decodeURIComponent(worktreeItemMatch[2]);
+      try {
+        if (method === 'GET') {
+          const worktree = await worktreeService.inspectWorktree(chatId, wtName);
+          return { status: 200, data: { worktree } };
+        }
+        const removed = await worktreeService.removeWorktree(chatId, wtName, {
+          deleteBranch: true,
+        });
+        return { status: 200, data: { success: true, ...removed } };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const status = message.includes('未找到') ? 404 : 400;
+        return { status, data: { detail: message } };
+      }
+    }
+
+    const worktreeMergeMatch = pathname.match(/^\/api\/v2\/chats\/([^/]+)\/worktrees\/([^/]+)\/merge$/);
+    if (worktreeMergeMatch && method === 'POST') {
+      const worktreeService = this.toolRouter.getWorktreeService?.() ?? null;
+      if (!worktreeService) {
+        return { status: 503, data: { detail: 'worktree service unavailable' } };
+      }
+      const chatId = decodeURIComponent(worktreeMergeMatch[1]);
+      const wtName = decodeURIComponent(worktreeMergeMatch[2]);
+      const body = this.toRecord(request.body);
+      try {
+        const result = await worktreeService.mergeWorktree(
+          chatId,
+          wtName,
+          typeof body.commitMessage === 'string' ? body.commitMessage : undefined,
+          { dryRun: body.dryRun === true },
+        );
+        return { status: 200, data: { success: true, ...result } };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const status = message.includes('未找到') ? 404 : 409;
+        return { status, data: { detail: message } };
+      }
+    }
+
     const projectContextMatch = pathname.match(/^\/api\/v2\/chats\/([^/]+)\/project-context$/);
     if (projectContextMatch && method === 'GET') {
       const chatId = projectContextMatch[1];
@@ -2311,6 +2478,146 @@ export class LocalBackendRouter {
         return {
           status: 500,
           data: { error: err instanceof Error ? err.message : String(err) },
+        };
+      }
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/skills/trust-policy') {
+      const {
+        publicKeyFingerprintFromDerHex,
+        resolveEffectiveSkillTrustPolicy,
+      } = await import('../security/skill-trust.js');
+      const { listInstalledSkillProvenance } = await import('./skill-install.js');
+      const policy = resolveEffectiveSkillTrustPolicy();
+      return {
+        status: 200,
+        data: {
+          requireSignature: policy.requireSignature,
+          trustedKeyFingerprints: policy.trustedPublicKeys.map((k) =>
+            publicKeyFingerprintFromDerHex(k),
+          ),
+          protectedNames: policy.protectedNames,
+          blockedDomains: policy.blockedDomains,
+          blockedIds: policy.blockedIds,
+          installedProvenance: listInstalledSkillProvenance?.() ?? [],
+        },
+      };
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/skills/verify') {
+      const payload = this.toRecord(request.body);
+      const fsMod = await import('node:fs');
+      const {
+        downloadRemoteSkillArchive,
+        extractAndVerifySkillArchive,
+        SkillTrustVerificationError,
+        verifySkillDirectory,
+      } = await import('../security/skill-trust.js');
+      const cleanup: string[] = [];
+      try {
+        const archiveUrl = typeof payload.archiveUrl === 'string' ? payload.archiveUrl.trim() : '';
+        const archivePath = typeof payload.archivePath === 'string' ? payload.archivePath.trim() : '';
+        const sourceDir = typeof payload.sourceDir === 'string' ? payload.sourceDir.trim() : '';
+        const expectedSha256 =
+          typeof payload.expectedSha256 === 'string' && payload.expectedSha256.trim()
+            ? payload.expectedSha256.trim()
+            : undefined;
+        const policy =
+          payload.policy && typeof payload.policy === 'object' && !Array.isArray(payload.policy)
+            ? (payload.policy as Record<string, unknown>)
+            : undefined;
+
+        let report;
+        if (archiveUrl) {
+          const dl = await downloadRemoteSkillArchive({
+            archiveUrl,
+            expectedSha256,
+            policy,
+          });
+          cleanup.push(dl.tempArchivePath);
+          const extracted = extractAndVerifySkillArchive({
+            archivePath: dl.tempArchivePath,
+            expectedSha256: dl.archiveSha256,
+            policy,
+            sourceUrlOverride: archiveUrl,
+          });
+          cleanup.push(extracted.extractDir);
+          report = extracted.report;
+        } else if (archivePath) {
+          const extracted = extractAndVerifySkillArchive({
+            archivePath,
+            expectedSha256,
+            policy,
+          });
+          cleanup.push(extracted.extractDir);
+          report = extracted.report;
+        } else if (sourceDir) {
+          report = verifySkillDirectory({ dir: sourceDir, policy });
+        } else {
+          return {
+            status: 400,
+            data: { error: 'One of sourceDir, archivePath, or archiveUrl is required' },
+          };
+        }
+        return {
+          status: 200,
+          data: { ok: true, report },
+        };
+      } catch (err) {
+        if (err instanceof SkillTrustVerificationError) {
+          return {
+            status: 422,
+            data: { ok: false, code: err.code, error: err.message },
+          };
+        }
+        return {
+          status: 400,
+          data: { ok: false, error: err instanceof Error ? err.message : String(err) },
+        };
+      } finally {
+        for (const p of cleanup) {
+          fsMod.rmSync(p, { recursive: true, force: true });
+        }
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/skills/install-verified') {
+      const payload = this.toRecord(request.body);
+      const { SkillTrustVerificationError } = await import('../security/skill-trust.js');
+      const { installVerifiedSkillBundle } = await import('./skill-install.js');
+      const { loadSkills } = await import('./skill-loader.js');
+      try {
+        const result = await installVerifiedSkillBundle({
+          sourceDir: typeof payload.sourceDir === 'string' ? payload.sourceDir.trim() || undefined : undefined,
+          archivePath: typeof payload.archivePath === 'string' ? payload.archivePath.trim() || undefined : undefined,
+          archiveUrl: typeof payload.archiveUrl === 'string' ? payload.archiveUrl.trim() || undefined : undefined,
+          expectedSha256:
+            typeof payload.expectedSha256 === 'string' ? payload.expectedSha256.trim() || undefined : undefined,
+          policy:
+            payload.policy && typeof payload.policy === 'object' && !Array.isArray(payload.policy)
+              ? (payload.policy as Record<string, unknown>)
+              : undefined,
+        });
+        await loadSkills({ reload: true, ignoreConditions: true }).catch(() => {});
+        return {
+          status: 200,
+          data: {
+            success: true,
+            name: result.name,
+            trustLevel: result.report.trustLevel,
+            provenance: result.provenance,
+          },
+        };
+      } catch (err) {
+        if (err instanceof SkillTrustVerificationError) {
+          return {
+            status: 422,
+            data: { success: false, code: err.code, error: err.message },
+          };
+        }
+        return {
+          status: 400,
+          data: { success: false, error: err instanceof Error ? err.message : String(err) },
         };
       }
     }
@@ -2973,14 +3280,22 @@ export class LocalBackendRouter {
       return { status: 200, data: status };
     }
 
-    // Phase 30: multi-capability model routing & image generation test endpoints.
+    // Phase 30: multi-capability model routing & image generation / vision test endpoints.
     if (method === 'GET' && pathname === '/api/v2/llm/capabilities') {
       const doc = normalizeLlmSettingsDocument(
         (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
       );
       this.imageGenConfigured = Boolean(resolveImageGenBinding(doc));
+      this.visionConfigured = Boolean(resolveVisionBinding(doc));
+      this.embeddingConfigured = Boolean(resolveEmbeddingBinding(doc));
+      this.asrConfigured = Boolean(resolveAsrBinding(doc));
+      this.ttsConfigured = Boolean(resolveTtsBinding(doc));
       const imageGenResolved = resolveImageGenBinding(doc);
+      const visionResolved = resolveVisionBinding(doc);
       const helperResolved = resolveHelperBinding(doc);
+      const embeddingResolved = resolveEmbeddingBinding(doc);
+      const asrResolved = resolveAsrBinding(doc);
+      const ttsResolved = resolveTtsBinding(doc);
       return {
         status: 200,
         data: {
@@ -2996,11 +3311,52 @@ export class LocalBackendRouter {
                   protocol: imageGenResolved.binding.protocol ?? 'auto',
                 }
               : null,
+            vision: visionResolved
+              ? {
+                  enabled: visionResolved.binding.enabled,
+                  mode: visionResolved.binding.mode ?? 'follow_chat',
+                  connectionId: visionResolved.connection.id,
+                  model: visionResolved.model,
+                  protocol: visionResolved.binding.protocol ?? 'auto',
+                }
+              : null,
             helper: {
               mode: helperResolved.binding.mode,
               connectionId: helperResolved.connection?.id ?? null,
               model: helperResolved.binding.model ?? helperResolved.connection?.model ?? null,
             },
+            embedding: embeddingResolved
+              ? {
+                  enabled: embeddingResolved.binding.enabled,
+                  connectionId: embeddingResolved.connection.id,
+                  model: embeddingResolved.binding.model,
+                  protocol: embeddingResolved.binding.protocol ?? 'auto',
+                  ...(embeddingResolved.binding.dimensions
+                    ? { dimensions: embeddingResolved.binding.dimensions }
+                    : {}),
+                }
+              : null,
+            asr: asrResolved
+              ? {
+                  enabled: asrResolved.binding.enabled,
+                  connectionId: asrResolved.connection.id,
+                  model: asrResolved.binding.model,
+                  protocol: asrResolved.binding.protocol ?? 'auto',
+                  ...(asrResolved.binding.language
+                    ? { language: asrResolved.binding.language }
+                    : {}),
+                }
+              : null,
+            tts: ttsResolved
+              ? {
+                  enabled: ttsResolved.binding.enabled,
+                  connectionId: ttsResolved.connection.id,
+                  model: ttsResolved.binding.model,
+                  protocol: ttsResolved.binding.protocol ?? 'auto',
+                  voice: ttsResolved.binding.voice ?? 'alloy',
+                  outputFormat: ttsResolved.binding.outputFormat ?? 'mp3',
+                }
+              : null,
           },
         },
       };
@@ -3017,23 +3373,51 @@ export class LocalBackendRouter {
       const connIds = new Set(current.connections.map((c) => c.id));
       const nextCaps: Record<string, unknown> = { ...(current.capabilities ?? {}) };
 
-      if ('imageGen' in payload) {
-        const raw = payload.imageGen;
+      for (const slotKey of ['imageGen', 'embedding', 'asr', 'tts'] as const) {
+        if (!(slotKey in payload)) continue;
+        const raw = payload[slotKey];
         if (raw === null) {
-          delete nextCaps.imageGen;
+          delete nextCaps[slotKey];
         } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
           const obj = raw as Record<string, unknown>;
           const cid = typeof obj.connectionId === 'string' ? obj.connectionId.trim() : '';
           const model = typeof obj.model === 'string' ? obj.model.trim() : '';
           if (!cid || !connIds.has(cid)) {
-            return { status: 400, data: { error: 'imageGen.connectionId must reference an existing provider' } };
+            return {
+              status: 400,
+              data: { error: `${slotKey}.connectionId must reference an existing provider` },
+            };
           }
           if (!model) {
-            return { status: 400, data: { error: 'imageGen.model is required' } };
+            return { status: 400, data: { error: `${slotKey}.model is required` } };
           }
-          nextCaps.imageGen = raw;
+          nextCaps[slotKey] = raw;
         } else {
-          return { status: 400, data: { error: 'imageGen must be an object or null' } };
+          return { status: 400, data: { error: `${slotKey} must be an object or null` } };
+        }
+      }
+
+      if ('vision' in payload) {
+        const raw = payload.vision;
+        if (raw === null) {
+          delete nextCaps.vision;
+        } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const obj = raw as Record<string, unknown>;
+          const mode =
+            obj.mode === 'custom' || obj.mode === 'follow_chat'
+              ? obj.mode
+              : typeof obj.connectionId === 'string' && obj.connectionId.trim()
+                ? 'custom'
+                : 'follow_chat';
+          if (mode === 'custom') {
+            const cid = typeof obj.connectionId === 'string' ? obj.connectionId.trim() : '';
+            if (!cid || !connIds.has(cid)) {
+              return { status: 400, data: { error: 'vision.connectionId must reference an existing provider' } };
+            }
+          }
+          nextCaps.vision = { ...obj, mode };
+        } else {
+          return { status: 400, data: { error: 'vision must be an object or null' } };
         }
       }
 
@@ -3062,6 +3446,10 @@ export class LocalBackendRouter {
         }),
       );
       this.imageGenConfigured = Boolean(resolveImageGenBinding(saved));
+      this.visionConfigured = Boolean(resolveVisionBinding(saved));
+      this.embeddingConfigured = Boolean(resolveEmbeddingBinding(saved));
+      this.asrConfigured = Boolean(resolveAsrBinding(saved));
+      this.ttsConfigured = Boolean(resolveTtsBinding(saved));
       return {
         status: 200,
         data: {
@@ -3069,6 +3457,116 @@ export class LocalBackendRouter {
           document: saved,
         },
       };
+    }
+
+    const extraCapTestMatch = pathname.match(
+      /^\/api\/v2\/llm\/capabilities\/(embedding|asr|tts)\/test$/,
+    );
+    if (method === 'POST' && extraCapTestMatch) {
+      const slot = extraCapTestMatch[1] as 'embedding' | 'asr' | 'tts';
+      const payload = this.toRecord(request.body);
+      const current = normalizeLlmSettingsDocument(
+        (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
+      );
+      const connectionId = typeof payload.connectionId === 'string' ? payload.connectionId.trim() : '';
+      const matchedConn = connectionId
+        ? current.connections.find((c) => c.id === connectionId)
+        : current.connections.find((c) => c.id === current.defaultConnectionId) ?? current.connections[0];
+      const model =
+        (typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : undefined) ??
+        matchedConn?.model ??
+        '';
+      if (!model) {
+        return { status: 400, data: { ok: false, error: 'model is required' } };
+      }
+      const provider = sanitizeLlmProvider(payload.provider ?? matchedConn?.provider ?? 'openai-compat');
+      const baseUrl =
+        (typeof payload.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : undefined) ??
+        matchedConn?.baseUrl;
+      const apiKey =
+        (typeof payload.apiKey === 'string' && payload.apiKey.trim() ? payload.apiKey.trim() : undefined) ??
+        matchedConn?.apiKey;
+      const connection = { provider, baseUrl, apiKey };
+
+      if (slot === 'embedding') {
+        const protocol =
+          typeof payload.protocol === 'string' ? (payload.protocol as EmbeddingProtocol) : 'auto';
+        const dimensions =
+          typeof payload.dimensions === 'number' && Number.isFinite(payload.dimensions) && payload.dimensions > 0
+            ? Math.floor(payload.dimensions)
+            : undefined;
+        const result = await this.embeddingService.testConnection({
+          connection,
+          model,
+          protocol,
+          dimensions,
+        });
+        return { status: 200, data: result };
+      }
+      if (slot === 'asr') {
+        const protocol =
+          typeof payload.protocol === 'string' ? (payload.protocol as AsrProtocol) : 'auto';
+        const language =
+          typeof payload.language === 'string' && payload.language.trim()
+            ? payload.language.trim()
+            : undefined;
+        const result = await this.asrService.testConnection({
+          connection,
+          model,
+          protocol,
+          language,
+        });
+        return { status: 200, data: result };
+      }
+      const protocol =
+        typeof payload.protocol === 'string' ? (payload.protocol as TtsProtocol) : 'auto';
+      const voice =
+        typeof payload.voice === 'string' && payload.voice.trim() ? payload.voice.trim() : undefined;
+      const outputFormat =
+        typeof payload.outputFormat === 'string'
+          ? (payload.outputFormat as TtsOutputFormat)
+          : undefined;
+      const result = await this.ttsService.testConnection({
+        connection,
+        model,
+        protocol,
+        voice,
+        outputFormat,
+      });
+      return { status: 200, data: result };
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/llm/capabilities/vision/test') {
+      const payload = this.toRecord(request.body);
+      const current = normalizeLlmSettingsDocument(
+        (await this.store.getLlmSettingsDocument?.()) ?? factoryLlmSettingsDocument(),
+      );
+      const connectionId = typeof payload.connectionId === 'string' ? payload.connectionId.trim() : '';
+      const matchedConn = connectionId
+        ? current.connections.find((c) => c.id === connectionId)
+        : current.connections.find((c) => c.id === current.defaultConnectionId) ?? current.connections[0];
+      const model =
+        (typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : undefined) ??
+        matchedConn?.model ??
+        '';
+      if (!model) {
+        return { status: 400, data: { ok: false, error: 'model is required' } };
+      }
+      const provider = sanitizeLlmProvider(payload.provider ?? matchedConn?.provider ?? 'openai-compat');
+      const baseUrl =
+        (typeof payload.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : undefined) ??
+        matchedConn?.baseUrl;
+      const apiKey =
+        (typeof payload.apiKey === 'string' && payload.apiKey.trim() ? payload.apiKey.trim() : undefined) ??
+        matchedConn?.apiKey;
+      const protocol =
+        typeof payload.protocol === 'string' ? (payload.protocol as VisionProtocol) : 'auto';
+      const result = await this.visionInspectService.testConnection({
+        connection: { provider, baseUrl, apiKey },
+        model,
+        protocol,
+      });
+      return { status: 200, data: result };
     }
 
     if (method === 'POST' && pathname === '/api/v2/llm/capabilities/image-gen/test') {

@@ -32,6 +32,7 @@ const sampleChangelog = `# Changelog
 
 - **runtime:** Forward OpenCode session identifiers.
 - **docs:** Add Chinese mobile QR funnel and Feishu lead worker.
+- **release:** Sync Chinese Steerable release notes to Watcha.
 
 ### Changed
 
@@ -55,6 +56,8 @@ test('cleanSteerableWatchaMarkdown strips marketing funnel and homepage link noi
   assert.ok(!cleaned.includes('Feishu lead'));
   assert.ok(!cleaned.includes('mobile QR funnel'));
   assert.ok(!cleaned.includes('homepage product marks'));
+  assert.ok(!cleaned.includes('Watcha'));
+  assert.ok(!cleaned.includes('Linux release checks'));
 });
 
 test('localizeSteerableWatchaNotes translates English framework bullets into Chinese via LLM', async (t) => {

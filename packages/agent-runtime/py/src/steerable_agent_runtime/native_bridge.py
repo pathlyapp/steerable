@@ -1020,6 +1020,12 @@ async def run_native(
         ctx.accumulated_completion_tokens = int(
             raw.get("accumulated_completion_tokens") or 0
         )
+        ctx.accumulated_cached_prompt_tokens = int(
+            raw.get("accumulated_cached_prompt_tokens") or 0
+        )
+        ctx.accumulated_cache_creation_tokens = int(
+            raw.get("accumulated_cache_creation_tokens") or 0
+        )
         ctx.reasoning_since_progress = int(
             raw.get("reasoning_since_progress") or 0
         )
@@ -1108,8 +1114,8 @@ async def run_native(
             if ctx is not None:
                 ctx.accumulated_prompt_tokens = int(raw.get("prompt_tokens") or 0)
                 ctx.accumulated_completion_tokens = int(raw.get("completion_tokens") or 0)
-                ctx.last_cached_prompt_tokens = int(raw.get("cached_prompt_tokens") or 0)
-                ctx.last_cache_creation_tokens = int(raw.get("cache_creation_tokens") or 0)
+                ctx.accumulated_cached_prompt_tokens = int(raw.get("cached_prompt_tokens") or 0)
+                ctx.accumulated_cache_creation_tokens = int(raw.get("cache_creation_tokens") or 0)
         except BaseException as exc:  # noqa: BLE001 — deliver to async consumer
             worker_error.append(exc)
             logger.exception("Rust CoreLoop worker failed")

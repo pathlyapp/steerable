@@ -116,10 +116,11 @@ case ":${PATH}:" in
     *:"$HOME/.local/bin":*) ;;
     *) export PATH="$HOME/.local/bin:$PATH" ;;
 esac
-# Local Clash often stalls pypi.org; GHA has no proxy and should keep PyPI.
+# Local Clash often stalls pypi.org, and Tsinghua TUNA returns 403 to uv's
+# User-Agent; Aliyun serves uv cleanly. GHA has no proxy and keeps PyPI.
 if [ -n "${HTTP_PROXY}${HTTPS_PROXY}${http_proxy}${https_proxy}" ]; then
-  export UV_DEFAULT_INDEX="https://pypi.tuna.tsinghua.edu.cn/simple"
-  export UV_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+  export UV_DEFAULT_INDEX="https://mirrors.aliyun.com/pypi/simple"
+  export UV_INDEX_URL="https://mirrors.aliyun.com/pypi/simple"
 fi
 EOF
 chmod +x /root/.local/bin/env
@@ -159,8 +160,8 @@ done
 """.strip()
 _UV_PIP_INSTALL = (
     f"{_REMOTE_SRC}/venv/bin/pip install --quiet "
-    "-i https://pypi.tuna.tsinghua.edu.cn/simple "
-    "--trusted-host pypi.tuna.tsinghua.edu.cn uv==0.9.5"
+    "-i https://mirrors.aliyun.com/pypi/simple "
+    "--trusted-host mirrors.aliyun.com uv==0.9.5"
 )
 _NO_PROXY_ENV = {
     "HTTP_PROXY": "",
@@ -379,6 +380,7 @@ def ensure_github_no_proxy(env: dict[str, str]) -> None:
         "raw.githubusercontent.com",
         "release-assets.githubusercontent.com",
         "codeload.github.com",
+        "mirrors.aliyun.com",
     )
     parts: list[str] = []
     seen: set[str] = set()
