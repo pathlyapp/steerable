@@ -491,11 +491,11 @@ describe('resolveAntiHallucinationPolicy & preTurnRouting', () => {
       defaultConnectionId: 'c1',
       connections: [{ id: 'c1', provider: 'openai-compat', model: 'deepseek-flash', enabled: true }],
       capabilities: {
-        tts: { enabled: true, connectionId: 'c1', voice: 'nova' },
-        embedding: { model: 'text-embedding-3-large' },
+        videoGen: { enabled: true, connectionId: 'c1', aspectRatio: '16:9' },
+        rerank: { model: 'bge-reranker-v2-m3' },
       },
     });
-    expect(doc.capabilities?.tts).toEqual({ enabled: true, connectionId: 'c1', voice: 'nova' });
-    expect(doc.capabilities?.embedding).toEqual({ model: 'text-embedding-3-large' });
+    expect(doc.capabilities?.videoGen).toEqual({ enabled: true, connectionId: 'c1', aspectRatio: '16:9' });
+    expect(doc.capabilities?.rerank).toEqual({ model: 'bge-reranker-v2-m3' });
   });
 });
