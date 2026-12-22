@@ -737,6 +737,91 @@ async function request<T>(input: LocalBackendRequestInput): Promise<T> {
     return { success: true } as T;
   }
 
+  if (method === 'GET' && cleanPath === '/api/v2/skills/trust-policy') {
+    return {
+      requireSignature: false,
+      trustedKeyFingerprints: [],
+      protectedNames: [],
+      blockedDomains: [],
+      blockedIds: [],
+      installedProvenance: [],
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/skills/verify') {
+    const body = (input.body ?? {}) as {
+      archivePath?: string;
+      archiveUrl?: string;
+      sourceDir?: string;
+      expectedSha256?: string;
+    };
+    const raw = body.archiveUrl || body.archivePath || body.sourceDir || 'demo-bundle';
+    const id =
+      raw
+        .split(/[\\/]/)
+        .filter(Boolean)
+        .pop()
+        ?.replace(/\.sskill\.tgz$/i, '')
+        .replace(/[^a-z0-9-]/gi, '-')
+        .toLowerCase() || 'demo-bundle';
+    return {
+      ok: true,
+      report: {
+        manifest: {
+          formatVersion: 1,
+          kind: 'skill',
+          id,
+          version: '1.0.0',
+          publisher: 'demo',
+          files: { 'SKILL.md': body.expectedSha256 || '0'.repeat(64) },
+        },
+        trustLevel: 'unsigned-digest-verified',
+        signerFingerprintSha256: null,
+        sourceDomain: null,
+        archiveSha256: body.expectedSha256 || '0'.repeat(64),
+        fileCount: 1,
+      },
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/skills/install-verified') {
+    const body = (input.body ?? {}) as {
+      archivePath?: string;
+      archiveUrl?: string;
+      sourceDir?: string;
+      expectedSha256?: string;
+    };
+    const raw = body.archiveUrl || body.archivePath || body.sourceDir || 'demo-bundle';
+    const name =
+      raw
+        .split(/[\\/]/)
+        .filter(Boolean)
+        .pop()
+        ?.replace(/\.sskill\.tgz$/i, '')
+        .replace(/[^a-z0-9-]/gi, '-')
+        .toLowerCase() || 'demo-bundle';
+    if (!state.skills.some((skill) => skill.name === name)) {
+      state.skills.push({ name, description: 'Verified skill bundle installed in browser demo.' });
+    }
+    return {
+      success: true,
+      name,
+      trustLevel: 'unsigned-digest-verified',
+      provenance: {
+        formatVersion: 1,
+        installedAt: new Date().toISOString(),
+        kind: 'skill',
+        id: name,
+        version: '1.0.0',
+        sourceDomain: null,
+        archiveSha256: body.expectedSha256 || '0'.repeat(64),
+        trustLevel: 'unsigned-digest-verified',
+        signerFingerprintSha256: null,
+        permissions: [],
+      },
+    } as T;
+  }
+
   // ---- Children / background tasks ----
   if (method === 'GET' && cleanPath === '/api/v2/children') {
     return { children: [] } as T;
@@ -874,11 +959,22 @@ async function request<T>(input: LocalBackendRequestInput): Promise<T> {
       descriptors: [
         { kind: 'chat', label: 'Chat (default)', description: '', supportsTest: false },
         { kind: 'image_gen', label: 'Image generation', description: '', supportsTest: true },
+        { kind: 'vision', label: 'Visual inspection', description: '', supportsTest: true },
         { kind: 'helper', label: 'Helper model', description: '', supportsTest: false },
+        { kind: 'embedding', label: 'Text embeddings', description: '', supportsTest: true },
+        { kind: 'asr', label: 'Speech recognition (ASR)', description: '', supportsTest: true },
+        { kind: 'tts', label: 'Speech synthesis (TTS)', description: '', supportsTest: true },
       ],
       defaultConnectionId: 'llmconn_demo',
       capabilities: {},
-      resolved: { imageGen: null, helper: { mode: 'follow_chat', connectionId: null, model: null } },
+      resolved: {
+        imageGen: null,
+        vision: null,
+        helper: { mode: 'follow_chat', connectionId: null, model: null },
+        embedding: null,
+        asr: null,
+        tts: null,
+      },
     } as T;
   }
 
@@ -892,6 +988,43 @@ async function request<T>(input: LocalBackendRequestInput): Promise<T> {
       mimeType: 'image/png',
       previewDataUrl:
         'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSIjMjU2M2ViIi8+PC9zdmc+',
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/llm/capabilities/vision/test') {
+    return {
+      ok: true,
+      protocol: 'openai-vision',
+      durationMs: 310,
+      summary: 'Detected 64x64 solid blue swatch with clear boundaries.',
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/llm/capabilities/embedding/test') {
+    return {
+      ok: true,
+      protocol: 'openai-embeddings',
+      durationMs: 180,
+      dimensions: 1536,
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/llm/capabilities/asr/test') {
+    return {
+      ok: true,
+      protocol: 'openai-audio-transcriptions',
+      durationMs: 260,
+      text: 'Test audio probe succeeded.',
+    } as T;
+  }
+
+  if (method === 'POST' && cleanPath === '/api/v2/llm/capabilities/tts/test') {
+    return {
+      ok: true,
+      protocol: 'openai-audio-speech',
+      durationMs: 290,
+      sizeBytes: 12_480,
+      mimeType: 'audio/mpeg',
     } as T;
   }
 

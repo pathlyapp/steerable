@@ -333,3 +333,64 @@ def test_filter_catalog_rows_by_capability_separates_chat_and_image_gen() -> Non
 
     img_ids = [r.id for r in filter_catalog_rows_by_capability(rows, "image_gen")]
     assert img_ids[0] == "gpt-image-1.5"
+
+
+def test_filter_catalog_rows_by_capability_prioritizes_vision_embedding_asr_tts() -> None:
+    from steerable_agent_runtime.gateway_catalog import (
+        GatewayModel,
+        filter_catalog_rows_by_capability,
+        merge_with_catalog,
+    )
+
+    def _entry(
+        model_id: str,
+        *,
+        in_mod: tuple[str, ...] = (),
+        out_mod: tuple[str, ...] = (),
+    ) -> GatewayModel:
+        return GatewayModel(
+            id=model_id,
+            name=model_id,
+            context_window=None,
+            max_output_tokens=None,
+            input_modalities=in_mod,
+            output_modalities=out_mod,
+            prompt_price_per_mtok=None,
+            completion_price_per_mtok=None,
+            supported_parameters=(),
+        )
+
+    rows = merge_with_catalog(
+        [
+            _entry("acme/custom-plain-text", in_mod=("text",), out_mod=("text",)),
+            _entry("acme/custom-vl-model"),
+            _entry("acme/verified-vision", in_mod=("text", "image"), out_mod=("text",)),
+            _entry("acme/private-embed-v9"),
+            _entry("acme/verified-embed", in_mod=("text",), out_mod=("embedding",)),
+            _entry("acme/text-embedding-3-large"),
+            _entry("acme/private-asr-v9"),
+            _entry("acme/verified-asr", in_mod=("audio",), out_mod=("text",)),
+            _entry("acme/private-tts-v9"),
+            _entry("acme/verified-tts", in_mod=("text",), out_mod=("audio",)),
+        ]
+    )
+
+    vision_ids = [r.id for r in filter_catalog_rows_by_capability(rows, "vision")]
+    assert vision_ids[0] == "acme/verified-vision"
+    assert vision_ids[1] == "acme/custom-vl-model"
+    assert "acme/custom-plain-text" in vision_ids
+
+    embed_ids = [r.id for r in filter_catalog_rows_by_capability(rows, "embedding")]
+    assert embed_ids[:2] == ["acme/verified-embed", "acme/text-embedding-3-large"]
+    assert embed_ids[2] == "acme/private-embed-v9"
+    assert "acme/custom-plain-text" in embed_ids
+
+    asr_ids = [r.id for r in filter_catalog_rows_by_capability(rows, "asr")]
+    assert asr_ids[0] == "acme/verified-asr"
+    assert asr_ids[1] == "acme/private-asr-v9"
+    assert "acme/custom-plain-text" in asr_ids
+
+    tts_ids = [r.id for r in filter_catalog_rows_by_capability(rows, "tts")]
+    assert tts_ids[0] == "acme/verified-tts"
+    assert tts_ids[1] == "acme/private-tts-v9"
+    assert "acme/custom-plain-text" in tts_ids

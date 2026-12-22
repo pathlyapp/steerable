@@ -14,6 +14,7 @@ import { LlmConnectionDetail } from './LlmConnectionDetail';
 import { LlmConnectionList, KEEP_AVAILABLE } from './LlmConnectionList';
 import { LlmProviderDirectory } from './LlmProviderDirectory';
 import {
+  capabilitySlotTitleKey,
   findClientCapabilityReferences,
   removeConnectionWithClientCleanup,
 } from './capability-slots';
@@ -154,6 +155,31 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, PanelProps>(f
                 connectionId: savedConn.id,
                 model: savedConn.model,
               };
+            } else if (returningCap === 'vision') {
+              nextCaps.vision = {
+                enabled: true,
+                mode: 'custom',
+                connectionId: savedConn.id,
+                model: savedConn.model,
+              };
+            } else if (returningCap === 'embedding') {
+              nextCaps.embedding = {
+                enabled: true,
+                connectionId: savedConn.id,
+                model: savedConn.model,
+              };
+            } else if (returningCap === 'asr') {
+              nextCaps.asr = {
+                enabled: true,
+                connectionId: savedConn.id,
+                model: savedConn.model,
+              };
+            } else if (returningCap === 'tts') {
+              nextCaps.tts = {
+                enabled: true,
+                connectionId: savedConn.id,
+                model: savedConn.model,
+              };
             }
             const nextDoc: LlmSettingsDocument = {
               ...doc,
@@ -182,13 +208,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, PanelProps>(f
                   );
                   if (refs.length > 0) {
                     const labels = refs
-                      .map((kind) =>
-                        kind === 'image_gen'
-                          ? t('Image generation')
-                          : kind === 'helper'
-                            ? t('Helper model')
-                            : kind,
-                      )
+                      .map((kind) => t(capabilitySlotTitleKey(kind)))
                       .join(', ');
                     if (
                       typeof window.confirm === 'function' &&
@@ -217,7 +237,7 @@ export const LlmSettingsPanel = forwardRef<LlmSettingsPanelHandle, PanelProps>(f
           vendors={vendors}
           onSelect={vendor => {
             const created = draftConnection(vendor);
-            if (returnToCapability === 'image_gen') {
+            if (returnToCapability && returnToCapability !== 'chat') {
               created.enabled = false;
             }
             setDraft(created);

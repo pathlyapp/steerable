@@ -1,21 +1,39 @@
 import { useEffect, useState } from 'react';
 import {
   LuChevronRight,
+  LuEye,
   LuImage,
+  LuLayers,
   LuMessageSquare,
+  LuMic,
   LuSparkles,
+  LuVolume2,
 } from 'react-icons/lu';
 import { t } from '@/i18n';
 import type {
+  AsrCapabilityBinding,
   CapabilityKind,
+  EmbeddingCapabilityBinding,
   HelperCapabilityBinding,
   ImageGenCapabilityBinding,
   LlmConnection,
   LlmSettingsDocument,
+  TtsCapabilityBinding,
+  VisionCapabilityBinding,
 } from '@/lib/local-api';
 import type { VendorOption } from './llm-vendors';
 import { ModelCatalogStatusCard } from './ModelCatalogStatusCard';
-import { CAPABILITY_SLOT_REGISTRY, connectionRoleLabels } from './capability-slots';
+import {
+  CAPABILITY_SLOT_REGISTRY,
+  capabilitySlotTitleKey,
+  connectionRoleLabels,
+} from './capability-slots';
+import {
+  AsrSlotEditor,
+  EmbeddingSlotEditor,
+  TtsSlotEditor,
+  VisionSlotEditor,
+} from './CapabilitySlotEditors';
 import { ImageGenSlotEditor } from './ImageGenSlotEditor';
 import { ProviderLogo } from './ProviderLogo';
 
@@ -51,10 +69,8 @@ function roleBadgeText(badge: { kind: CapabilityKind | 'unused'; isDefault?: boo
   if (badge.kind === 'chat') {
     return badge.isDefault ? `${t('Chat model')} · ${t('Default')}` : t('Chat model');
   }
-  if (badge.kind === 'image_gen') return t('Image generation');
-  if (badge.kind === 'helper') return t('Helper model');
   if (badge.kind === 'unused') return t('Unused');
-  return badge.kind;
+  return t(capabilitySlotTitleKey(badge.kind));
 }
 
 function ChatDefaults({
@@ -147,8 +163,12 @@ export function LlmConnectionList({
     if (initialExpandedSlot) return initialExpandedSlot;
     if (typeof window !== 'undefined') {
       if (window.location.hash === '#capability-image-gen') return 'image_gen';
+      if (window.location.hash === '#capability-vision') return 'vision';
       if (window.location.hash === '#capability-chat') return 'chat';
       if (window.location.hash === '#capability-helper') return 'helper';
+      if (window.location.hash === '#capability-embedding') return 'embedding';
+      if (window.location.hash === '#capability-asr') return 'asr';
+      if (window.location.hash === '#capability-tts') return 'tts';
     }
     return null;
   });
@@ -194,17 +214,41 @@ export function LlmConnectionList({
     ? doc.connections.find((c) => c.id === imageGenBinding.connectionId)
     : undefined;
 
+  const visionBinding = doc.capabilities?.vision;
+  const visionConn =
+    visionBinding && (visionBinding.mode ?? 'follow_chat') === 'custom' && visionBinding.connectionId
+      ? doc.connections.find((c) => c.id === visionBinding.connectionId)
+      : undefined;
+
+  const embeddingBinding = doc.capabilities?.embedding;
+  const embeddingConn = embeddingBinding
+    ? doc.connections.find((c) => c.id === embeddingBinding.connectionId)
+    : undefined;
+
+  const asrBinding = doc.capabilities?.asr;
+  const asrConn = asrBinding
+    ? doc.connections.find((c) => c.id === asrBinding.connectionId)
+    : undefined;
+
+  const ttsBinding = doc.capabilities?.tts;
+  const ttsConn = ttsBinding
+    ? doc.connections.find((c) => c.id === ttsBinding.connectionId)
+    : undefined;
+
   const helperConn =
     currentHelper.mode === 'custom' && currentHelper.connectionId
       ? doc.connections.find((c) => c.id === currentHelper.connectionId)
       : undefined;
 
-  const saveImageGenBinding = async (nextBinding: ImageGenCapabilityBinding | undefined) => {
+  const saveCapabilityKey = async <K extends keyof NonNullable<LlmSettingsDocument['capabilities']>>(
+    key: K,
+    nextBinding: NonNullable<LlmSettingsDocument['capabilities']>[K] | undefined,
+  ) => {
     const nextCaps = { ...(doc.capabilities ?? {}) };
     if (nextBinding) {
-      nextCaps.imageGen = nextBinding;
+      nextCaps[key] = nextBinding;
     } else {
-      delete nextCaps.imageGen;
+      delete nextCaps[key];
     }
     await onSave({
       ...doc,
@@ -212,6 +256,17 @@ export function LlmConnectionList({
     });
     setExpandedSlot(null);
   };
+
+  const saveImageGenBinding = (nextBinding: ImageGenCapabilityBinding | undefined) =>
+    saveCapabilityKey('imageGen', nextBinding);
+  const saveVisionBinding = (nextBinding: VisionCapabilityBinding | undefined) =>
+    saveCapabilityKey('vision', nextBinding);
+  const saveEmbeddingBinding = (nextBinding: EmbeddingCapabilityBinding | undefined) =>
+    saveCapabilityKey('embedding', nextBinding);
+  const saveAsrBinding = (nextBinding: AsrCapabilityBinding | undefined) =>
+    saveCapabilityKey('asr', nextBinding);
+  const saveTtsBinding = (nextBinding: TtsCapabilityBinding | undefined) =>
+    saveCapabilityKey('tts', nextBinding);
 
   const saveHelperBinding = async () => {
     const nextCaps = { ...(doc.capabilities ?? {}) };
@@ -621,6 +676,289 @@ export function LlmConnectionList({
                         </button>
                       </div>
                     </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (slot.kind === 'vision') {
+              const isCustom = (visionBinding?.mode ?? 'follow_chat') === 'custom';
+              const summaryText = !visionBinding
+                ? t('Not configured')
+                : isCustom && visionConn
+                  ? [
+                      vendorName(visionConn, vendors),
+                      visionBinding.model || visionConn.model,
+                      !visionBinding.enabled ? t('Off') : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : [t('Follow chat model'), !visionBinding.enabled ? t('Off') : null]
+                      .filter(Boolean)
+                      .join(' · ');
+
+              return (
+                <div
+                  key={slot.kind}
+                  id="capability-vision"
+                  data-testid="llm-cap-slot-vision"
+                  className="rounded-agent-md border border-agent-border bg-agent-canvas p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-agent-foreground">
+                        <LuEye className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+                        <span>{t(slot.titleKey)}</span>
+                      </div>
+                      <p
+                        className={`mt-0.5 truncate text-[0.6875rem] ${
+                          visionBinding ? 'text-agent-foreground' : 'text-agent-muted-foreground'
+                        }`}
+                      >
+                        {summaryText}
+                      </p>
+                      <p className="mt-0.5 text-[0.6875rem] text-agent-muted-foreground">
+                        {t(slot.subtitleKey)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="llm-cap-vision-toggle"
+                      onClick={() => toggleSlot('vision')}
+                      className="h-7 shrink-0 rounded-agent-md border border-agent-border px-2 text-xs text-agent-foreground hover:bg-agent-muted"
+                    >
+                      {isOpen ? t('Close') : visionBinding ? t('Change') : t('Configure')}
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <VisionSlotEditor
+                      connections={doc.connections}
+                      defaultConnectionId={doc.defaultConnectionId}
+                      vendors={vendors}
+                      binding={visionBinding}
+                      saving={saving}
+                      onSave={saveVisionBinding}
+                      onCancel={() => setExpandedSlot(null)}
+                      onAddNewProvider={() => {
+                        if (onAddProviderForCapability) {
+                          onAddProviderForCapability('vision');
+                        } else {
+                          onNavigate('catalog');
+                        }
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            }
+
+            if (slot.kind === 'embedding') {
+              const summaryText =
+                embeddingBinding && embeddingConn
+                  ? [
+                      vendorName(embeddingConn, vendors),
+                      embeddingBinding.model,
+                      embeddingBinding.dimensions ? `${embeddingBinding.dimensions}d` : null,
+                      !embeddingBinding.enabled ? t('Off') : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : t('Not configured');
+
+              return (
+                <div
+                  key={slot.kind}
+                  id="capability-embedding"
+                  data-testid="llm-cap-slot-embedding"
+                  className="rounded-agent-md border border-agent-border bg-agent-canvas p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-agent-foreground">
+                        <LuLayers className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+                        <span>{t(slot.titleKey)}</span>
+                      </div>
+                      <p
+                        className={`mt-0.5 truncate text-[0.6875rem] ${
+                          embeddingBinding && embeddingConn
+                            ? 'text-agent-foreground'
+                            : 'text-agent-muted-foreground'
+                        }`}
+                      >
+                        {summaryText}
+                      </p>
+                      <p className="mt-0.5 text-[0.6875rem] text-agent-muted-foreground">
+                        {t(slot.subtitleKey)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="llm-cap-embedding-toggle"
+                      onClick={() => toggleSlot('embedding')}
+                      className="h-7 shrink-0 rounded-agent-md border border-agent-border px-2 text-xs text-agent-foreground hover:bg-agent-muted"
+                    >
+                      {isOpen ? t('Close') : embeddingBinding ? t('Change') : t('Configure')}
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <EmbeddingSlotEditor
+                      connections={doc.connections}
+                      vendors={vendors}
+                      binding={embeddingBinding}
+                      saving={saving}
+                      onSave={saveEmbeddingBinding}
+                      onCancel={() => setExpandedSlot(null)}
+                      onAddNewProvider={() => {
+                        if (onAddProviderForCapability) {
+                          onAddProviderForCapability('embedding');
+                        } else {
+                          onNavigate('catalog');
+                        }
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            }
+
+            if (slot.kind === 'asr') {
+              const summaryText =
+                asrBinding && asrConn
+                  ? [
+                      vendorName(asrConn, vendors),
+                      asrBinding.model,
+                      asrBinding.language ? asrBinding.language : null,
+                      !asrBinding.enabled ? t('Off') : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : t('Not configured');
+
+              return (
+                <div
+                  key={slot.kind}
+                  id="capability-asr"
+                  data-testid="llm-cap-slot-asr"
+                  className="rounded-agent-md border border-agent-border bg-agent-canvas p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-agent-foreground">
+                        <LuMic className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+                        <span>{t(slot.titleKey)}</span>
+                      </div>
+                      <p
+                        className={`mt-0.5 truncate text-[0.6875rem] ${
+                          asrBinding && asrConn
+                            ? 'text-agent-foreground'
+                            : 'text-agent-muted-foreground'
+                        }`}
+                      >
+                        {summaryText}
+                      </p>
+                      <p className="mt-0.5 text-[0.6875rem] text-agent-muted-foreground">
+                        {t(slot.subtitleKey)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="llm-cap-asr-toggle"
+                      onClick={() => toggleSlot('asr')}
+                      className="h-7 shrink-0 rounded-agent-md border border-agent-border px-2 text-xs text-agent-foreground hover:bg-agent-muted"
+                    >
+                      {isOpen ? t('Close') : asrBinding ? t('Change') : t('Configure')}
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <AsrSlotEditor
+                      connections={doc.connections}
+                      vendors={vendors}
+                      binding={asrBinding}
+                      saving={saving}
+                      onSave={saveAsrBinding}
+                      onCancel={() => setExpandedSlot(null)}
+                      onAddNewProvider={() => {
+                        if (onAddProviderForCapability) {
+                          onAddProviderForCapability('asr');
+                        } else {
+                          onNavigate('catalog');
+                        }
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            }
+
+            if (slot.kind === 'tts') {
+              const summaryText =
+                ttsBinding && ttsConn
+                  ? [
+                      vendorName(ttsConn, vendors),
+                      ttsBinding.model,
+                      ttsBinding.voice ? ttsBinding.voice : null,
+                      ttsBinding.outputFormat ? ttsBinding.outputFormat.toUpperCase() : null,
+                      !ttsBinding.enabled ? t('Off') : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : t('Not configured');
+
+              return (
+                <div
+                  key={slot.kind}
+                  id="capability-tts"
+                  data-testid="llm-cap-slot-tts"
+                  className="rounded-agent-md border border-agent-border bg-agent-canvas p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-agent-foreground">
+                        <LuVolume2 className="h-3.5 w-3.5 shrink-0 text-agent-muted-foreground" />
+                        <span>{t(slot.titleKey)}</span>
+                      </div>
+                      <p
+                        className={`mt-0.5 truncate text-[0.6875rem] ${
+                          ttsBinding && ttsConn
+                            ? 'text-agent-foreground'
+                            : 'text-agent-muted-foreground'
+                        }`}
+                      >
+                        {summaryText}
+                      </p>
+                      <p className="mt-0.5 text-[0.6875rem] text-agent-muted-foreground">
+                        {t(slot.subtitleKey)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="llm-cap-tts-toggle"
+                      onClick={() => toggleSlot('tts')}
+                      className="h-7 shrink-0 rounded-agent-md border border-agent-border px-2 text-xs text-agent-foreground hover:bg-agent-muted"
+                    >
+                      {isOpen ? t('Close') : ttsBinding ? t('Change') : t('Configure')}
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <TtsSlotEditor
+                      connections={doc.connections}
+                      vendors={vendors}
+                      binding={ttsBinding}
+                      saving={saving}
+                      onSave={saveTtsBinding}
+                      onCancel={() => setExpandedSlot(null)}
+                      onAddNewProvider={() => {
+                        if (onAddProviderForCapability) {
+                          onAddProviderForCapability('tts');
+                        } else {
+                          onNavigate('catalog');
+                        }
+                      }}
+                    />
                   )}
                 </div>
               );
