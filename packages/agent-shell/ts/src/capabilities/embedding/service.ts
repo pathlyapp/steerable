@@ -55,6 +55,15 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
   return denom === 0 ? 0 : dot / denom;
 }
 
+function tryParseEndpointUrl(rawUrl?: string): URL | null {
+  if (!rawUrl) return null;
+  try {
+    return new URL(rawUrl);
+  } catch {
+    return null;
+  }
+}
+
 export function resolveEmbeddingProtocol(
   connection: Pick<LlmConnection, 'provider' | 'baseUrl'>,
   _model: string,
@@ -63,11 +72,12 @@ export function resolveEmbeddingProtocol(
   if (requested && requested !== 'auto') {
     return requested;
   }
-  const lowerUrl = (connection.baseUrl ?? '').toLowerCase();
-  if (connection.provider === 'google' || lowerUrl.includes('generativelanguage.googleapis.com')) {
+  const parsed = tryParseEndpointUrl(connection.baseUrl);
+  const host = parsed?.hostname.toLowerCase() ?? '';
+  if (connection.provider === 'google' || host === 'generativelanguage.googleapis.com') {
     return 'gemini-embeddings';
   }
-  if (connection.provider === 'ollama' || lowerUrl.includes(':11434')) {
+  if (connection.provider === 'ollama' || parsed?.port === '11434') {
     return 'ollama-embeddings';
   }
   return 'openai-embeddings';

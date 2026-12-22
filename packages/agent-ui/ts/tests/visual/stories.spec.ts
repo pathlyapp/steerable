@@ -58,9 +58,12 @@ test.describe('@steerable/agent-ui visual regression', () => {
     test(story.id, async ({ page }) => {
       const url = `${BASE}/iframe.html?id=${story.id}&viewMode=story`;
       await page.goto(url, { waitUntil: 'load' });
+      // Wait until Storybook finishes preparing the story (`body.sb-show-main`)
+      // and React mounts at least one child inside `#storybook-root`.
+      await page.waitForSelector('body.sb-show-main #storybook-root > *', {
+        state: 'attached',
+      });
       await page.evaluate(() => document.fonts?.ready);
-      // Storybook injects #storybook-root once the renderer mounts.
-      await page.waitForSelector('#storybook-root', { state: 'attached' });
 
       await expect(page).toHaveScreenshot(`${story.id}.png`, {
         fullPage: false,

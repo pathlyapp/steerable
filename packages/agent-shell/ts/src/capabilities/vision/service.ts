@@ -47,6 +47,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function parseEndpointHostname(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export function resolveVisionProtocol(
   connection: Pick<LlmConnection, 'provider' | 'baseUrl'>,
   _model: string,
@@ -55,11 +64,15 @@ export function resolveVisionProtocol(
   if (requested && requested !== 'auto') {
     return requested;
   }
-  const lowerUrl = (connection.baseUrl ?? '').toLowerCase();
-  if (connection.provider === 'anthropic' || lowerUrl.includes('api.anthropic.com')) {
+  const host = parseEndpointHostname(connection.baseUrl);
+  if (
+    connection.provider === 'anthropic' ||
+    host === 'api.anthropic.com' ||
+    host.endsWith('.anthropic.com')
+  ) {
     return 'anthropic-vision';
   }
-  if (connection.provider === 'google' || lowerUrl.includes('generativelanguage.googleapis.com')) {
+  if (connection.provider === 'google' || host === 'generativelanguage.googleapis.com') {
     return 'gemini-vision';
   }
   return 'openai-vision';
@@ -270,14 +283,34 @@ const VISION_ADAPTERS: Record<ResolvedVisionProtocol, VisionProtocolAdapter> = {
   'gemini-vision': geminiVisionAdapter,
 };
 
+function extractMarkdownCodeFenceBody(trimmed: string): string {
+  const openIdx = trimmed.indexOf('```');
+  if (openIdx < 0) return trimmed;
+  const afterTicks = openIdx + 3;
+  const closeIdx = trimmed.indexOf('```', afterTicks);
+  if (closeIdx < 0) return trimmed;
+  const inner = trimmed.slice(afterTicks, closeIdx);
+  const newlineIdx = inner.indexOf('\n');
+  if (newlineIdx >= 0) {
+    const tag = inner.slice(0, newlineIdx).trim().toLowerCase();
+    if (tag === '' || tag === 'json') {
+      return inner.slice(newlineIdx + 1).trim();
+    }
+  }
+  const trimmedInner = inner.trim();
+  if (trimmedInner.toLowerCase().startsWith('json') && /^json[\s{]/i.test(trimmedInner)) {
+    return trimmedInner.slice(4).trim();
+  }
+  return trimmedInner;
+}
+
 export function parseVisionVerdictJson(rawText: string): {
   status: 'verified' | 'warnings' | 'failed';
   summary: string;
   issues: VisionInspectionIssue[];
 } {
   const trimmed = rawText.trim();
-  const fencedMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
+  const candidate = extractMarkdownCodeFenceBody(trimmed);
   const firstBrace = candidate.indexOf('{');
   const lastBrace = candidate.lastIndexOf('}');
   const jsonSlice =

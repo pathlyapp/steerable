@@ -274,8 +274,14 @@ export function resolveTranslationLlmConfigs({ cwd = process.cwd(), env = proces
     const endpoint = baseUrl.endsWith('/chat/completions')
       ? baseUrl
       : `${baseUrl}/chat/completions`;
+    let endpointHost = '';
+    try {
+      endpointHost = new URL(endpoint).hostname.toLowerCase();
+    } catch {
+      endpointHost = '';
+    }
     let model = rawModel || defaultModel;
-    if (baseUrl.includes('deepseek.com')) {
+    if (endpointHost === 'deepseek.com' || endpointHost.endsWith('.deepseek.com')) {
       if (!rawModel || model === 'deepseek-chat') {
         model = 'deepseek-flash';
       }
