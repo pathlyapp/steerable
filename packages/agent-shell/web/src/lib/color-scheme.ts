@@ -38,6 +38,16 @@ export function prefersDark(scheme: ColorScheme): boolean {
   return systemPrefersDark();
 }
 
+/** 当前文档是否处于深色外观（以 `<html class="dark">` 为准，未挂载到 DOM 时回退偏好）。 */
+export function isDarkDocument(): boolean {
+  if (typeof document !== 'undefined') {
+    if (document.documentElement.classList.contains('dark')) return true;
+    if (document.documentElement.style.colorScheme === 'light') return false;
+    if (document.documentElement.style.colorScheme === 'dark') return true;
+  }
+  return prefersDark(readColorScheme());
+}
+
 export function applyColorScheme(scheme: ColorScheme): void {
   if (typeof document === 'undefined') return;
   const dark = prefersDark(scheme);
@@ -80,4 +90,37 @@ export function useColorScheme(): ColorScheme {
     };
   }, []);
   return scheme;
+}
+
+/** 订阅当前文档是否处于深色模式（覆盖手动切换、跨标签同步与跟随系统深浅色变化）。 */
+export function useDarkMode(): boolean {
+  const [dark, setDark] = useState(isDarkDocument);
+  useEffect(() => {
+    const sync = () => setDark(isDarkDocument());
+    sync();
+
+    const observer =
+      typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
+        ? new MutationObserver(sync)
+        : null;
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style'],
+    });
+
+    const media =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+    media?.addEventListener?.('change', sync);
+    window.addEventListener(COLOR_SCHEME_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      observer?.disconnect();
+      media?.removeEventListener?.('change', sync);
+      window.removeEventListener(COLOR_SCHEME_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  return dark;
 }

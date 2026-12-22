@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LOCAL_ASSISTANT_AGENT_ID, pickDefaultAgentId } from './brand';
 
 describe('pickDefaultAgentId', () => {
@@ -18,5 +18,28 @@ describe('pickDefaultAgentId', () => {
 
   it('falls back to the first visible agent when the build default is absent', () => {
     expect(pickDefaultAgentId([{ id: 'writer' }, { id: 'reader' }])).toBe('writer');
+  });
+});
+
+describe('brand dark-mode logo resolution', () => {
+  it('provides a dedicated dark wordmark for the neutral shell by default', async () => {
+    vi.resetModules();
+    const brand = await import('./brand');
+    const light = brand.getBrandLogoUrl(false);
+    const dark = brand.getBrandLogoUrl(true);
+    expect(light).not.toBe(dark);
+    expect(dark).toBe(brand.getBrandLogoDarkUrl());
+  });
+
+  it('reuses a product logo in dark mode unless a dark logo is registered', async () => {
+    vi.resetModules();
+    const brand = await import('./brand');
+    brand.setBrandLogoUrl('product://logo.png');
+    expect(brand.getBrandLogoUrl(false)).toBe('product://logo.png');
+    expect(brand.getBrandLogoUrl(true)).toBe('product://logo.png');
+
+    brand.setBrandLogoDarkUrl('product://logo-dark.png');
+    expect(brand.getBrandLogoUrl(true)).toBe('product://logo-dark.png');
+    expect(brand.getBrandLockupUrl(true)).toBe('product://logo-dark.png');
   });
 });

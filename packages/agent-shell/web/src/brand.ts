@@ -8,6 +8,7 @@
  */
 import shellMarkUrl from '@/assets/logo-steerable-mark.png';
 import shellWordmarkUrl from '@/assets/logo-steerable-wordmark.png';
+import shellWordmarkDarkUrl from '@/assets/logo-steerable-wordmark-dark.png';
 
 /** 当前构建的 flavor（开放字符串，0.3g 起不再是二值联合）。 */
 export const APP_FLAVOR: string = import.meta.env.VITE_APP_FLAVOR ?? 'generic';
@@ -43,8 +44,14 @@ let brandMarkUrl: string = shellMarkUrl;
 /** shell 默认横版字标，用于空对话首屏。包品牌 logo 由包 web 模块注册覆盖。 */
 let brandLogoUrl: string = shellWordmarkUrl;
 
+/** 产品显式注册的深色模式首页字标；未注册时 shell 默认使用深色横版字标，产品覆盖主 logo 后默认复用主 logo。 */
+let brandLogoDarkUrl: string | null = null;
+
 /** 侧栏锁头。未单独注册时与方形标相同。 */
 let brandLockupUrl: string | null = null;
+
+/** 侧栏深色锁头。未单独注册时跟随侧栏锁头或方形标。 */
+let brandLockupDarkUrl: string | null = null;
 
 /** 无标题侧栏 logo 的高度。未设置时用 BrandLockup 的默认 h-6。 */
 let brandLockupHeight: string | null = null;
@@ -69,6 +76,18 @@ export function setBrandLogoUrl(url: string): void {
 }
 
 /**
+ * 注册深色模式下的产品首页字标。未注册时，中性 shell 自动使用浅色字深色版字标，
+ * 已调用 setBrandLogoUrl 的产品则默认复用其主 logo。
+ * 重复注册不同地址抛错。
+ */
+export function setBrandLogoDarkUrl(url: string): void {
+  if (brandLogoDarkUrl !== null && brandLogoDarkUrl !== url) {
+    throw new Error('[brand] dark logo already set');
+  }
+  brandLogoDarkUrl = url;
+}
+
+/**
  * 侧栏单独用另一张 logo。首页字标仍是 setBrandLogoUrl 注册的那张。
  * 重复注册不同地址抛错。
  */
@@ -79,8 +98,27 @@ export function setBrandLockupUrl(url: string): void {
   brandLockupUrl = url;
 }
 
-/** 侧栏锁头图。没有单独注册时与方形标相同。 */
-export function getBrandLockupUrl(): string {
+/**
+ * 注册深色模式下的侧栏锁头图。重复注册不同地址抛错。
+ */
+export function setBrandLockupDarkUrl(url: string): void {
+  if (brandLockupDarkUrl !== null && brandLockupDarkUrl !== url) {
+    throw new Error('[brand] dark lockup already set');
+  }
+  brandLockupDarkUrl = url;
+}
+
+/** 深色模式侧栏锁头图。未单独注册时跟随侧栏锁头或深色主 logo / 方形标。 */
+export function getBrandLockupDarkUrl(): string {
+  if (brandLockupDarkUrl !== null) return brandLockupDarkUrl;
+  if (brandLockupUrl !== null) return brandLockupUrl;
+  if (brandLogoDarkUrl !== null) return brandLogoDarkUrl;
+  return brandMarkUrl;
+}
+
+/** 侧栏锁头图。没有单独注册时与方形标相同；传 `dark = true` 时返回深色变体。 */
+export function getBrandLockupUrl(dark = false): string {
+  if (dark) return getBrandLockupDarkUrl();
   return brandLockupUrl ?? brandMarkUrl;
 }
 
@@ -164,9 +202,15 @@ export function getBrandFramework(): BrandFrameworkCredit | null {
   return brandFramework;
 }
 
-/** 当前产品品牌字标（bootstrap 之后读取——包的注册已完成）。 */
-export function getBrandLogoUrl(): string {
-  return brandLogoUrl;
+/** 深色模式下的当前产品品牌字标。 */
+export function getBrandLogoDarkUrl(): string {
+  if (brandLogoDarkUrl !== null) return brandLogoDarkUrl;
+  return brandLogoUrl === shellWordmarkUrl ? shellWordmarkDarkUrl : brandLogoUrl;
+}
+
+/** 当前产品品牌字标（bootstrap 之后读取——包的注册已完成）；传 `dark = true` 时返回深色变体。 */
+export function getBrandLogoUrl(dark = false): string {
+  return dark ? getBrandLogoDarkUrl() : brandLogoUrl;
 }
 
 /** 当前产品方形标。shell 默认是彩色 S；包覆盖后与字标相同。 */
