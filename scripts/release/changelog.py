@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -341,7 +342,8 @@ def resolve_llm_config(repo_root: Path) -> tuple[str, str, str] | None:
     if not base_url.endswith("/v1") and not base_url.endswith("/chat/completions"):
         base_url = f"{base_url}/v1"
     model = get_var("CHANGELOG_LLM_MODEL") or default_model
-    if "api.deepseek.com" in base_url and model == "deepseek-chat":
+    parsed_host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+    if parsed_host == "api.deepseek.com" and model == "deepseek-chat":
         model = "deepseek-flash"
     return api_key, base_url, model
 

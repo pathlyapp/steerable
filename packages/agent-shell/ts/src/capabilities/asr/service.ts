@@ -94,6 +94,15 @@ export function makeSilentWavBuffer(sampleRate = 8000, durationMs = 100): Buffer
   return buf;
 }
 
+function parseEndpointHostname(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export function resolveAsrProtocol(
   connection: Pick<LlmConnection, 'provider' | 'baseUrl'>,
   _model: string,
@@ -102,8 +111,8 @@ export function resolveAsrProtocol(
   if (requested && requested !== 'auto') {
     return requested;
   }
-  const lowerUrl = (connection.baseUrl ?? '').toLowerCase();
-  if (connection.provider === 'google' || lowerUrl.includes('generativelanguage.googleapis.com')) {
+  const host = parseEndpointHostname(connection.baseUrl);
+  if (connection.provider === 'google' || host === 'generativelanguage.googleapis.com') {
     return 'gemini-audio';
   }
   return 'openai-audio-transcriptions';

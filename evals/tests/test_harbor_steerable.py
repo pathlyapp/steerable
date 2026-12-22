@@ -157,15 +157,20 @@ def test_linux_cpython_tarball_rejects_tiny_cache(tmp_path, monkeypatch) -> None
 
 
 def test_uv_seed_installs_from_mirror_without_github() -> None:
-    assert "mirrors.aliyun.com" in _UV_PIP_INSTALL
+    from urllib.parse import urlparse
+    import re as _re
+
+    pip_urls = [urlparse(u) for u in _re.findall(r"https?://[^\s\"']+", _UV_PIP_INSTALL)]
+    assert any(u.hostname == "mirrors.aliyun.com" and u.path == "/pypi/simple" for u in pip_urls)
     assert "uv==0.9.5" in _UV_PIP_INSTALL
-    assert "github.com" not in _UV_PIP_INSTALL
+    assert not any(u.hostname == "github.com" for u in pip_urls)
     assert "/root/.local/bin/uv" in _UV_SEED
     assert "/usr/local/bin/curl" in _UV_SEED
     assert "astral.sh/uv" in _UV_SEED
     assert "exec /usr/bin/curl" in _UV_SEED
-    assert "mirrors.aliyun.com" in _UV_SEED
-    assert "pypi.tuna.tsinghua.edu.cn" not in _UV_SEED
+    seed_urls = [urlparse(u) for u in _re.findall(r"https?://[^\s\"']+", _UV_SEED)]
+    assert any(u.hostname == "mirrors.aliyun.com" and u.path == "/pypi/simple" for u in seed_urls)
+    assert not any(u.hostname == "pypi.tuna.tsinghua.edu.cn" for u in seed_urls)
     assert "UV_INDEX_URL" in _UV_SEED
     assert "HTTP_PROXY" in _UV_SEED
     assert "uvx.real" in _UV_SEED
