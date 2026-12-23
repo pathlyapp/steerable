@@ -2581,8 +2581,8 @@ export class LocalBackendRouter {
           status: 200,
           data: {
             mcpTools: registry.listEnabledToolEntries(),
-            mcpPrompts: registry.listEnabledPromptEntries(),
-            mcpResources: registry.listEnabledResourceEntries(),
+            mcpPrompts: registry.listEnabledPromptEntries?.() ?? [],
+            mcpResources: registry.listEnabledResourceEntries?.() ?? [],
           },
         };
       } catch (err) {
@@ -3033,8 +3033,8 @@ export class LocalBackendRouter {
       if (!registry) return { status: 503, data: { error: 'MCP 注册表不可用' } };
       const servers = registry.list().map((s) => {
         const cached = registry.getCachedTools(s.id);
-        const resources = registry.getCachedResources(s.id);
-        const prompts = registry.getCachedPrompts(s.id);
+        const resources = registry.getCachedResources?.(s.id) ?? null;
+        const prompts = registry.getCachedPrompts?.(s.id) ?? null;
         return {
           ...registry.toPublicEntry(s),
           serverKey: registry.serverKey(s),

@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   setPhase9Store: vi.fn(),
   setTaskServices: vi.fn(),
   setLoopMonitor: vi.fn(),
+  setHookRunner: vi.fn(),
   loopMonitorConstructed: vi.fn(),
   loopMonitorDispose: vi.fn(),
   registerToolContributions: vi.fn(),
@@ -69,6 +70,7 @@ vi.mock('../src/tool-router.js', () => ({
     setPhase9Store = mocks.setPhase9Store;
     setTaskServices = mocks.setTaskServices;
     setLoopMonitor = mocks.setLoopMonitor;
+    setHookRunner = mocks.setHookRunner;
     registerToolContributions = mocks.registerToolContributions;
     listModelSchemas = mocks.listModelSchemas;
   },
@@ -92,6 +94,8 @@ vi.mock('../src/local-backend/router.js', () => ({
     resolveChatWorkspaceRoot = vi.fn(async () => '/tmp/chat-ws');
     wakeChat = vi.fn(async () => ({ started: true }));
     setAskReplay = vi.fn();
+    setScheduler = vi.fn();
+    triggerBackgroundCatalogSync = vi.fn(async () => {});
   },
 }));
 vi.mock('../src/local-backend/loop-pty-monitor.js', () => ({
@@ -109,6 +113,8 @@ vi.mock('../src/storage/driver.js', () => {
     getLlmSettings: mocks.getLlmSettings,
     setLlmSettings: mocks.setLlmSettings,
     failRunningTasks: mocks.failRunningTasks,
+    failRunningScheduleRuns: vi.fn(async () => 0),
+    listDueScheduledJobs: vi.fn(async () => []),
     getChat: mocks.getChat,
     recordUsageEvent: mocks.recordUsageEvent,
   };
@@ -122,10 +128,10 @@ vi.mock('../src/storage/driver.js', () => {
   };
 });
 vi.mock('../src/sidecar/reverse-approval.js', () => ({
-  createApprovalBridge: () => ({ handler: 'approval-handler', decide: vi.fn() }),
+  createApprovalBridge: () => ({ handler: 'approval-handler', decide: vi.fn(), pending: () => [] }),
 }));
 vi.mock('../src/sidecar/reverse-ask-user.js', () => ({
-  createAskUserBridge: () => ({ handler: 'ask-user-handler', answer: vi.fn() }),
+  createAskUserBridge: () => ({ handler: 'ask-user-handler', answer: vi.fn(), pending: () => [] }),
 }));
 vi.mock('../src/sidecar/boot.js', () => ({
   startHostSidecar: mocks.startHostSidecar,
