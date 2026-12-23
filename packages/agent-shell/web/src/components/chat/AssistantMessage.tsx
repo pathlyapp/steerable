@@ -290,17 +290,31 @@ function readStoppedDuringRetry(message: ChatMessage): boolean {
   }
 }
 
-function readTurnStatus(message: ChatMessage): 'failed' | 'cancelled' | 'completed' {
+function readTurnStatus(
+  message: ChatMessage,
+): 'failed' | 'budget_exhausted' | 'cancelled' | 'completed' {
   const raw = (message as { messageMetadata?: unknown }).messageMetadata;
   if (typeof raw !== 'string' || !raw) return 'completed';
   try {
     const status = (JSON.parse(raw) as { completionStatus?: unknown }).completionStatus;
     if (status === 'failed') return 'failed';
+    if (status === 'budget_exhausted') return 'budget_exhausted';
     if (status === 'cancelled') return 'cancelled';
     return 'completed';
   } catch {
     // 元数据损坏按正常完成处理——落回原有的空消息展示。
     return 'completed';
+  }
+}
+
+function readPersistedTraceId(message: ChatMessage): string | undefined {
+  const raw = (message as { messageMetadata?: unknown }).messageMetadata;
+  if (typeof raw !== 'string' || !raw) return undefined;
+  try {
+    const traceId = (JSON.parse(raw) as { traceId?: unknown }).traceId;
+    return typeof traceId === 'string' && traceId ? traceId : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -462,6 +476,7 @@ function TurnStoppedCard({
   const handler = action?.({ kind: 'retry' }) ?? null;
   return (
     <div
+      role="status"
       className="rounded-agent-lg border border-agent-border bg-agent-muted/40 px-2.5 py-2 text-xs leading-relaxed"
       data-testid="turn-stopped"
     >
@@ -479,6 +494,7 @@ function TurnStoppedCard({
           <button
             type="button"
             disabled={handler.disabled}
+            aria-busy={handler.busy ? 'true' : undefined}
             title={handler.hint}
             onClick={handler.onClick}
             className="rounded-agent-md border border-agent-border bg-agent-card px-3 py-1 text-xs text-agent-foreground transition hover:bg-agent-muted disabled:opacity-50"
@@ -486,6 +502,67 @@ function TurnStoppedCard({
           >
             {t('Continue')}
           </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TurnBudgetPausedCard({
+  traceId,
+  action,
+}: {
+  traceId?: string;
+  action?: TurnFailureCardProps['action'];
+}) {
+  const [open, setOpen] = useState(false);
+  const handler = action?.({ kind: 'retry' }) ?? null;
+  return (
+    <div
+      role="status"
+      className="rounded-agent-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2 text-xs leading-relaxed shadow-sm"
+      data-testid="turn-budget-exhausted"
+    >
+      <div className="flex items-start gap-2 font-medium text-amber-700 dark:text-amber-300">
+        <LuTriangleAlert className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+        <span>{t('Execution paused')}</span>
+      </div>
+      <p className="mt-1 ml-5 text-agent-foreground/90">
+        {t('This turn reached its execution budget. Completed tool results have been saved.')}
+      </p>
+      <div className="mt-2 ml-5 flex flex-wrap items-center gap-2">
+        {handler ? (
+          <button
+            type="button"
+            disabled={handler.disabled}
+            aria-busy={handler.busy ? 'true' : undefined}
+            title={handler.hint}
+            onClick={handler.onClick}
+            className="rounded-agent-md bg-agent-primary px-3 py-1 text-xs font-medium text-agent-primary-foreground transition hover:bg-agent-primary/90 disabled:opacity-50"
+            data-action="continue-execution"
+          >
+            {t('Continue execution')}
+          </button>
+        ) : null}
+        {traceId ? (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="inline-flex items-center gap-0.5 rounded px-1 text-agent-muted-foreground hover:text-agent-foreground"
+            data-action="details"
+          >
+            {open ? t('Hide details') : t('Details')}
+            {open ? <LuChevronUp className="h-3 w-3" /> : <LuChevronDown className="h-3 w-3" />}
+          </button>
+        ) : null}
+      </div>
+      {open && traceId ? (
+        <div
+          className="mt-2 ml-5 border-t border-amber-500/20 pt-2 text-[0.6875rem] text-agent-muted-foreground"
+          data-testid="turn-budget-details"
+        >
+          {t('Trace ID')}: <span className="font-mono">{traceId}</span>
         </div>
       ) : null}
     </div>
@@ -540,8 +617,12 @@ export function AssistantMessage({
   const content = message.content || '';
   const savedMemories = readSavedMemories(message);
   const failure = readTurnFailure(message, content);
-  const stopped = !failure && readTurnStatus(message) === 'cancelled';
+  const turnStatus = readTurnStatus(message);
+  const budgetExhausted = !failure && turnStatus === 'budget_exhausted';
+  const stopped = !failure && !budgetExhausted && turnStatus === 'cancelled';
   const stoppedDuringRetry = stopped && readStoppedDuringRetry(message);
+  const persistedTraceId = readPersistedTraceId(message);
+  const incompleteWithProgress = Boolean(failure) || budgetExhausted;
   const continued = readContinued(message);
   // live 错误文本（"[stream error] ..."）不当正文渲染；落库的失败回合可能
   // 留有部分正文，此时正文与错误气泡都展示。
@@ -676,6 +757,10 @@ export function AssistantMessage({
                     onAction={failureAction}
                   />,
                 )
+              ) : budgetExhausted ? (
+                wrapContinued(
+                  <TurnBudgetPausedCard traceId={persistedTraceId} action={failureAction} />,
+                )
               ) : isStreaming ? (
                 <div className={bubbleClass(isPlanMode)}>
                   <StreamingStatus
@@ -702,7 +787,12 @@ export function AssistantMessage({
               />
             }
             renderAnswer={(block, isLast) => (
-              <div className={bubbleClass(isPlanMode)}>
+              <div
+                className={`${bubbleClass(isPlanMode)}${
+                  incompleteWithProgress ? ' border-dashed opacity-90' : ''
+                }`}
+                data-turn-incomplete={incompleteWithProgress ? 'true' : undefined}
+              >
                 <div className="markdown-content text-xs leading-relaxed text-agent-foreground">
                   <Markdown agents={agents} chats={chats} chatId={chatId}>{block.content}</Markdown>
                 </div>
@@ -710,7 +800,7 @@ export function AssistantMessage({
               </div>
             )}
           />
-          {/* 有部分正文/工具块但回合失败：正文照常渲染，错误气泡补在下方
+          {/* 有部分正文/工具块但回合失败或预算暂停：进展说明保留非完成样式，状态卡片补在下方
               （无块时走上面的 emptyFallback，不会重复）。 */}
           {failure && blocks.length > 0 ? (
             <div className="mt-1.5">
@@ -721,6 +811,13 @@ export function AssistantMessage({
                   happenedAt={message.createdAt}
                   onAction={failureAction}
                 />,
+              )}
+            </div>
+          ) : null}
+          {budgetExhausted && blocks.length > 0 ? (
+            <div className="mt-1.5">
+              {wrapContinued(
+                <TurnBudgetPausedCard traceId={persistedTraceId} action={failureAction} />,
               )}
             </div>
           ) : null}
@@ -742,7 +839,12 @@ export function AssistantMessage({
               />
             )}
             {displayContent ? (
-              <div className={bubbleClass(isPlanMode)}>
+              <div
+                className={`${bubbleClass(isPlanMode)}${
+                  incompleteWithProgress ? ' border-dashed opacity-90' : ''
+                }`}
+                data-turn-incomplete={incompleteWithProgress ? 'true' : undefined}
+              >
                 <div className="markdown-content text-xs leading-relaxed text-agent-foreground">
                   <Markdown agents={agents} chats={chats} chatId={chatId}>{displayContent}</Markdown>
                 </div>
@@ -756,6 +858,10 @@ export function AssistantMessage({
                   happenedAt={message.createdAt}
                   onAction={failureAction}
                 />,
+              )
+            ) : budgetExhausted ? (
+              wrapContinued(
+                <TurnBudgetPausedCard traceId={persistedTraceId} action={failureAction} />,
               )
             ) : isStreaming ? (
               <div className={bubbleClass(isPlanMode)}>
@@ -782,6 +888,13 @@ export function AssistantMessage({
                     happenedAt={message.createdAt}
                     onAction={failureAction}
                   />,
+                )}
+              </div>
+            ) : null}
+            {displayContent && budgetExhausted ? (
+              <div className="mt-1.5">
+                {wrapContinued(
+                  <TurnBudgetPausedCard traceId={persistedTraceId} action={failureAction} />,
                 )}
               </div>
             ) : null}

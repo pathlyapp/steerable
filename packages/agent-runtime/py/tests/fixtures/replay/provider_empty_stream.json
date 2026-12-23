@@ -1,0 +1,100 @@
+{
+ "name": "provider_empty_stream",
+ "initialState": {
+  "schemaVersion": 2,
+  "runId": "hrun_fixture",
+  "goalId": "goal_fixture",
+  "status": "planning",
+  "steps": [],
+  "evidence": [],
+  "budgets": {
+   "maxSteps": 10,
+   "maxToolErrors": 2,
+   "stepCount": 0,
+   "toolErrorCount": 0
+  },
+  "lastDecision": null,
+  "updatedAt": null
+ },
+ "events": [
+  {
+   "type": "step_decision",
+   "step": {
+    "round": 0,
+    "traceStepId": "round_0",
+    "finishReason": "provider_empty_stream",
+    "toolCalls": [],
+    "toolCallCount": 0,
+    "toolErrorCount": 0,
+    "textLength": 0
+   },
+   "decision": {
+    "status": "failed",
+    "reason": "provider stream closed without completion chunks",
+    "confidence": 0.75,
+    "evidence": [],
+    "failureKind": "provider_empty_stream",
+    "turnEvidence": {
+     "responseReceived": false,
+     "finalTextPresent": false,
+     "reasoningPresent": false,
+     "toolCallsPresent": false,
+     "rawToolCallsPresent": false,
+     "normalizedToolCallsPresent": false,
+     "finishReason": null,
+     "transportInterrupted": false,
+     "parseFailed": false
+    }
+   }
+  }
+ ],
+ "expectedPerEvent": [
+  {
+   "status": "failed",
+   "stepCount": 1,
+   "toolErrorCount": 0
+  }
+ ],
+ "expectedFinal": {
+  "schemaVersion": 2,
+  "runId": "hrun_fixture",
+  "goalId": "goal_fixture",
+  "status": "failed",
+  "steps": [
+   {
+    "round": 0,
+    "traceStepId": "round_0",
+    "finishReason": "provider_empty_stream",
+    "toolCalls": [],
+    "toolCallCount": 0,
+    "toolErrorCount": 0,
+    "textLength": 0
+   }
+  ],
+  "evidence": [],
+  "budgets": {
+   "maxSteps": 10,
+   "maxToolErrors": 2,
+   "stepCount": 1,
+   "toolErrorCount": 0
+  },
+  "lastDecision": {
+   "status": "failed",
+   "reason": "provider stream closed without completion chunks",
+   "confidence": 0.75,
+   "evidence": [],
+   "failureKind": "provider_empty_stream",
+   "turnEvidence": {
+    "responseReceived": false,
+    "finalTextPresent": false,
+    "reasoningPresent": false,
+    "toolCallsPresent": false,
+    "rawToolCallsPresent": false,
+    "normalizedToolCallsPresent": false,
+    "finishReason": null,
+    "transportInterrupted": false,
+    "parseFailed": false
+   }
+  }
+ }
+}

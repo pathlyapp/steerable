@@ -30,6 +30,7 @@ import {
 } from './coreloop-stream.js';
 import {
   driveWithAutoContinue,
+  mapEmptyTurnCompletionReason,
   resolveAutoContinueMax,
 } from './auto-continue-helper.js';
 import {
@@ -122,7 +123,10 @@ import {
 } from './regenerate-helper.js';
 import { resolveBranchActivation } from './branch-helper.js';
 import { detectInterruptedTurn } from './interrupted-helper.js';
-import { resumableTurn } from './resumable-turn.js';
+import {
+  checkManualRetryReconciliationGate,
+  resumableTurn,
+} from './resumable-turn.js';
 import { handlePortableRequest } from './portable-service.js';
 import {
   getProductConfig,
@@ -572,13 +576,23 @@ export function readCompletionStatus(
 }
 
 export function readRetryNotice(
-  notice: { kind?: string; action?: unknown; delayMs?: unknown; round?: unknown; reason?: unknown } | undefined,
-): { round?: number; delayMs?: number; reason?: string } | null {
+  notice:
+    | {
+        kind?: string;
+        action?: unknown;
+        delayMs?: unknown;
+        round?: unknown;
+        reason?: unknown;
+        retryIndex?: unknown;
+      }
+    | undefined,
+): { round?: number; delayMs?: number; reason?: string; retryIndex?: number } | null {
   if (notice?.kind !== 'hook_action' || notice.action !== 'retry') return null;
   return {
     ...(typeof notice.round === 'number' ? { round: notice.round } : {}),
     ...(typeof notice.delayMs === 'number' ? { delayMs: notice.delayMs } : {}),
     ...(typeof notice.reason === 'string' && notice.reason ? { reason: notice.reason } : {}),
+    ...(typeof notice.retryIndex === 'number' ? { retryIndex: notice.retryIndex } : {}),
   };
 }
 
@@ -4170,6 +4184,107 @@ export class LocalBackendRouter {
       return { status: 200, data: { unreadAutomations: [], items: [] } };
     }
 
+    if (method === 'GET' && pathname === '/api/v2/local/diagnostics/empty-turn') {
+      const chatId = url.searchParams.get('chatId')?.trim() || undefined;
+      const traceId = url.searchParams.get('traceId')?.trim() || undefined;
+      const supervisor = getSidecarSupervisor();
+      if (supervisor) {
+        try {
+          const rpc = await supervisor.call(
+            'diagnostics.empty_turn',
+            {
+              ...(chatId ? { chatId } : {}),
+              ...(traceId ? { traceId } : {}),
+            },
+            { timeoutMs: 5_000 },
+          );
+          if (rpc && typeof rpc === 'object') {
+            const record = rpc as { latest?: unknown; countsByKind?: unknown };
+            if (record.latest || traceId) {
+              return { status: 200, data: record };
+            }
+          }
+        } catch {
+          // Fall back to sanitized persisted message metadata below when the
+          // sidecar restarted since the turn or traceId is only in host DB.
+        }
+      }
+      const countsByKind: Record<string, number> = {};
+      let latest: Record<string, unknown> | null = null;
+      if (chatId) {
+        const rows = await this.store.listMessages(chatId, 200);
+        for (const row of rows) {
+          if (row.role !== 'assistant' || !row.messageMetadata) continue;
+          const meta = this.safeJson(row.messageMetadata, {}) as Record<string, unknown>;
+          const failure =
+            meta.failure && typeof meta.failure === 'object'
+              ? (meta.failure as Record<string, unknown>)
+              : null;
+          const kind =
+            typeof failure?.errorKind === 'string' ? failure.errorKind : undefined;
+          if (
+            kind === 'empty_model_turn' ||
+            kind === 'provider_empty_stream' ||
+            kind === 'provider_tool_call_normalization'
+          ) {
+            countsByKind[kind] = (countsByKind[kind] ?? 0) + 1;
+            if (!latest) {
+              latest = {
+                chatId,
+                traceId: typeof meta.traceId === 'string' ? meta.traceId : null,
+                status: typeof meta.completionStatus === 'string' ? meta.completionStatus : 'failed',
+                failureKind: kind,
+                ...(typeof failure?.provider === 'string' ? { provider: failure.provider } : {}),
+                ...(typeof failure?.model === 'string' ? { model: failure.model } : {}),
+                ...(typeof failure?.round === 'number' ? { round: failure.round } : {}),
+                ...(typeof failure?.originalRound === 'number'
+                  ? { originalRound: failure.originalRound }
+                  : {}),
+                retryCount:
+                  typeof failure?.retryCount === 'number' ? failure.retryCount : 0,
+                ...(typeof failure?.finishReason === 'string'
+                  ? { finishReason: failure.finishReason.slice(0, 64) }
+                  : {}),
+              };
+            }
+          }
+        }
+      }
+      return { status: 200, data: { latest, countsByKind } };
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/local/diagnostics/runtime') {
+      const rawProv = process.env.STEERABLE_LOCAL_LINK_PROVENANCE;
+      let linkProvenance: Record<string, unknown> | null = null;
+      if (rawProv) {
+        try {
+          const parsed = JSON.parse(rawProv);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            linkProvenance = parsed as Record<string, unknown>;
+          }
+        } catch {
+          linkProvenance = null;
+        }
+      }
+      const pyEnv = process.env.STEERABLE_SIDECAR_PYTHON || '';
+      const pythonSource = pyEnv.includes('.venv')
+        ? 'local-steerable-venv'
+        : pyEnv.includes('python-runtime')
+          ? 'bundled-python-runtime'
+          : pyEnv
+            ? 'custom-env-python'
+            : 'auto-resolved';
+      return {
+        status: 200,
+        data: {
+          localLinkActive: Boolean(linkProvenance) || pythonSource === 'local-steerable-venv',
+          pythonSource,
+          egressProxyConfigured: Boolean(process.env.STEERABLE_EGRESS_PROXY_BIN),
+          ...(linkProvenance ? { provenance: linkProvenance } : {}),
+        },
+      };
+    }
+
     if (method === 'GET' && pathname === '/api/v2/local/traces') {
       const chatId = String(url.searchParams.get('chatId') || '');
       const limit = parsePositiveIntParam(url.searchParams.get('limit'), 50);
@@ -4538,6 +4653,7 @@ export class LocalBackendRouter {
     // W7-1: resume=true（仅 send 路由）续跑 durable record 里被中断的 turn，
     // 不追加新用户消息；与 regenerate / edit 互斥。
     const isResume = !regenerateMatch && !editMatch && payload.resume === true;
+    let retryOfMessageId: string | null = null;
 
     let userMessageText: string;
     if (editMatch) {
@@ -4671,6 +4787,28 @@ export class LocalBackendRouter {
         emit(this.sse('error', { message: '没有可继续的回复' }));
         return { status: 409 };
       }
+      const pendingRecs = await ensurePhase9Store(this.store).listPendingReconciliations(chatId);
+      const recGate = checkManualRetryReconciliationGate(pendingRecs);
+      if (!recGate.allowed) {
+        emit(
+          this.sseData({
+            type: 'reconciliation_required',
+            reconciliationIds: recGate.reconciliationIds,
+            blockingTools: recGate.blockingTools,
+            message: recGate.message,
+          }),
+        );
+        emit(
+          this.sse('error', {
+            message: recGate.message,
+            reconciliationRequired: true,
+            reconciliationIds: recGate.reconciliationIds,
+            blockingTools: recGate.blockingTools,
+          }),
+        );
+        return { status: 409 };
+      }
+      retryOfMessageId = lastAssistant?.id ?? null;
       // 触发轮的用户消息仍在库里（崩溃只丢了回复）——取其原文喂给
       // buildConversationMessages，让 mode  preamble / deferred-exec 检测
       // 仍然基于真实诉求。发给 sidecar 的 messages 为空（见下方调用点）。
@@ -4881,6 +5019,7 @@ export class LocalBackendRouter {
       shouldGenerateTitle,
       firstUserMessageForTitle,
       resume: isResume,
+      retryOf: retryOfMessageId,
       subagent: mergeTurnSubagentParam(
         Object.fromEntries(mentionRoster.map((row) => [row.profileName, row.profile])),
         Object.fromEntries(ambientRoster.map((row) => [row.profileName, row.profile])),
@@ -6039,6 +6178,8 @@ export class LocalBackendRouter {
     firstUserMessageForTitle: string;
     /** W7-1: continue the durable record's interrupted turn (messages is []). */
     resume: boolean;
+    /** Message ID of the failed/paused assistant message this resume retries. */
+    retryOf?: string | null;
     /** 内置画像 + 本轮 `@` 提及画像。 */
     subagent: TurnSubagentParam;
     /** 父代理 id，落进助手消息 metadata，历史能看出谁答的。 */
@@ -6046,7 +6187,7 @@ export class LocalBackendRouter {
   }): Promise<StreamResult> {
     const {
       chatId, systemPrompt, messages, skillContext, activeGoalObjective, polluted, turnTools, toolPolicy, chatMode, payload,
-      emit, signal, shouldGenerateTitle, firstUserMessageForTitle, resume, subagent, parentAgentId,
+      emit, signal, shouldGenerateTitle, firstUserMessageForTitle, resume, retryOf, subagent, parentAgentId,
     } = args;
     const supervisor = getSidecarSupervisor();
     if (!supervisor) {
@@ -6139,6 +6280,7 @@ export class LocalBackendRouter {
     // Stays empty for a clean sidecar-reported failure, which carries its own
     // `completionReason` but no per-request detail.
     let failureInfo: TurnFailureInfo | undefined;
+    let turnDiagnostics: Record<string, unknown> | undefined;
     let outcomeTraceId: string | undefined;
     // The sidecar vanished mid-turn (crash / SIGKILL / teardown that skipped
     // the shutdown RPC). Such a turn has no terminal state to persist: the
@@ -6538,11 +6680,15 @@ export class LocalBackendRouter {
           },
         });
       completionStatus = finalOutcome.status;
-      completionReason = finalOutcome.reason ?? '';
-      outcomeTraceId = finalOutcome.traceId;
       if (!failureInfo && finalOutcome.failure) {
         failureInfo = finalOutcome.failure;
       }
+      turnDiagnostics = finalOutcome.diagnostics;
+      completionReason = mapEmptyTurnCompletionReason(
+        failureInfo?.errorKind,
+        finalOutcome.reason ?? '',
+      );
+      outcomeTraceId = finalOutcome.traceId;
       autoContinuations = finalContinuations;
       sidecarLost = finalOutcome.sidecarLost === true;
       turnUsage = finalOutcome.usage;
@@ -6555,6 +6701,13 @@ export class LocalBackendRouter {
           if (fallbackKind !== 'unknown') {
             failureInfo = { errorKind: fallbackKind };
           }
+        }
+        if (failureInfo) {
+          failureInfo = {
+            ...failureInfo,
+            provider: failureInfo.provider || settings.provider,
+            model: failureInfo.model || overrideModel || settings.model,
+          };
         }
         if (completionReason) {
           emit(
@@ -6734,6 +6887,8 @@ export class LocalBackendRouter {
       // them (the parent's own spend is not in any child).
       ...(turnUsage ? { usage: turnUsage } : {}),
       ...(failureInfo ? { failure: failureInfo } : {}),
+      ...(turnDiagnostics ? { diagnostics: turnDiagnostics } : {}),
+      ...(retryOf ? { retryOf } : {}),
     };
     const safeAssistantMeta = activeSec?.redactor.hasSecrets
       ? activeSec.redactor.redactUnknown(rawAssistantMeta)

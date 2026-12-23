@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { LuChevronDown, LuChevronUp, LuCopy, LuTriangleAlert } from 'react-icons/lu';
+import { useEffect, useId, useRef, useState } from 'react';
+import { LuChevronDown, LuChevronUp, LuCopy, LuTriangleAlert, LuX } from 'react-icons/lu';
 import { t } from '@/i18n';
 import {
   failurePresentation,
@@ -12,15 +12,18 @@ import {
  *
  * Two layers, chosen by who reads them. The headline and one sentence say
  * what happened and what to do next; nobody needs `SSLEOFError` to press
- * Continue. The details disclosure holds the raw cause, the hop the request
- * took, and the trace id — the material a support reply or a bug report
- * needs, which is exactly why it must not be in the way.
- *
- * The card never decides whether an action is available; it renders the ones
- * its caller passed and shows the rest as disabled. That keeps the choice of
- * "what can this build actually do" in one place (the message list) instead of
- * duplicating capability checks per failure kind.
+ * Continue. The details drawer holds the classified cause, provider/model,
+ * round, retry count, completion evidence booleans, hop, and trace id —
+ * accessible via keyboard (`role="dialog"`, `aria-modal="true"`, Escape closes
+ * and restores focus to the trigger button).
  */
+
+export interface TurnFailureActionHandler {
+  onClick: () => void;
+  disabled?: boolean;
+  busy?: boolean;
+  hint?: string;
+}
 
 export interface TurnFailureCardProps {
   /** Classified detail, when the backend recorded one. */
@@ -34,7 +37,16 @@ export interface TurnFailureCardProps {
   /** Trace id, for the details layer and the copied report. */
   traceId?: string;
   /** Renders the action buttons this build can perform. */
-  action?: (action: FailureAction) => { onClick: () => void; disabled?: boolean; hint?: string } | null;
+  action?: (action: FailureAction) => TurnFailureActionHandler | null;
+}
+
+function isAlertFailureKind(kind: string | undefined): boolean {
+  return (
+    kind === 'auth' ||
+    kind === 'transport' ||
+    kind === 'tool_execution' ||
+    kind === 'server'
+  );
 }
 
 /** Details-layer field label/value pair. */
@@ -56,15 +68,49 @@ export function TurnFailureCard({
   action,
 }: TurnFailureCardProps) {
   const [open, setOpen] = useState(false);
+  const baseId = useId();
+  const dialogId = `${baseId}-diag`;
+  const dialogTitleId = `${baseId}-diag-title`;
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const closeDetails = () => {
+    setOpen(false);
+    queueMicrotask(() => {
+      triggerRef.current?.focus();
+    });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const target = closeRef.current ?? dialogRef.current;
+    target?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeDetails();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
   const presentation = failurePresentation(detail, { completedSteps });
   const actions = [presentation.primary, ...presentation.secondary]
     .map((entry) => ({ entry, handler: action?.(entry) ?? null }))
-    .filter((row): row is { entry: FailureAction; handler: NonNullable<typeof row.handler> } =>
+    .filter((row): row is { entry: FailureAction; handler: TurnFailureActionHandler } =>
       row.handler !== null,
     );
+  const modelDisplay = [detail?.provider, detail?.model].filter(Boolean).join(' / ');
+  const roundValue = detail?.originalRound ?? detail?.round;
+  const finishReason = detail?.finishReason ?? detail?.evidence?.finishReason;
+  const evidence = detail?.evidence;
 
   return (
     <div
+      role={isAlertFailureKind(detail?.kind) ? 'alert' : 'status'}
       className="rounded-agent-lg border border-agent-destructive/40 bg-agent-destructive/5 px-2.5 py-2 text-xs leading-relaxed shadow-sm"
       data-testid="turn-failure"
       data-failure-kind={detail?.kind ?? 'unknown'}
@@ -80,6 +126,7 @@ export function TurnFailureCard({
             key={entry.kind}
             type="button"
             disabled={handler.disabled}
+            aria-busy={handler.busy ? 'true' : undefined}
             title={handler.hint}
             onClick={handler.onClick}
             className={
@@ -93,10 +140,15 @@ export function TurnFailureCard({
           </button>
         ))}
         <button
+          ref={triggerRef}
           type="button"
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => {
+            if (open) closeDetails();
+            else setOpen(true);
+          }}
           className="inline-flex items-center gap-0.5 rounded px-1 text-agent-muted-foreground hover:text-agent-foreground"
           aria-expanded={open}
+          aria-controls={dialogId}
           data-action="details"
         >
           {open ? t('Hide details') : t('Details')}
@@ -104,7 +156,31 @@ export function TurnFailureCard({
         </button>
       </div>
       {open && (
-        <div className="mt-2 ml-5 border-t border-agent-destructive/20 pt-2" data-testid="turn-failure-details">
+        <div
+          ref={dialogRef}
+          id={dialogId}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={dialogTitleId}
+          tabIndex={-1}
+          className="mt-2 ml-5 border-t border-agent-destructive/20 pt-2 outline-none"
+          data-testid="turn-failure-details"
+        >
+          <div className="mb-1.5 flex items-center justify-between">
+            <span id={dialogTitleId} className="font-medium text-agent-foreground">
+              {t('Diagnostic details')}
+            </span>
+            <button
+              ref={closeRef}
+              type="button"
+              onClick={closeDetails}
+              aria-label={t('Close diagnostic details')}
+              data-action="close-details"
+              className="inline-flex items-center rounded p-0.5 text-agent-muted-foreground hover:bg-agent-muted hover:text-agent-foreground"
+            >
+              <LuX className="h-3.5 w-3.5" />
+            </button>
+          </div>
           <dl className="grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-1">
             <DetailRow label={t('Category')}>
               {presentation.classified ? categoryLabel(detail?.kind) : t('Not classified')}
@@ -117,6 +193,48 @@ export function TurnFailureCard({
                 </code>
               ) : null}
             </DetailRow>
+            {modelDisplay ? (
+              <DetailRow label={t('Model')}>
+                <span className="font-mono text-[0.6875rem]">{modelDisplay}</span>
+              </DetailRow>
+            ) : null}
+            {roundValue !== undefined ? (
+              <DetailRow label={t('Round')}>
+                <span className="font-mono text-[0.6875rem]">{roundValue}</span>
+              </DetailRow>
+            ) : null}
+            {detail?.retryCount !== undefined ? (
+              <DetailRow label={t('Auto retries')}>
+                <span>{detail.retryCount}</span>
+              </DetailRow>
+            ) : null}
+            {evidence?.finalTextPresent !== undefined ? (
+              <DetailRow label={t('Final text')}>
+                {evidence.finalTextPresent ? t('Received') : t('None')}
+              </DetailRow>
+            ) : null}
+            {evidence?.reasoningPresent !== undefined ? (
+              <DetailRow label={t('Reasoning')}>
+                {evidence.reasoningPresent ? t('Received') : t('None')}
+              </DetailRow>
+            ) : null}
+            {evidence &&
+            (evidence.toolCallsPresent !== undefined ||
+              evidence.rawToolCallsPresent !== undefined ||
+              evidence.normalizedToolCallsPresent !== undefined) ? (
+              <DetailRow label={t('Tool calls')}>
+                {evidence.rawToolCallsPresent && !evidence.normalizedToolCallsPresent
+                  ? t('Raw received, dropped during normalization')
+                  : evidence.normalizedToolCallsPresent || evidence.toolCallsPresent
+                    ? t('Received')
+                    : t('None')}
+              </DetailRow>
+            ) : null}
+            {finishReason ? (
+              <DetailRow label={t('Finish reason')}>
+                <span className="font-mono text-[0.6875rem]">{finishReason}</span>
+              </DetailRow>
+            ) : null}
             {detail?.proxy || detail?.kind === 'transport' ? (
               <DetailRow label={t('Connection')}>
                 {detail?.proxy
@@ -165,7 +283,7 @@ function actionLabel(action: FailureAction): string {
   }
 }
 
-/** The details layer's one-line Chinese cause, or the raw text when unknown. */
+/** The details layer's one-line localized cause, or the raw text when unknown. */
 function causeSummary(detail: TurnFailureDetail | undefined, reason: string): string {
   switch (detail?.kind) {
     case 'transport':
@@ -184,6 +302,10 @@ function causeSummary(detail: TurnFailureDetail | undefined, reason: string): st
       return t('The model produced no tool call and no final answer.');
     case 'provider_empty_stream':
       return t('The model service ended the response without usable output.');
+    case 'provider_tool_call_normalization':
+      return t('The provider emitted a raw tool call that failed normalization.');
+    case 'tool_execution':
+      return t('Repeated tool execution errors stopped the turn.');
     case 'invalid_request':
       return t('The service rejected the request.');
     default:
@@ -209,6 +331,10 @@ function categoryLabel(kind: string | undefined): string {
       return t('Empty model turn');
     case 'provider_empty_stream':
       return t('Empty provider response');
+    case 'provider_tool_call_normalization':
+      return t('Tool call normalization failure');
+    case 'tool_execution':
+      return t('Tool execution error');
     case 'invalid_request':
       return t('Rejected request');
     default:
@@ -227,12 +353,21 @@ export function buildDiagnostics(input: {
   traceId: string;
   version?: string;
 }): string {
+  const modelDisplay = [input.detail?.provider, input.detail?.model].filter(Boolean).join(' / ');
+  const roundValue = input.detail?.originalRound ?? input.detail?.round;
+  const finishReason = input.detail?.finishReason ?? input.detail?.evidence?.finishReason;
   const lines = [
     input.version ? t('Version: {version}', { version: input.version }) : null,
     t('Category: {category}', {
       category: input.detail ? categoryLabel(input.detail.kind) : t('Not classified'),
     }),
     t('Cause: {cause}', { cause: input.reason }),
+    modelDisplay ? t('Model: {model}', { model: modelDisplay }) : null,
+    roundValue !== undefined ? t('Round: {round}', { round: roundValue }) : null,
+    input.detail?.retryCount !== undefined
+      ? t('Auto retries: {count}', { count: input.detail.retryCount })
+      : null,
+    finishReason ? t('Finish reason: {reason}', { reason: finishReason }) : null,
     input.detail?.proxy
       ? t('Connection: through system proxy {proxy}', { proxy: input.detail.proxy })
       : t('Connection: direct'),
@@ -261,9 +396,6 @@ function CopyDiagnostics({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard permission can be refused (browser, kiosk). The text is
-      // already on screen in the details layer, so reporting the failure is
-      // only a manual selection away; do not block on it.
       setCopied(false);
     }
   };

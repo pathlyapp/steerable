@@ -192,6 +192,7 @@ from .hooks import (
     NoopHooks,
     PreStepAction,
     RetryAction,
+    WallStatus,
     RewriteRequest,
     TranscriptAppend,
 )
@@ -287,6 +288,7 @@ from .recording import (
     load_recorded_requests,
 )
 from .replay import (
+    REDUCED_TRACE_SCHEMA_VERSION,
     ExecutionBudget,
     HarnessExecutionState,
     HarnessTrajectoryEvent,
@@ -297,6 +299,7 @@ from .resume import (
     close_dangling_tool_calls,
     load_history_transcript,
     load_transcript,
+    prepare_manual_retry_transcript,
     project_transcript,
     recover_dangling_compaction,
 )
@@ -456,6 +459,9 @@ __all__ = [
     "CompletionDecision",
     "CompletionDraft",
     "CompletionEvidence",
+    "WallStatus",
+    "REDUCED_TRACE_SCHEMA_VERSION",
+    "prepare_manual_retry_transcript",
     "ContentPart",
     "ContextFragment",
     "ContextManager",

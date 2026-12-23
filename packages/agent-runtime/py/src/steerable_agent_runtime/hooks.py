@@ -188,6 +188,16 @@ class CompletionEvidence:
     parse_failed: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class WallStatus:
+    """Pre-wrap-up terminal wall preserved across narration rounds."""
+
+    status: Literal["failed", "budget_exhausted"]
+    reason: str = ""
+    failure_kind: str | None = None
+    original_round: int = 0
+
+
 @dataclass(slots=True)
 class CompletionDraft:
     """The terminal state the loop is about to emit, offered to
@@ -377,10 +387,16 @@ class NoopHooks:
 
         Default None: no wrap-up disguised a wall.
         """
-        return None
+        state = self.wall_state()
+        return state.status if state is not None else None
 
     def wall_failure_kind(self) -> str | None:
         """Failure kind paired with ``wall_status`` when a wrap-up swallowed a failure."""
+        state = self.wall_state()
+        return state.failure_kind if state is not None else None
+
+    def wall_state(self) -> WallStatus | None:
+        """Structured pre-wrap-up terminal wall, or None."""
         return None
 
 
@@ -554,6 +570,26 @@ class ChainHooks:
                 return False
         return True
 
+    def wall_state(self) -> WallStatus | None:
+        """First hook that recorded a wrap-up-swallowed wall wins."""
+        for hook in self._hooks:
+            probe_state = getattr(hook, "wall_state", None)
+            if callable(probe_state):
+                state = probe_state()
+                if isinstance(state, WallStatus):
+                    return state
+            probe_status = getattr(hook, "wall_status", None)
+            if callable(probe_status):
+                status = probe_status()
+                if status in ("failed", "budget_exhausted"):
+                    probe_kind = getattr(hook, "wall_failure_kind", None)
+                    kind = probe_kind() if callable(probe_kind) else None
+                    return WallStatus(
+                        status=status,
+                        failure_kind=kind if isinstance(kind, str) else None,
+                    )
+        return None
+
     def wall_status(self) -> str | None:
         """First hook that recorded a wrap-up-swallowed wall wins.
 
@@ -562,6 +598,9 @@ class ChainHooks:
         product hooks that never wraps up answers None without needing the
         method.
         """
+        state = self.wall_state()
+        if state is not None:
+            return state.status
         for hook in self._hooks:
             probe = getattr(hook, "wall_status", None)
             if callable(probe):
@@ -572,6 +611,9 @@ class ChainHooks:
 
     def wall_failure_kind(self) -> str | None:
         """First hook that recorded a wrap-up-swallowed failure kind wins."""
+        state = self.wall_state()
+        if state is not None and state.failure_kind is not None:
+            return state.failure_kind
         for hook in self._hooks:
             probe = getattr(hook, "wall_failure_kind", None)
             if callable(probe):

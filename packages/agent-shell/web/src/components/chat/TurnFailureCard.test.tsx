@@ -183,4 +183,89 @@ describe('readFailureDetail', () => {
       kind: 'transport',
     });
   });
+
+  it('T-UI-R4-01 & T-UI-R5-01..03: 空回合诊断抽屉展示分类、模型、回合、重试次数与证据布尔值，支持键盘 Esc 关闭并还原焦点', async () => {
+    const emptyDetail = readFailureDetail({
+      errorKind: 'empty_model_turn',
+      provider: 'anthropic',
+      model: 'claude-sonnet',
+      round: 2,
+      originalRound: 1,
+      retryCount: 2,
+      finishReason: 'stop',
+      evidence: {
+        responseReceived: true,
+        finalTextPresent: false,
+        reasoningPresent: true,
+        rawToolCallsPresent: false,
+        normalizedToolCallsPresent: false,
+        finishReason: 'stop',
+      },
+    });
+    expect(emptyDetail?.kind).toBe('empty_model_turn');
+
+    render(
+      <TurnFailureCard
+        detail={emptyDetail}
+        reason="no tool calls and no final response"
+        traceId="trace_p26_ui"
+        action={(a) =>
+          a.kind === 'retry'
+            ? { onClick: () => {}, disabled: true, busy: true, hint: 'retrying' }
+            : null
+        }
+      />,
+    );
+
+    const card = screen.getByTestId('turn-failure');
+    expect(card.getAttribute('role')).toBe('status');
+    expect(screen.getByText('The model returned no actionable response')).toBeTruthy();
+
+    const retryBtn = screen.getByText('Continue') as HTMLButtonElement;
+    expect(retryBtn.disabled).toBe(true);
+    expect(retryBtn.getAttribute('aria-busy')).toBe('true');
+
+    const trigger = screen.getByText('Details') as HTMLButtonElement;
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByTestId('turn-failure-details');
+    expect(dialog.getAttribute('role')).toBe('dialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.textContent).toContain('Empty model turn');
+    expect(dialog.textContent).toContain('anthropic / claude-sonnet');
+    expect(dialog.textContent).toContain('1');
+    expect(dialog.textContent).toContain('2');
+    expect(dialog.textContent).toContain('trace_p26_ui');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await Promise.resolve();
+    expect(screen.queryByTestId('turn-failure-details')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('工具调用标准化丢失显示专门诊断说明，认证/网络/工具错误使用 role=alert', () => {
+    const normDetail = readFailureDetail({
+      errorKind: 'provider_tool_call_normalization',
+      evidence: {
+        rawToolCallsPresent: true,
+        normalizedToolCallsPresent: false,
+      },
+    });
+    const { rerender } = render(
+      <TurnFailureCard
+        detail={normDetail}
+        reason="provider emitted raw tool call that normalized to empty"
+      />,
+    );
+    expect(screen.getByTestId('turn-failure').getAttribute('role')).toBe('status');
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByTestId('turn-failure-details').textContent).toContain(
+      'Raw received, dropped during normalization',
+    );
+
+    rerender(<TurnFailureCard detail={{ kind: 'auth' }} reason="401" />);
+    expect(screen.getByTestId('turn-failure').getAttribute('role')).toBe('alert');
+  });
 });

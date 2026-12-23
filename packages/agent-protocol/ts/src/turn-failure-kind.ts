@@ -22,6 +22,8 @@ export type TurnFailureKind =
   | 'license'
   | 'empty_model_turn'
   | 'provider_empty_stream'
+  | 'provider_tool_call_normalization'
+  | 'tool_execution'
   | 'unknown';
 
 /** Every kind, in the order diagnostics list them. */
@@ -35,8 +37,23 @@ export const TURN_FAILURE_KINDS: readonly TurnFailureKind[] = [
   'license',
   'empty_model_turn',
   'provider_empty_stream',
+  'provider_tool_call_normalization',
+  'tool_execution',
   'unknown',
 ];
+
+/** Sanitized boolean and enum completion evidence for diagnostics. */
+export interface TurnFailureEvidence {
+  responseReceived?: boolean;
+  finalTextPresent?: boolean;
+  reasoningPresent?: boolean;
+  toolCallsPresent?: boolean;
+  rawToolCallsPresent?: boolean;
+  normalizedToolCallsPresent?: boolean;
+  finishReason?: string;
+  transportInterrupted?: boolean;
+  parseFailed?: boolean;
+}
 
 /** Structured failure detail persisted with a turn (`messageMetadata.failure`). */
 export interface TurnFailureDetail {
@@ -46,6 +63,13 @@ export interface TurnFailureDetail {
   /** Provider attempts spent on the request, including the last. */
   attempts?: number;
   statusCode?: number;
+  provider?: string;
+  model?: string;
+  round?: number;
+  originalRound?: number;
+  retryCount?: number;
+  finishReason?: string;
+  evidence?: TurnFailureEvidence;
 }
 
 /**
@@ -62,6 +86,34 @@ export function readTurnFailureKind(value: unknown): TurnFailureKind | undefined
   return typeof value === 'string' && (TURN_FAILURE_KINDS as readonly string[]).includes(value)
     ? (value as TurnFailureKind)
     : undefined;
+}
+
+function readTurnFailureEvidence(value: unknown): TurnFailureEvidence | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const out: TurnFailureEvidence = {};
+  let hasField = false;
+  const boolKeys = [
+    'responseReceived',
+    'finalTextPresent',
+    'reasoningPresent',
+    'toolCallsPresent',
+    'rawToolCallsPresent',
+    'normalizedToolCallsPresent',
+    'transportInterrupted',
+    'parseFailed',
+  ] as const;
+  for (const key of boolKeys) {
+    if (typeof raw[key] === 'boolean') {
+      out[key] = raw[key];
+      hasField = true;
+    }
+  }
+  if (typeof raw.finishReason === 'string' && raw.finishReason) {
+    out.finishReason = raw.finishReason.slice(0, 64);
+    hasField = true;
+  }
+  return hasField ? out : undefined;
 }
 
 /**
@@ -82,11 +134,36 @@ export function readTurnFailureDetail(value: unknown): TurnFailureDetail | undef
     typeof record.statusCode === 'number' && Number.isFinite(record.statusCode)
       ? record.statusCode
       : undefined;
+  const provider =
+    typeof record.provider === 'string' && record.provider ? record.provider : undefined;
+  const model = typeof record.model === 'string' && record.model ? record.model : undefined;
+  const round =
+    typeof record.round === 'number' && Number.isFinite(record.round) ? record.round : undefined;
+  const originalRound =
+    typeof record.originalRound === 'number' && Number.isFinite(record.originalRound)
+      ? record.originalRound
+      : undefined;
+  const retryCount =
+    typeof record.retryCount === 'number' && Number.isFinite(record.retryCount)
+      ? record.retryCount
+      : undefined;
+  const finishReason =
+    typeof record.finishReason === 'string' && record.finishReason
+      ? record.finishReason.slice(0, 64)
+      : undefined;
+  const evidence = readTurnFailureEvidence(record.evidence);
   return {
     kind,
     ...(proxy ? { proxy } : {}),
     ...(attempts !== undefined ? { attempts } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(provider ? { provider } : {}),
+    ...(model ? { model } : {}),
+    ...(round !== undefined ? { round } : {}),
+    ...(originalRound !== undefined ? { originalRound } : {}),
+    ...(retryCount !== undefined ? { retryCount } : {}),
+    ...(finishReason ? { finishReason } : {}),
+    ...(evidence ? { evidence } : {}),
   };
 }
 

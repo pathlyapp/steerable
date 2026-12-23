@@ -148,6 +148,13 @@ export interface TurnFailureInfo {
   attempts?: number;
   /** HTTP status when the provider answered with one. */
   statusCode?: number;
+  provider?: string;
+  model?: string;
+  round?: number;
+  originalRound?: number;
+  retryCount?: number;
+  finishReason?: string;
+  evidence?: Record<string, unknown>;
 }
 
 export interface CoreLoopTurnOutcome {
@@ -168,6 +175,8 @@ export interface CoreLoopTurnOutcome {
   traceId?: string;
   /** Structured classification for a failed terminal completion. */
   failure?: TurnFailureInfo;
+  /** Sanitized diagnostic summary emitted on failed or budget_exhausted turns. */
+  diagnostics?: Record<string, unknown>;
   /** W6-9: the run's accumulated billable usage (+ costUsd when priced). */
   usage?: {
     promptTokens: number;
@@ -684,6 +693,7 @@ export async function streamCoreLoopTurn(
             reason: done.reason ?? (done.cancelled ? 'aborted_by_user' : undefined),
             traceId: done.traceId,
             failure: done.failure,
+            diagnostics: done.diagnostics,
             usage: done.usage,
             treeUsage: done.treeUsage,
           });

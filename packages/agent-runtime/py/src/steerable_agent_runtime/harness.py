@@ -174,6 +174,10 @@ class _BeforeCompletionOnly(NoopHooks):
         probe = getattr(self._inner, "wall_failure_kind", None)
         return probe() if callable(probe) else None
 
+    def wall_state(self) -> Any:
+        probe = getattr(self._inner, "wall_state", None)
+        return probe() if callable(probe) else None
+
 
 class _PostToolResultOnly(NoopHooks):
     def __init__(self, inner: LoopHooks) -> None:

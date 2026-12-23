@@ -37,6 +37,7 @@ from .hooks import (
     DecisionNote,
     NoopHooks,
     PreStepAction,
+    WallStatus,
 )
 
 if TYPE_CHECKING:
@@ -420,7 +421,18 @@ _EMPTY_TURN_CONTINUE_NOTICE = "\n".join([
     "请基于已获得的工具结果继续执行下一步：调用完成任务所需的下一个工具，或者直接向用户给出最终答复。",
     "不要重复执行已经成功的工具，不要只输出思考过程，也不要声称尚未执行的操作已经完成。",
 ])
+_GENERIC_EMPTY_TURN_RETRY_NOTICE = "\n".join([
+    "本轮没有生成面向用户的最终答复。",
+    "请直接向用户返回清晰的最终回答；若因信息不足无法回答，请直接说明原因。",
+    "不要只输出思考过程。",
+])
 _EMPTY_TURN_FAILURE_KINDS = {"empty_model_turn", "provider_empty_stream"}
+_SAFETY_BLOCKED_FINISH_REASONS = {"content_filter", "safety"}
+_USER_EMPTY_TURN_TASK_INTENT = re.compile(
+    r"(检查|排查|修复|修改|编辑|写入|创建|生成|构建|编译|安装|部署|删除|重构|扫描|定位|"
+    r"\b(?:fix|debug|inspect|edit|write|create|build|refactor|scan)\b)",
+    re.IGNORECASE,
+)
 
 
 # Narration rounds per turn. One-shot proved too brittle against stochastic
@@ -501,23 +513,22 @@ class AntiHallucinationHooks(NoopHooks):
         self._route: DataNeedRoute | None = None
         self._retries = 0
         self._empty_turn_retries = 0
+        self._generic_empty_turn_retries = 0
         self._narrations = 0
-        #: The wall a narration round swallowed (first one wins). The loop
-        #: reports ``completed`` once the narration round answers, which the
-        #: host would otherwise read as "the model decided it was done".
-        self._wall_status: str | None = None
-        #: Structured failure kind paired with ``_wall_status`` when the wall
-        #: was ``failed`` (e.g. ``empty_model_turn``). Preserved so the host
-        #: does not lose the classification after a narration wrap-up.
-        self._wall_failure_kind: str | None = None
+        #: Structured pre-narration terminal wall (first one wins).
+        self._wall: WallStatus | None = None
+
+    def wall_state(self) -> WallStatus | None:
+        """Structured pre-wrap-up terminal wall, for CoreLoop & sidecar mapping."""
+        return self._wall
 
     def wall_status(self) -> str | None:
         """Pre-wrap-up terminal status, for the host's completion mapping."""
-        return self._wall_status
+        return self._wall.status if self._wall is not None else None
 
     def wall_failure_kind(self) -> str | None:
         """Pre-wrap-up failure kind, for the host's failure card classification."""
-        return self._wall_failure_kind
+        return self._wall.failure_kind if self._wall is not None else None
 
     # -- pre_step: data-need routing → tool_choice on the first round ------
 
@@ -588,36 +599,50 @@ class AntiHallucinationHooks(NoopHooks):
         content = draft.content.strip()
 
         failure_kind = draft.failure_kind
+        safety_blocked = (
+            draft.evidence.provider_finish_reason in _SAFETY_BLOCKED_FINISH_REASONS
+        )
+        recoverable_empty_kind = (
+            not safety_blocked and failure_kind in _EMPTY_TURN_FAILURE_KINDS
+        )
         mid_task_execution = draft.tool_calls_used > 0
         initial_execution = (
             draft.tool_calls_used == 0
             and draft.tool_successes == 0
+            and self._route != "allow_no_tool"
             and (
                 detect_execution_intent_in_user_message(cfg.user_question)
+                or bool(_USER_EMPTY_TURN_TASK_INTENT.search(cfg.user_question or ""))
+                or user_has_data_query_intent(cfg.user_question)
                 or self._route == "require_tool"
             )
         )
-        empty_turn_recovery = (
+        if (
             cfg.enable_deferred
-            and cfg.tools_available
             and self._narrations == 0
             and not content
             and not draft.had_tool_calls
-            and failure_kind in _EMPTY_TURN_FAILURE_KINDS
-            and self._empty_turn_retries < 2
-            and (mid_task_execution or initial_execution)
-        )
-        if empty_turn_recovery:
-            self._empty_turn_retries += 1
-            return CompletionAction(
-                kind="retry",
-                message=(
-                    _EMPTY_TURN_CONTINUE_NOTICE
-                    if mid_task_execution
-                    else _EMPTY_TURN_RETRY_NOTICE
-                ),
-                reason="empty_turn_recovery",
-            )
+            and recoverable_empty_kind
+        ):
+            if cfg.tools_available and (mid_task_execution or initial_execution):
+                if self._empty_turn_retries < 2:
+                    self._empty_turn_retries += 1
+                    return CompletionAction(
+                        kind="retry",
+                        message=(
+                            _EMPTY_TURN_CONTINUE_NOTICE
+                            if mid_task_execution
+                            else _EMPTY_TURN_RETRY_NOTICE
+                        ),
+                        reason="empty_turn_recovery",
+                    )
+            elif draft.tool_calls_used == 0 and self._generic_empty_turn_retries < 1:
+                self._generic_empty_turn_retries += 1
+                return CompletionAction(
+                    kind="retry",
+                    message=_GENERIC_EMPTY_TURN_RETRY_NOTICE,
+                    reason="generic_empty_turn_recovery",
+                )
 
         # Narration: terminal with tool activity but no text. Only when there
         # is something to summarize (a naked no-tool no-content failure gains
@@ -631,13 +656,13 @@ class AntiHallucinationHooks(NoopHooks):
             and draft.tool_calls_used > 0
         ):
             self._narrations += 1
-            # Remember the wall the narration is papering over — the loop
-            # reports ``completed`` after this round, and the host needs the
-            # original status (and failure kind) to know the task did not
-            # actually finish.
-            if self._wall_status is None:
-                self._wall_status = draft.status
-                self._wall_failure_kind = draft.failure_kind
+            if self._wall is None:
+                self._wall = WallStatus(
+                    status=draft.status,  # type: ignore[arg-type]
+                    reason=draft.reason,
+                    failure_kind=draft.failure_kind,
+                    original_round=draft.round_index,
+                )
             return CompletionAction(
                 kind="narrate",
                 message=(

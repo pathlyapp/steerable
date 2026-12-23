@@ -25,7 +25,7 @@
  */
 
 /** Why a turn can be continued, as far as the store can tell. */
-export type ResumableReason = 'interrupted' | 'failed' | 'cancelled';
+export type ResumableReason = 'interrupted' | 'failed' | 'cancelled' | 'budget_exhausted';
 
 export interface ResumableTurnInput {
   /** The `turn_active` marker survived: a turn began and never settled. */
@@ -65,5 +65,43 @@ export function resumableTurn(input: ResumableTurnInput): ResumableReason | null
 function statusReason(status: string | null | undefined): ResumableReason | null {
   if (status === 'failed') return 'failed';
   if (status === 'cancelled') return 'cancelled';
+  if (status === 'budget_exhausted') return 'budget_exhausted';
   return null;
+}
+
+export interface PendingReconciliationLike {
+  id: string;
+  toolName: string;
+  status: string;
+}
+
+export type ManualRetryReconciliationDecision =
+  | { allowed: true }
+  | {
+      allowed: false;
+      reconciliationIds: string[];
+      blockingTools: string[];
+      message: string;
+    };
+
+/**
+ * Blocks automatic manual-retry replay when non-idempotent outward tools ended
+ * in `outcome_unknown` (`status === 'pending'`). The operator must reconcile
+ * whether the external side effect committed before resuming the turn.
+ */
+export function checkManualRetryReconciliationGate(
+  records: readonly PendingReconciliationLike[],
+): ManualRetryReconciliationDecision {
+  const unresolved = records.filter((rec) => rec.status === 'pending');
+  if (unresolved.length === 0) {
+    return { allowed: true };
+  }
+  const reconciliationIds = unresolved.map((rec) => rec.id);
+  const blockingTools = Array.from(new Set(unresolved.map((rec) => rec.toolName)));
+  return {
+    allowed: false,
+    reconciliationIds,
+    blockingTools,
+    message: `Pending outcome reconciliation required for non-idempotent tool(s): ${blockingTools.join(', ')}`,
+  };
 }

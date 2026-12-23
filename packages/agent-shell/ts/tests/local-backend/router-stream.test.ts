@@ -2362,3 +2362,163 @@ describe('W7-1 crash: a lost sidecar leaves the turn resumable', () => {
     expect(messages.map((m) => m.role)).toEqual(['assistant', 'user']);
   });
 });
+
+describe('Phase 26 empty-turn failure fidelity, manual retry & diagnostics', () => {
+  it('T-UNIT-R1-06 & R5-01: preserves empty_model_turn metadata, keeps old failed message on manual retry, and links retryOf', async () => {
+    installStream(() => {}, {
+      status: 'failed',
+      reason: '',
+      traceId: 'trace_empty_1',
+      failure: {
+        errorKind: 'empty_model_turn',
+        round: 2,
+        retryCount: 2,
+        finishReason: 'stop',
+        evidence: {
+          responseReceived: true,
+          finalTextPresent: false,
+          reasoningPresent: true,
+          rawToolCallsPresent: false,
+          normalizedToolCallsPresent: false,
+        },
+      },
+    });
+    const chat = await seedChat();
+    const router = makeRouter();
+
+    await router.handleStream(
+      {
+        method: 'POST',
+        path: `/api/v2/chats/${chat.id}/send`,
+        body: { message: '检查项目中的测试失败原因并修复' },
+      },
+      makeEmitCapture().emit,
+    );
+
+    const afterFail = await h.store.listMessages(chat.id, 10);
+    expect(afterFail.map((m) => m.role)).toEqual(['assistant', 'user']);
+    const failedAssistant = afterFail[0];
+    const failedMeta = JSON.parse(failedAssistant.messageMetadata ?? '{}');
+    expect(failedMeta.completionStatus).toBe('failed');
+    expect(failedMeta.completionReason).toBe('no tool calls and no final response');
+    expect(failedMeta.failure.errorKind).toBe('empty_model_turn');
+    expect(failedMeta.failure.retryCount).toBe(2);
+    expect(typeof failedMeta.failure.provider).toBe('string');
+    expect(typeof failedMeta.failure.model).toBe('string');
+
+    // Sanitized empty-turn diagnostic query endpoint (P2-03)
+    const diagRes = await router.handle({
+      method: 'GET',
+      path: `/api/v2/local/diagnostics/empty-turn?chatId=${encodeURIComponent(chat.id)}`,
+    });
+    expect(diagRes?.status).toBe(200);
+    const diagBody = diagRes?.data as {
+      latest: Record<string, unknown>;
+      countsByKind: Record<string, number>;
+    };
+    expect(diagBody.latest.failureKind).toBe('empty_model_turn');
+    expect(diagBody.latest.traceId).toBe('trace_empty_1');
+    expect(diagBody.countsByKind.empty_model_turn).toBe(1);
+    expect(JSON.stringify(diagBody)).not.toContain('检查项目中的测试失败原因并修复');
+
+    // Manual retry (resume=true): old failed message preserved + new message carries retryOf
+    installStream(
+      (opts) => {
+        opts.onText('测试已修复并通过。');
+      },
+      { status: 'completed', traceId: 'trace_retry_ok' },
+    );
+    await router.handleStream(
+      {
+        method: 'POST',
+        path: `/api/v2/chats/${chat.id}/send`,
+        body: { resume: true },
+      },
+      makeEmitCapture().emit,
+    );
+
+    const afterRetry = await h.store.listMessages(chat.id, 10);
+    expect(afterRetry.map((m) => m.role)).toEqual(['assistant', 'assistant', 'user']);
+    const newAssistant = afterRetry[0];
+    const preservedFailed = afterRetry[1];
+    expect(preservedFailed.id).toBe(failedAssistant.id);
+    const preservedMeta = JSON.parse(preservedFailed.messageMetadata ?? '{}');
+    expect(preservedMeta.completionStatus).toBe('failed');
+    expect(preservedMeta.continuedReason).toBe('failed');
+    expect(typeof preservedMeta.continuedAt).toBe('string');
+    const newMeta = JSON.parse(newAssistant.messageMetadata ?? '{}');
+    expect(newMeta.completionStatus).toBe('completed');
+    expect(newMeta.retryOf).toBe(failedAssistant.id);
+  });
+
+  it('T-UNIT-R5-03: blocks manual retry automatic replay when pending non-idempotent reconciliation exists', async () => {
+    const { ensurePhase9Store } = await import('../../src/storage/fde-fallback.js');
+    installStream(() => {}, {
+      status: 'failed',
+      reason: 'tool outcome unknown',
+      failure: { errorKind: 'tool_execution' },
+    });
+    const chat = await seedChat();
+    const router = makeRouter();
+    await router.handleStream(
+      {
+        method: 'POST',
+        path: `/api/v2/chats/${chat.id}/send`,
+        body: { message: '提交外部工单' },
+      },
+      makeEmitCapture().emit,
+    );
+
+    await ensurePhase9Store(h.store).createPendingReconciliation({
+      chatId: chat.id,
+      toolName: 'submit_ticket',
+      argsDigest: 'deadbeef12345678',
+      argsPreview: '{}',
+      errorDetail: 'connection dropped after write',
+    });
+
+    const { seen } = installStream(() => {}, { status: 'completed' });
+    const cap = makeEmitCapture();
+    const res = await router.handleStream(
+      {
+        method: 'POST',
+        path: `/api/v2/chats/${chat.id}/send`,
+        body: { resume: true },
+      },
+      cap.emit,
+    );
+    expect(res?.status).toBe(409);
+    expect(seen).toHaveLength(0);
+    expect(cap.byType('reconciliation_required')).toHaveLength(1);
+    expect(cap.byType('reconciliation_required')[0].data).toMatchObject({
+      blockingTools: ['submit_ticket'],
+    });
+  });
+
+  it('P5-01: /api/v2/local/diagnostics/runtime reports sanitized provenance without raw secrets', async () => {
+    process.env.STEERABLE_LOCAL_LINK_PROVENANCE = JSON.stringify({
+      linked: true,
+      steerableVersion: '0.14.34',
+      keelVersion: '1.0.18',
+      skipTs: false,
+      skipNative: false,
+    });
+    try {
+      const res = await makeRouter().handle({
+        method: 'GET',
+        path: '/api/v2/local/diagnostics/runtime',
+      });
+      expect(res?.status).toBe(200);
+      expect(res?.data).toMatchObject({
+        localLinkActive: true,
+        provenance: {
+          linked: true,
+          steerableVersion: '0.14.34',
+          keelVersion: '1.0.18',
+        },
+      });
+    } finally {
+      delete process.env.STEERABLE_LOCAL_LINK_PROVENANCE;
+    }
+  });
+});

@@ -1088,3 +1088,132 @@ def test_acp_permission_by_kind_narrows_a_permissive_default() -> None:
     assert policy.decide("read") == "allow"
     assert policy.decide("execute") == "reject"
     assert policy.matched_by("execute") == "kind"
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_empty_turn_returns_sanitized_summary_and_counts() -> None:
+    """P2-03 & T-UNIT-R1-06: diagnostics.empty_turn exposes classification,
+    counts, round, retryCount, and traceId while omitting prompts, tool args,
+    and credentials."""
+    import json
+    from steerable_agent_protocol.generated import HarnessTrace, TraceEvent
+    from steerable_agent_runtime.loop import LoopEvent
+    from steerable_sidecar.sidecar import Sidecar as SidecarCls
+
+    app = SidecarCls()
+
+    class Capture:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict]] = []
+
+        async def emit_notification(
+            self, method: str, params: dict | None = None
+        ) -> None:
+            self.events.append((method, params or {}))
+
+    transport = Capture()
+    await SidecarCls._emit_loop_event(
+        transport,  # type: ignore[arg-type]
+        "s-empty",
+        LoopEvent(
+            "completion",
+            {
+                "round": 2,
+                "originalRound": 0,
+                "finishReason": "stop",
+                "status": "failed",
+                "reason": "no tool calls and no final response",
+                "failureKind": "empty_model_turn",
+                "evidence": {
+                    "responseReceived": True,
+                    "finalTextPresent": False,
+                    "reasoningPresent": True,
+                    "toolCallsPresent": False,
+                    "rawToolCallsPresent": False,
+                    "normalizedToolCallsPresent": False,
+                    "finishReason": "stop",
+                    "transportInterrupted": False,
+                    "parseFailed": False,
+                    "leakedPrompt": "SECRET_PROMPT_SHOULD_BE_DROPPED",
+                },
+            },
+        ),
+        trace_id="trace_p26_1",
+        model="claude-sonnet",
+        provider="anthropic",
+        chat_id="chat-p26",
+        empty_turn_retries=2,
+        on_empty_turn_diagnostic=app._record_empty_turn_diagnostic,
+    )
+
+    _, done = transport.events[-1]
+    assert done["failure"]["errorKind"] == "empty_model_turn"
+    assert done["failure"]["retryCount"] == 2
+    assert done["failure"]["originalRound"] == 0
+    assert "leakedPrompt" not in json.dumps(done)
+
+    by_chat = await app._handle_diagnostics_empty_turn({"chatId": "chat-p26"})
+    assert by_chat["latest"]["traceId"] == "trace_p26_1"
+    assert by_chat["latest"]["failureKind"] == "empty_model_turn"
+    assert by_chat["latest"]["retryCount"] == 2
+    assert by_chat["latest"]["round"] == 2
+    assert by_chat["countsByKind"] == {"empty_model_turn": 1}
+    assert "SECRET_PROMPT_SHOULD_BE_DROPPED" not in json.dumps(by_chat)
+
+    await app.storage.upsert_trace(
+        HarnessTrace(
+            traceId="trace_stored_1",
+            sessionId="s1",
+            status="failed",
+            durationMs=10,
+            hadError=True,
+            eventCount=2,
+            spanCount=0,
+            createdAt="2026-12-22T00:00:00Z",
+            updatedAt="2026-12-22T00:00:00Z",
+        )
+    )
+    await app.storage.append_events(
+        "trace_stored_1",
+        [
+            TraceEvent(
+                traceId="trace_stored_1",
+                sequence=1,
+                timestampMs=1,
+                kind="hook_action",
+                name="hook_action",
+                payload={
+                    "action": "retry",
+                    "reason": "empty_turn_recovery",
+                    "retryIndex": 1,
+                    "round": 0,
+                },
+            ),
+            TraceEvent(
+                traceId="trace_stored_1",
+                sequence=2,
+                timestampMs=2,
+                kind="completion",
+                name="completion",
+                payload={
+                    "round": 1,
+                    "status": "failed",
+                    "failureKind": "provider_tool_call_normalization",
+                    "finishReason": "stop",
+                    "evidence": {
+                        "responseReceived": True,
+                        "rawToolCallsPresent": True,
+                        "normalizedToolCallsPresent": False,
+                        "parseFailed": True,
+                        "secretApiKey": "sk-secret-must-not-appear",
+                    },
+                },
+            ),
+        ],
+    )
+    by_trace = await app._handle_diagnostics_empty_turn({"traceId": "trace_stored_1"})
+    assert by_trace["latest"]["failureKind"] == "provider_tool_call_normalization"
+    assert by_trace["latest"]["retryCount"] == 1
+    assert by_trace["latest"]["evidence"]["rawToolCallsPresent"] is True
+    assert by_trace["latest"]["evidence"]["normalizedToolCallsPresent"] is False
+    assert "sk-secret-must-not-appear" not in json.dumps(by_trace)

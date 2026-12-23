@@ -565,9 +565,9 @@ async def test_narration_round_on_empty_terminal() -> None:
     events = await collect(loop.run([LLMMessage.text_of("user", "取数")], tools=TOOLS))
 
     final = final_completion(events)
-    # 与 TS 循环一致：narration 成功产出文本后 emit completed
-    # （narration 失败才回退原始 failed/budget_exhausted decision）。
-    assert final["status"] == "completed"
+    # narration 产出总结文本，但终态仍保留原始 failed（二十六期 P1-03）。
+    assert final["status"] == "failed"
+    assert final["failureKind"] == "tool_execution"
     assert final["textLength"] == len("工具连续失败，未能获取数据。")
     # narration 请求进了 transcript
     last_call = provider.calls[-1]
@@ -613,9 +613,12 @@ async def test_narration_records_the_wall_it_swallowed() -> None:
     )
     events = await collect(loop.run([LLMMessage.text_of("user", "取数")], tools=TOOLS))
 
-    # loop 自己的终态仍是 completed（兜底轮的文本），但 hook 记住了墙。
-    assert final_completion(events)["status"] == "completed"
+    # CoreLoop 保留兜底前的原始墙状态（failed + tool_execution），不再漂白成 completed。
+    assert final_completion(events)["status"] == "failed"
+    assert final_completion(events)["failureKind"] == "tool_execution"
     assert hooks.wall_status() == "failed"
+    assert hooks.wall_state() is not None
+    assert hooks.wall_state().original_round == 2
 
 
 @pytest.mark.asyncio
@@ -703,7 +706,8 @@ async def test_narration_second_chance_on_empty_wrap_up() -> None:
     events = await collect(loop.run([LLMMessage.text_of("user", "取数")], tools=TOOLS))
 
     final = final_completion(events)
-    assert final["status"] == "completed"
+    assert final["status"] == "failed"
+    assert final["failureKind"] == "tool_execution"
     assert final["textLength"] == len("工具失败了，没能拿到数据。")
     narrations = [
         e for e in events
@@ -928,16 +932,47 @@ async def test_empty_turn_route_can_recover_without_execution_word() -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_turn_with_allow_no_tool_route_is_accepted() -> None:
+async def test_empty_turn_with_allow_no_tool_route_gets_one_generic_recovery() -> None:
     hooks = AntiHallucinationHooks(
         make_provider([]),
         AntiHallucinationConfig(user_question="查一下状态", enable_routing=False),
     )
     hooks._route = "allow_no_tool"
 
-    action = await hooks.before_completion(empty_draft(), None)
+    first = await hooks.before_completion(empty_draft(), None)
+    assert first.kind == "retry"
+    assert first.reason == "generic_empty_turn_recovery"
 
-    assert action.kind == "accept"
+    second = await hooks.before_completion(empty_draft(), None)
+    assert second.kind == "accept"
+
+
+@pytest.mark.asyncio
+async def test_empty_turn_excludes_safety_refusal_and_tool_normalization() -> None:
+    from steerable_agent_runtime.hooks import CompletionEvidence
+
+    hooks = AntiHallucinationHooks(
+        make_provider([]),
+        AntiHallucinationConfig(user_question="检查项目中的测试失败原因并修复", enable_routing=False),
+    )
+    safety_draft = CompletionDraft(
+        status="failed",
+        reason="response blocked by provider content filter",
+        content="",
+        round_index=0,
+        had_tool_calls=False,
+        tool_calls_used=0,
+        tool_successes=0,
+        failure_kind="empty_model_turn",
+        evidence=CompletionEvidence(
+            response_received=True,
+            provider_finish_reason="content_filter",
+        ),
+    )
+    assert (await hooks.before_completion(safety_draft, None)).kind == "accept"
+
+    norm_draft = empty_draft(failure_kind="provider_tool_call_normalization")
+    assert (await hooks.before_completion(norm_draft, None)).kind == "accept"
 
 
     provider = make_provider(

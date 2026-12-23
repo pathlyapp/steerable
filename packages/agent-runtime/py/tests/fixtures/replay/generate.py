@@ -27,7 +27,11 @@ import json
 import random
 from pathlib import Path
 
-from steerable_agent_runtime import HarnessExecutionState, reduce_execution_state
+from steerable_agent_runtime import (
+    REDUCED_TRACE_SCHEMA_VERSION,
+    HarnessExecutionState,
+    reduce_execution_state,
+)
 
 HERE = Path(__file__).parent
 
@@ -58,6 +62,7 @@ def ev(step_dict, decision_dict):
 
 def initial_state() -> dict:
     return {
+        "schemaVersion": REDUCED_TRACE_SCHEMA_VERSION,
         "runId": "hrun_fixture",
         "goalId": "goal_fixture",
         "status": "planning",
@@ -155,7 +160,162 @@ def fixture_fuzz() -> dict:
     return build_fixture("fuzz", events)
 
 
-FIXTURES = [fixture_basic, fixture_dedupe_and_unknown, fixture_budget_exhausted, fixture_fuzz]
+def fixture_empty_text() -> dict:
+    events = [
+        ev(
+            step(0, finishReason="stop", toolCalls=[], toolCallCount=0, textLength=0),
+            decision(
+                "failed",
+                reason="no tool calls and no final response",
+                confidence=0.75,
+                failureKind="empty_model_turn",
+                turnEvidence={
+                    "responseReceived": True,
+                    "finalTextPresent": False,
+                    "reasoningPresent": False,
+                    "toolCallsPresent": False,
+                    "rawToolCallsPresent": False,
+                    "normalizedToolCallsPresent": False,
+                    "finishReason": "stop",
+                    "transportInterrupted": False,
+                    "parseFailed": False,
+                },
+            ),
+        ),
+    ]
+    return build_fixture("empty_text", events)
+
+
+def fixture_reasoning_only() -> dict:
+    events = [
+        ev(
+            step(0, finishReason="stop", toolCalls=[], toolCallCount=0, textLength=0),
+            decision(
+                "failed",
+                reason="no tool calls and no final response",
+                confidence=0.75,
+                failureKind="empty_model_turn",
+                turnEvidence={
+                    "responseReceived": True,
+                    "finalTextPresent": False,
+                    "reasoningPresent": True,
+                    "toolCallsPresent": False,
+                    "rawToolCallsPresent": False,
+                    "normalizedToolCallsPresent": False,
+                    "finishReason": "stop",
+                    "transportInterrupted": False,
+                    "parseFailed": False,
+                },
+            ),
+        ),
+    ]
+    return build_fixture("reasoning_only", events)
+
+
+def fixture_raw_tool_call_dropped() -> dict:
+    events = [
+        ev(
+            step(0, finishReason="stop", toolCalls=[], toolCallCount=0, textLength=0),
+            decision(
+                "failed",
+                reason="provider emitted raw tool call that normalized to empty",
+                confidence=0.75,
+                failureKind="provider_tool_call_normalization",
+                turnEvidence={
+                    "responseReceived": True,
+                    "finalTextPresent": False,
+                    "reasoningPresent": False,
+                    "toolCallsPresent": False,
+                    "rawToolCallsPresent": True,
+                    "normalizedToolCallsPresent": False,
+                    "finishReason": "stop",
+                    "transportInterrupted": False,
+                    "parseFailed": True,
+                },
+            ),
+        ),
+    ]
+    return build_fixture("raw_tool_call_dropped", events)
+
+
+def fixture_provider_empty_stream() -> dict:
+    events = [
+        ev(
+            step(
+                0,
+                finishReason="provider_empty_stream",
+                toolCalls=[],
+                toolCallCount=0,
+                textLength=0,
+            ),
+            decision(
+                "failed",
+                reason="provider stream closed without completion chunks",
+                confidence=0.75,
+                failureKind="provider_empty_stream",
+                turnEvidence={
+                    "responseReceived": False,
+                    "finalTextPresent": False,
+                    "reasoningPresent": False,
+                    "toolCallsPresent": False,
+                    "rawToolCallsPresent": False,
+                    "normalizedToolCallsPresent": False,
+                    "finishReason": None,
+                    "transportInterrupted": False,
+                    "parseFailed": False,
+                },
+            ),
+        ),
+    ]
+    return build_fixture("provider_empty_stream", events)
+
+
+def fixture_narration_after_failure() -> dict:
+    events = [
+        ev(step(0, toolCalls=["scan"], toolCallCount=1), decision("executing")),
+        ev(
+            step(
+                2,
+                finishReason="stop",
+                toolCalls=[],
+                toolCallCount=0,
+                textLength=24,
+                originalRound=1,
+            ),
+            decision(
+                "failed",
+                reason="no tool calls and no final response",
+                confidence=1.0,
+                failureKind="empty_model_turn",
+                originalRound=1,
+                turnEvidence={
+                    "responseReceived": True,
+                    "finalTextPresent": True,
+                    "reasoningPresent": False,
+                    "toolCallsPresent": False,
+                    "rawToolCallsPresent": False,
+                    "normalizedToolCallsPresent": False,
+                    "finishReason": "stop",
+                    "transportInterrupted": False,
+                    "parseFailed": False,
+                },
+            ),
+        ),
+    ]
+    return build_fixture("narration_after_failure", events)
+
+
+FIXTURES = [
+    fixture_basic,
+    fixture_dedupe_and_unknown,
+    fixture_budget_exhausted,
+    fixture_fuzz,
+    fixture_empty_text,
+    fixture_reasoning_only,
+    fixture_raw_tool_call_dropped,
+    fixture_provider_empty_stream,
+    fixture_narration_after_failure,
+]
 
 
 def main() -> None:
