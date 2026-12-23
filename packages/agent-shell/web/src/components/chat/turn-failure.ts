@@ -144,6 +144,24 @@ export function failurePresentation(
         secondary: [],
         classified: true,
       };
+    case 'provider_tool_call_normalization':
+      return {
+        title: t('The model returned an unusable tool call'),
+        body: t(
+          'The provider emitted a raw tool call that failed normalization. Select Continue to retry, or switch to a model with standard tool-call support.',
+        ),
+        primary: { kind: 'retry' },
+        secondary: [{ kind: 'open-model-settings' }],
+        classified: true,
+      };
+    case 'tool_execution':
+      return {
+        title: t('Tool execution failed'),
+        body: t('Tools failed repeatedly during this turn. Check the diagnostic details, then select Continue.'),
+        primary: { kind: 'retry' },
+        secondary: [],
+        classified: true,
+      };
     case 'invalid_request':
       return {
         title: t('The model service rejected this request'),

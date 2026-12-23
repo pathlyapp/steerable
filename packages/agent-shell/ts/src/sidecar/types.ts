@@ -655,7 +655,21 @@ export interface SidecarStreamDone {
   status?: string;
   reason?: string;
   /** Structured classification for a failed terminal completion. */
-  failure?: { errorKind?: string; proxy?: string; attempts?: number; statusCode?: number };
+  failure?: {
+    errorKind?: string;
+    proxy?: string;
+    attempts?: number;
+    statusCode?: number;
+    provider?: string;
+    model?: string;
+    round?: number;
+    originalRound?: number;
+    retryCount?: number;
+    finishReason?: string;
+    evidence?: Record<string, unknown>;
+  };
+  /** Sanitized turn diagnostics for failure and budget-paused turns. */
+  diagnostics?: Record<string, unknown>;
   /** Sidecar TraceRecorder id — fetch the persisted run via `trace.fetch`. */
   traceId?: string;
   /**

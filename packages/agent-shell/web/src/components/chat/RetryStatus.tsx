@@ -21,6 +21,10 @@ export interface RetryState {
   startedAt: number;
   /** Delay the loop announced for this attempt, for the next tick. */
   delayMs?: number;
+  /** Hook retry reason (e.g. `empty_turn_recovery` vs network error). */
+  reason?: string;
+  /** 1-based retry index within the current pass. */
+  retryIndex?: number;
 }
 
 interface RetryStatusProps {
@@ -35,9 +39,19 @@ export function waitedSeconds(startedAt: number, now: number): number {
   return Math.max(0, Math.floor((now - startedAt) / 1000));
 }
 
-/** The line's text: bare "reconnecting", then the elapsed count. */
-export function retryLabel(startedAt: number, now: number): string {
+function isEmptyTurnRecoveryReason(reason: string | undefined): boolean {
+  return reason === 'empty_turn_recovery' || reason === 'generic_empty_turn_recovery';
+}
+
+/** The line's text: bare "reconnecting" (or empty-turn recovery), then the elapsed count. */
+export function retryLabel(startedAt: number, now: number, reason?: string): string {
   const waited = waitedSeconds(startedAt, now);
+  if (isEmptyTurnRecoveryReason(reason)) {
+    if (now - startedAt < RETRY_ELAPSED_VISIBLE_MS) {
+      return t('Model is retrying the task…');
+    }
+    return t('Model is retrying the task… ({seconds}s)', { seconds: waited });
+  }
   if (now - startedAt < RETRY_ELAPSED_VISIBLE_MS) {
     return t('Network unstable, reconnecting…');
   }
@@ -69,7 +83,7 @@ export function RetryStatus({ retry, now = Date.now }: RetryStatusProps) {
       data-testid="retry-status"
     >
       <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-r-transparent" />
-      <span>{retryLabel(retry.startedAt, current)}</span>
+      <span>{retryLabel(retry.startedAt, current, retry.reason)}</span>
     </motion.div>
   );
 }

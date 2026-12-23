@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resumableTurn } from '../../src/local-backend/resumable-turn.js';
+import {
+  checkManualRetryReconciliationGate,
+  resumableTurn,
+} from '../../src/local-backend/resumable-turn.js';
 
 // 「继续」的准入：中断、失败、用户停止三种可以续跑，正常完成的不行。
 const base = {
@@ -60,5 +63,34 @@ describe('resumableTurn', () => {
     expect(
       resumableTurn({ ...base, turnActive: true, lastMessageRole: null }),
     ).toBe('interrupted');
+  });
+
+  it('预算耗尽暂停（budget_exhausted）→ 用户可点击继续执行续跑', () => {
+    expect(
+      resumableTurn({ ...base, lastAssistantStatus: 'budget_exhausted' }),
+    ).toBe('budget_exhausted');
+  });
+});
+
+describe('checkManualRetryReconciliationGate', () => {
+  it('blocks manual retry when pending outcome_unknown non-idempotent tool exists', () => {
+    const gate = checkManualRetryReconciliationGate([
+      { id: 'rec_1', toolName: 'send_invoice', status: 'pending' },
+    ]);
+    expect(gate).toEqual({
+      allowed: false,
+      reconciliationIds: ['rec_1'],
+      blockingTools: ['send_invoice'],
+      message: expect.stringContaining('send_invoice'),
+    });
+  });
+
+  it('allows manual retry once reconciliations are resolved', () => {
+    expect(
+      checkManualRetryReconciliationGate([
+        { id: 'rec_1', toolName: 'send_invoice', status: 'confirmed_executed' },
+        { id: 'rec_2', toolName: 'post_webhook', status: 'confirmed_not_executed' },
+      ]),
+    ).toEqual({ allowed: true });
   });
 });

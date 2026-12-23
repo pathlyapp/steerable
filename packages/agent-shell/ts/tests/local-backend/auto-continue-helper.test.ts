@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AUTO_CONTINUE_MAX,
   driveWithAutoContinue,
+  mapEmptyTurnCompletionReason,
   resolveAutoContinueMax,
   shouldAutoContinue,
 } from '../../src/local-backend/auto-continue-helper.js';
@@ -181,5 +182,25 @@ describe('driveWithAutoContinue', () => {
       expect(result.pass.status).toBe(status);
       expect(passIndexes).toEqual([0]);
     }
+  });
+});
+
+describe('mapEmptyTurnCompletionReason', () => {
+  it('fills deterministic completionReason when empty-turn failure arrives with blank reason', () => {
+    expect(mapEmptyTurnCompletionReason('empty_model_turn', '')).toBe(
+      'no tool calls and no final response',
+    );
+    expect(mapEmptyTurnCompletionReason('provider_empty_stream', '   ')).toBe(
+      'provider stream closed without completion chunks',
+    );
+    expect(mapEmptyTurnCompletionReason('provider_tool_call_normalization', undefined)).toBe(
+      'provider emitted raw tool call that normalized to empty',
+    );
+  });
+
+  it('preserves explicit backend reason when present', () => {
+    expect(mapEmptyTurnCompletionReason('empty_model_turn', 'custom wall reason')).toBe(
+      'custom wall reason',
+    );
   });
 });

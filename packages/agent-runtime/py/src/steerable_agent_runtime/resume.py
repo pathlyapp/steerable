@@ -406,11 +406,73 @@ async def recover_dangling_compaction(
     return seq_after > seq_before
 
 
+_RETRY_TRANSIENT_KINDS = frozenset(
+    {
+        "loop.discipline_retry_notice",
+        "loop.narration_request",
+        "loop.soft_timeout_notice",
+        "loop.stream_cut_notice",
+    }
+)
+
+
+def prepare_manual_retry_transcript(items: "list[HistoryItem]") -> list[LLMMessage]:
+    """Project durable history items for a manual retry / resume pass.
+
+    Preserves the original user prompt and every executed tool-call / tool-result
+    pair while stripping:
+    - trailing loop-internal recovery or narration notices from the failed attempt
+      (plus any terminal non-tool assistant narration summary that answered a
+      ``loop.narration_request``);
+    - internal ``reasoning`` / ``reasoning_details`` from non-tool assistant
+      messages so reasoning is never re-submitted as user or assistant text.
+    """
+
+    from dataclasses import replace as dc_replace
+
+    trimmed = list(items)
+    while trimmed:
+        tail = trimmed[-1]
+        if tail.kind in _RETRY_TRANSIENT_KINDS:
+            trimmed.pop()
+            continue
+        if (
+            tail.message.role == "assistant"
+            and not tail.message.tool_calls
+            and len(trimmed) >= 2
+            and trimmed[-2].kind == "loop.narration_request"
+        ):
+            trimmed.pop()
+            trimmed.pop()
+            continue
+        if (
+            tail.message.role == "assistant"
+            and not tail.message.tool_calls
+            and not tail.message.content_text.strip()
+        ):
+            trimmed.pop()
+            continue
+        break
+
+    projected: list[LLMMessage] = []
+    for item in trimmed:
+        if item.kind in _RETRY_TRANSIENT_KINDS:
+            continue
+        msg = item.message
+        if msg.role == "assistant" and not msg.tool_calls and (
+            msg.reasoning is not None or msg.reasoning_details is not None
+        ):
+            msg = dc_replace(msg, reasoning=None, reasoning_details=None)
+        projected.append(msg)
+    return close_dangling_tool_calls(projected)
+
+
 async def load_history_transcript(
     storage: "HistoryStore",
     record_id: str,
     *,
     until_seq: int | None = None,
+    for_manual_retry: bool = False,
 ) -> list[LLMMessage] | None:
     """Resume from the durable record (Wave 1) — O(tail), boundary-aware.
 
@@ -428,4 +490,6 @@ async def load_history_transcript(
     items = await load_history_items(storage, record_id, until_seq=until_seq)
     if items is None:
         return None
+    if for_manual_retry:
+        return prepare_manual_retry_transcript(items)
     return [item.message for item in items]

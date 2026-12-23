@@ -364,6 +364,10 @@ class Sidecar:
         #: grow without limit; eviction only means a cached *_for_session
         #: decision is re-asked once.
         self._approval_sessions: OrderedDict[str, SessionApprovalCache] = OrderedDict()
+        #: Latest sanitized empty-turn diagnostics keyed by chatId + global latest + counts.
+        self._empty_turn_by_chat: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._last_empty_turn: dict[str, Any] | None = None
+        self._empty_turn_counts: dict[str, int] = {}
         self._transport: StdioJsonRpcTransport | None = None
         self._started_ms = int(time.monotonic() * 1000)
         self._wall_started_ms = int(time.time() * 1000)
@@ -409,6 +413,7 @@ class Sidecar:
         register("skills.list", self._handle_skills_list)
         register("trace.fetch", self._handle_trace_fetch)
         register("trace.export", self._handle_trace_export)
+        register("diagnostics.empty_turn", self._handle_diagnostics_empty_turn)
         register("metrics.export", self._handle_metrics_export)
         register("config.get", self._handle_config_get)
         register("config.set", self._handle_config_set)
@@ -841,6 +846,60 @@ class Sidecar:
                 f"trace export failed: {exc}", code=-32603, kind="internal"
             ) from exc
         return {"status": status, "traceId": trace_id, "privacyMode": privacy_mode}
+
+    def _record_empty_turn_diagnostic(
+        self, chat_id: str | None, summary: dict[str, Any]
+    ) -> None:
+        kind = summary.get("failureKind")
+        if isinstance(kind, str) and kind:
+            self._empty_turn_counts[kind] = self._empty_turn_counts.get(kind, 0) + 1
+        elif summary.get("retryCount", 0) > 0:
+            self._empty_turn_counts["recovered_empty_turn"] = (
+                self._empty_turn_counts.get("recovered_empty_turn", 0) + 1
+            )
+        self._last_empty_turn = summary
+        if isinstance(chat_id, str) and chat_id:
+            self._empty_turn_by_chat[chat_id] = summary
+            self._empty_turn_by_chat.move_to_end(chat_id)
+            while len(self._empty_turn_by_chat) > 128:
+                self._empty_turn_by_chat.popitem(last=False)
+
+    async def _handle_diagnostics_empty_turn(
+        self, params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Read-only sanitized diagnostic query for empty-turn classifications (P2-03).
+
+        Never returns prompts, tool arguments, file contents, reasoning bodies,
+        or credentials.
+        """
+        query = params if isinstance(params, dict) else {}
+        trace_id = query.get("traceId")
+        chat_id = query.get("chatId")
+        if isinstance(trace_id, str) and trace_id:
+            trace = await self.storage.get_trace(trace_id)
+            if trace is None:
+                raise JsonRpcError(
+                    f"trace not found: {trace_id}", code=-32004, kind="invalid_request"
+                )
+            events = await self.storage.list_events(trace_id)
+            summary = _summarize_empty_turn_events(
+                trace_id=trace_id,
+                events=events,
+                chat_id=chat_id if isinstance(chat_id, str) else None,
+            )
+            return {
+                "latest": summary,
+                "countsByKind": dict(self._empty_turn_counts),
+            }
+        if isinstance(chat_id, str) and chat_id:
+            return {
+                "latest": self._empty_turn_by_chat.get(chat_id),
+                "countsByKind": dict(self._empty_turn_counts),
+            }
+        return {
+            "latest": self._last_empty_turn,
+            "countsByKind": dict(self._empty_turn_counts),
+        }
 
     async def _handle_metrics_export(
         self, params: dict[str, Any] | None
@@ -1319,7 +1378,9 @@ class Sidecar:
                     code=-32602,
                     kind="invalid_params",
                 )
-            resumed = await load_history_transcript(self.storage, str(record_id))
+            resumed = await load_history_transcript(
+                self.storage, str(record_id), for_manual_retry=True
+            )
             if not resumed:
                 raise JsonRpcError(
                     f"record {record_id} has no history to resume",
@@ -3312,10 +3373,13 @@ class Sidecar:
         #: makes `treeUsage` include the parent rather than reporting zero;
         #: `finally` then only covers runs that produced no completion.
         parent_charged = False
+        empty_turn_retries = 0
+        provider_name = getattr(provider, "name", None) or params.get("provider")
         from .egress_ask import bind_turn_chat_id, reset_turn_chat_id
 
         raw_chat_id = params.get("chatId")
-        chat_token = bind_turn_chat_id(raw_chat_id if isinstance(raw_chat_id, str) else None)
+        chat_id_str = raw_chat_id if isinstance(raw_chat_id, str) else None
+        chat_token = bind_turn_chat_id(chat_id_str)
         try:
             async for event in recorder.tee(
                 loop.run(
@@ -3324,6 +3388,13 @@ class Sidecar:
                     chat_id=params.get("chatId"),
                 )
             ):
+                if (
+                    event.kind == "hook_action"
+                    and event.data.get("action") == "retry"
+                    and event.data.get("reason")
+                    in ("empty_turn_recovery", "generic_empty_turn_recovery")
+                ):
+                    empty_turn_retries += 1
                 if final_content_only:
                     if event.kind == "llm_request":
                         pending_content.clear()
@@ -3364,6 +3435,12 @@ class Sidecar:
                     event,
                     recorder.trace_id,
                     model=params.get("model"),
+                    provider=(
+                        provider_name if isinstance(provider_name, str) else None
+                    ),
+                    chat_id=chat_id_str,
+                    empty_turn_retries=empty_turn_retries,
+                    on_empty_turn_diagnostic=self._record_empty_turn_diagnostic,
                     hooks=hooks,
                     tree_report=(lambda: _tree_report_of(tree_spend)),
                     child_usage=(
@@ -3468,6 +3545,12 @@ class Sidecar:
         hooks: Any | None = None,
         tree_report: Callable[[], Any] | None = None,
         child_usage: Callable[[], tuple[list[dict[str, Any]], int]] | None = None,
+        *,
+        provider: str | None = None,
+        chat_id: str | None = None,
+        empty_turn_retries: int = 0,
+        on_empty_turn_diagnostic: Callable[[str | None, dict[str, Any]], None]
+        | None = None,
     ) -> None:
         kind = event.kind
         data = event.data
@@ -3611,11 +3694,22 @@ class Sidecar:
             # `budget_exhausted` pass instead of silently stopping.
             status = data["status"]
             reason = data["reason"]
-            wall_status = _hook_wall_status(hooks)
-            wall_failure_kind: str | None = None
+            wall_state = _hook_wall_state(hooks)
+            wall_status = (
+                wall_state["status"]
+                if wall_state is not None
+                else _hook_wall_status(hooks)
+            )
+            wall_failure_kind: str | None = (
+                wall_state.get("failureKind") if wall_state is not None else None
+            )
+            wall_original_round: int | None = (
+                wall_state.get("originalRound") if wall_state is not None else None
+            )
             if status == "completed" and wall_status is not None:
                 status = wall_status
-                wall_failure_kind = _hook_wall_failure_kind(hooks)
+                if wall_failure_kind is None:
+                    wall_failure_kind = _hook_wall_failure_kind(hooks)
                 reason = (
                     f"{reason or 'wrapped up'} [wall={wall_status}; "
                     "narration round answered, task not finished]"
@@ -3628,8 +3722,94 @@ class Sidecar:
                 **({"traceId": trace_id} if trace_id else {}),
             }
             failure_kind = data.get("failureKind") or wall_failure_kind
+            raw_evidence = data.get("evidence")
+            sanitized_evidence = (
+                _sanitize_completion_evidence(raw_evidence)
+                if isinstance(raw_evidence, dict)
+                else None
+            )
+            round_idx = data.get("round")
+            original_round = data.get("originalRound")
+            if original_round is None and wall_original_round is not None:
+                original_round = wall_original_round
+            finish_reason = (
+                sanitized_evidence.get("finishReason")
+                if sanitized_evidence is not None
+                and sanitized_evidence.get("finishReason")
+                else data.get("finishReason")
+            )
+            safe_finish = (
+                str(finish_reason)[:64]
+                if isinstance(finish_reason, str) and finish_reason
+                else None
+            )
+            diag_block: dict[str, Any] = {
+                **(
+                    {"provider": provider}
+                    if isinstance(provider, str) and provider
+                    else {}
+                ),
+                **({"model": model} if isinstance(model, str) and model else {}),
+                **(
+                    {"round": int(round_idx)}
+                    if isinstance(round_idx, int)
+                    else {}
+                ),
+                **(
+                    {"originalRound": int(original_round)}
+                    if isinstance(original_round, int)
+                    else {}
+                ),
+                **(
+                    {"retryCount": int(empty_turn_retries)}
+                    if empty_turn_retries > 0
+                    else {}
+                ),
+                **({"finishReason": safe_finish} if safe_finish else {}),
+                **({"evidence": sanitized_evidence} if sanitized_evidence else {}),
+            }
             if status == "failed" and isinstance(failure_kind, str) and failure_kind:
-                done["failure"] = {"errorKind": failure_kind}
+                done["failure"] = {
+                    "errorKind": failure_kind,
+                    **diag_block,
+                }
+            if status in ("failed", "budget_exhausted") or empty_turn_retries > 0:
+                done["diagnostics"] = {
+                    "status": status,
+                    **(
+                        {"failureKind": failure_kind}
+                        if isinstance(failure_kind, str) and failure_kind
+                        else {}
+                    ),
+                    **({"traceId": trace_id} if trace_id else {}),
+                    **diag_block,
+                    "retryCount": int(empty_turn_retries),
+                }
+            is_empty_turn_diag = (
+                isinstance(failure_kind, str)
+                and failure_kind
+                in (
+                    "empty_model_turn",
+                    "provider_empty_stream",
+                    "provider_tool_call_normalization",
+                )
+            ) or empty_turn_retries > 0
+            if is_empty_turn_diag and on_empty_turn_diagnostic is not None:
+                on_empty_turn_diagnostic(
+                    chat_id,
+                    {
+                        "status": status,
+                        "failureKind": (
+                            failure_kind
+                            if isinstance(failure_kind, str) and failure_kind
+                            else None
+                        ),
+                        "traceId": trace_id,
+                        "chatId": chat_id,
+                        **diag_block,
+                        "retryCount": int(empty_turn_retries),
+                    },
+                )
             if status == "cancelled":
                 # Same terminal signal the hard-cancel path emits, so hosts
                 # handle cooperative and forced cancellation uniformly.
@@ -4112,6 +4292,126 @@ def _last_message_content(
             content = message.content_text
             return content[-tail:] if tail else content
     return ""
+
+
+def _hook_wall_state(hooks: Any | None) -> dict[str, Any] | None:
+    """Structured pre-wrap-up wall from ``hooks.wall_state()``, when available."""
+
+    probe = getattr(hooks, "wall_state", None)
+    if not callable(probe):
+        return None
+    try:
+        state = probe()
+    except Exception:  # noqa: BLE001 — reporting must never break the stream
+        logger.exception("hook_wall_state_failed")
+        return None
+    if state is None:
+        return None
+    status = getattr(state, "status", None)
+    if not isinstance(status, str) or not status:
+        return None
+    failure_kind = getattr(state, "failure_kind", None)
+    original_round = getattr(state, "original_round", None)
+    return {
+        "status": status,
+        "failureKind": failure_kind if isinstance(failure_kind, str) and failure_kind else None,
+        "originalRound": int(original_round) if isinstance(original_round, int) else None,
+    }
+
+
+_EVIDENCE_BOOL_KEYS = (
+    "responseReceived",
+    "finalTextPresent",
+    "reasoningPresent",
+    "toolCallsPresent",
+    "rawToolCallsPresent",
+    "normalizedToolCallsPresent",
+    "transportInterrupted",
+    "parseFailed",
+)
+
+
+def _sanitize_completion_evidence(raw: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        key: bool(raw.get(key, False))
+        for key in _EVIDENCE_BOOL_KEYS
+        if key in raw
+    }
+    finish = raw.get("finishReason")
+    out["finishReason"] = (
+        str(finish)[:64] if isinstance(finish, str) and finish else None
+    )
+    return out
+
+
+def _summarize_empty_turn_events(
+    *,
+    trace_id: str,
+    events: list[Any],
+    chat_id: str | None = None,
+) -> dict[str, Any]:
+    """Reduce stored trace events into a sanitized empty-turn diagnostic summary."""
+    retry_count = 0
+    model: str | None = None
+    last_llm: dict[str, Any] = {}
+    terminal: dict[str, Any] = {}
+    for event in events:
+        kind = getattr(event, "kind", "")
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            payload = getattr(event, "data", None)
+        data = payload if isinstance(payload, dict) else {}
+        if kind == "stage_start" and isinstance(data.get("model"), str):
+            model = data["model"]
+        elif kind == "llm_response":
+            last_llm = data
+        elif (
+            kind == "hook_action"
+            and data.get("action") == "retry"
+            and data.get("reason")
+            in ("empty_turn_recovery", "generic_empty_turn_recovery")
+        ):
+            retry_count += 1
+        elif kind == "completion" and data.get("status") != "executing":
+            terminal = data
+    raw_ev = terminal.get("evidence")
+    evidence = (
+        _sanitize_completion_evidence(raw_ev)
+        if isinstance(raw_ev, dict)
+        else _sanitize_completion_evidence(last_llm)
+        if last_llm
+        else None
+    )
+    finish_reason = (
+        evidence.get("finishReason")
+        if evidence and evidence.get("finishReason")
+        else terminal.get("finishReason") or last_llm.get("finishReason")
+    )
+    round_idx = terminal.get("round", last_llm.get("round"))
+    original_round = terminal.get("originalRound")
+    failure_kind = terminal.get("failureKind")
+    return {
+        "traceId": trace_id,
+        **({"chatId": chat_id} if chat_id else {}),
+        "status": terminal.get("status") or "unknown",
+        "failureKind": (
+            failure_kind if isinstance(failure_kind, str) and failure_kind else None
+        ),
+        **({"model": model} if model else {}),
+        **({"round": int(round_idx)} if isinstance(round_idx, int) else {}),
+        **(
+            {"originalRound": int(original_round)}
+            if isinstance(original_round, int)
+            else {}
+        ),
+        "retryCount": retry_count,
+        **(
+            {"finishReason": str(finish_reason)[:64]}
+            if isinstance(finish_reason, str) and finish_reason
+            else {}
+        ),
+        **({"evidence": evidence} if evidence else {}),
+    }
 
 
 def _hook_wall_status(hooks: Any | None) -> str | None:

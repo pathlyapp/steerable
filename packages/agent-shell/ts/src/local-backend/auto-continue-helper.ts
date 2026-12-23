@@ -55,6 +55,30 @@ export function shouldAutoContinue(input: AutoContinueInput): boolean {
 }
 
 /**
+ * Ensures empty-turn failure kinds always carry a stable non-empty completionReason
+ * when persisted by the host router.
+ */
+export function mapEmptyTurnCompletionReason(
+  failureKind: string | undefined,
+  rawReason: string | undefined,
+): string {
+  const trimmed = (rawReason ?? '').trim();
+  if (trimmed) return trimmed;
+  switch (failureKind) {
+    case 'empty_model_turn':
+      return 'no tool calls and no final response';
+    case 'provider_empty_stream':
+      return 'provider stream closed without completion chunks';
+    case 'provider_tool_call_normalization':
+      return 'provider emitted raw tool call that normalized to empty';
+    case 'tool_execution':
+      return 'too many consecutive tool errors';
+    default:
+      return trimmed;
+  }
+}
+
+/**
  * Parse `STEERABLE_AUTO_CONTINUE` into a continuation cap. `0` disables
  * auto-continue (stop at the first wall). Unset, unparseable, or negative
  * values select the default: no cap — the turn runs until the task ends.

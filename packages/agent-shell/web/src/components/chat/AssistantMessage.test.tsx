@@ -514,4 +514,61 @@ describe('AssistantMessage 失败与停止', () => {
       delete (window as unknown as Record<string, unknown>).steerableHost;
     }
   });
+
+  it('T-UI-R4-02 & T-UI-R4-03: narration 进展文本与 failed / budget_exhausted 卡片并存且不渲染为普通完成样式', () => {
+    const onRetry = vi.fn();
+    const failedWithNarration = {
+      ...MESSAGE,
+      id: 'msg-narrate-fail',
+      content: 'Scanned 3 files, but no final patch was generated.',
+      messageMetadata: JSON.stringify({
+        completionStatus: 'failed',
+        completionReason: 'no tool calls and no final response',
+        traceId: 'trace_narrate_fail',
+        failure: { errorKind: 'empty_model_turn', retryCount: 2 },
+      }),
+    } as ChatMessage;
+
+    const { container, rerender } = render(
+      <AssistantMessage
+        message={failedWithNarration}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+        failureAction={(a) => (a.kind === 'retry' ? { onClick: onRetry } : null)}
+      />,
+    );
+    expect(screen.getByText('Scanned 3 files, but no final patch was generated.')).toBeTruthy();
+    expect(container.querySelector('[data-turn-incomplete="true"]')).toBeTruthy();
+    expect(screen.getByTestId('turn-failure')).toBeTruthy();
+    expect(screen.getByText('The model returned no actionable response')).toBeTruthy();
+
+    const budgetPausedWithNarration = {
+      ...MESSAGE,
+      id: 'msg-narrate-budget',
+      content: 'Completed phase 1 checks before hitting round budget.',
+      messageMetadata: JSON.stringify({
+        completionStatus: 'budget_exhausted',
+        completionReason: 'reached maxRounds=32 runaway guard',
+        traceId: 'trace_budget_1',
+      }),
+    } as ChatMessage;
+
+    rerender(
+      <AssistantMessage
+        message={budgetPausedWithNarration}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+        failureAction={(a) => (a.kind === 'retry' ? { onClick: onRetry } : null)}
+      />,
+    );
+    expect(
+      screen.getByText('Completed phase 1 checks before hitting round budget.'),
+    ).toBeTruthy();
+    expect(screen.getByTestId('turn-budget-exhausted')).toBeTruthy();
+    expect(screen.queryByText('The model returned no actionable response')).toBeNull();
+    fireEvent.click(screen.getByText('Continue execution'));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
 });

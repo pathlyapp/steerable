@@ -34,6 +34,15 @@ describe('retryLabel', () => {
   it('时钟落后于开始时间时不报负数', () => {
     expect(retryLabel(startedAt, startedAt - 5_000)).toBe('Network unstable, reconnecting…');
   });
+
+  it('T-UI-R5-03: 空回合自动恢复显示重新尝试任务而非网络重连', () => {
+    expect(retryLabel(startedAt, startedAt + 500, 'empty_turn_recovery')).toBe(
+      'Model is retrying the task…',
+    );
+    expect(
+      retryLabel(startedAt, startedAt + RETRY_ELAPSED_VISIBLE_MS, 'generic_empty_turn_recovery'),
+    ).toBe('Model is retrying the task… (10s)');
+  });
 });
 
 describe('RetryStatus', () => {

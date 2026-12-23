@@ -36,6 +36,7 @@ export const SIDECAR_METHODS = [
   'skills.list',
   'trace.fetch',
   'trace.export',
+  'diagnostics.empty_turn',
   'metrics.export',
   'config.get',
   'config.set',

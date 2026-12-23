@@ -98,6 +98,7 @@ class LLMStreamChunk:
     reasoning_delta: str | None = None
     reasoning_details: list[Any] | None = None
     tool_call_delta: ToolCall | None = None
+    raw_tool_call_seen: bool = False
     finish_reason: str | None = None
     usage: LLMUsage | None = None
     raw: Any | None = None

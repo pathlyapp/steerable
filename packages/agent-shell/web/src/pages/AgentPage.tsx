@@ -904,9 +904,17 @@ function AgentChatView({
       // wait, not just the latest attempt.
       const delayMs =
         typeof ev.payload?.delayMs === "number" ? ev.payload.delayMs : undefined;
+      const reason =
+        typeof ev.payload?.reason === "string" && ev.payload.reason
+          ? ev.payload.reason
+          : undefined;
+      const retryIndex =
+        typeof ev.payload?.retryIndex === "number" ? ev.payload.retryIndex : undefined;
       setRetryState((prev) => ({
         startedAt: prev?.startedAt ?? Date.now(),
         ...(delayMs !== undefined ? { delayMs } : {}),
+        ...(reason ? { reason } : {}),
+        ...(retryIndex !== undefined ? { retryIndex } : {}),
       }));
       return;
     }
@@ -1681,6 +1689,7 @@ function AgentChatView({
           return {
             onClick: () => void handleContinueInterrupted(),
             disabled: isStreaming,
+            busy: isStreaming,
             hint: isStreaming ? t("This chat is running. Continue when it finishes.") : undefined,
           };
         case "compact-and-retry":
@@ -1697,6 +1706,7 @@ function AgentChatView({
                     );
                 },
                 disabled: isStreaming,
+                busy: isStreaming,
                 hint: isStreaming
                   ? t("This chat is running. Continue when it finishes.")
                   : undefined,

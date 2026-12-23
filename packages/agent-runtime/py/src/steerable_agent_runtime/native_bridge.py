@@ -172,6 +172,7 @@ def _msg_from_json(raw: dict[str, Any]) -> LLMMessage:
 
 
 def _chunk_to_json(chunk: Any) -> dict[str, Any]:
+    raw_seen = bool(getattr(chunk, "raw_tool_call_seen", False))
     payload: dict[str, Any] = {
         "content_delta": chunk.content_delta,
         "reasoning_delta": chunk.reasoning_delta,
@@ -179,6 +180,7 @@ def _chunk_to_json(chunk: Any) -> dict[str, Any]:
         "finish_reason": chunk.finish_reason,
     }
     if chunk.tool_call_delta is not None:
+        raw_seen = True
         call = chunk.tool_call_delta
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
         payload["tool_call_delta"] = {
@@ -186,6 +188,8 @@ def _chunk_to_json(chunk: Any) -> dict[str, Any]:
             "name": call.name,
             "arguments": arguments,
         }
+    if raw_seen:
+        payload["raw_tool_call_seen"] = True
     if chunk.usage is not None:
         usage = chunk.usage
         payload["usage"] = {
@@ -600,18 +604,24 @@ def _native_history_kind(message: LLMMessage) -> str | None:
         and "was cut off mid-reasoning" in message.content_text
     ):
         return "loop.stream_cut_notice"
-    if (
-        message.role == "user"
-        and message.content_text.startswith(
+    if message.role == "user" and (
+        message.content_text.startswith(
             "[system notice] The task ended without a natural-language summary"
+        )
+        or message.content_text.startswith(
+            "[system notice] You still have not answered the user"
         )
     ):
         return "loop.narration_request"
-    if (
-        message.role == "user"
-        and message.content_text.startswith(
+    if message.role == "user" and (
+        message.content_text.startswith(
             "[system notice] The previous reply described an intended action"
         )
+        or message.content_text.startswith("【纪律】")
+        or message.content_text.startswith(
+            "本轮没有产生工具调用，也没有生成面向用户的最终答复。"
+        )
+        or message.content_text.startswith("本轮没有生成面向用户的最终答复。")
     ):
         return "loop.discipline_retry_notice"
     if (
@@ -852,13 +862,23 @@ async def run_native(
                 "toolCalls",
                 "toolCallCount",
                 "toolErrorCount",
+                "originalRound",
             )
             step = {key: data[key] for key in step_keys if key in data}
-            decision = {
+            decision: dict[str, Any] = {
                 key: data[key]
                 for key in ("status", "reason", "confidence")
                 if key in data
             }
+            if data.get("failureKind") is not None:
+                decision["failureKind"] = data["failureKind"]
+            if data.get("originalRound") is not None:
+                decision["originalRound"] = data["originalRound"]
+            if (
+                data.get("status") != "executing"
+                and isinstance(data.get("evidence"), dict)
+            ):
+                decision["turnEvidence"] = data["evidence"]
             loop.trajectory.append(build_step_decision_event(step, decision))
         consumed = threading.Event()
         aio_loop.call_soon_threadsafe(out.put_nowait, (event, consumed))
@@ -1120,7 +1140,11 @@ async def run_native(
             worker_error.append(exc)
             logger.exception("Rust CoreLoop worker failed")
         finally:
-            aio_loop.call_soon_threadsafe(out.put_nowait, None)
+            if not aio_loop.is_closed():
+                try:
+                    aio_loop.call_soon_threadsafe(out.put_nowait, None)
+                except RuntimeError:
+                    pass
 
     threading.Thread(target=worker, daemon=True, name="steerable-rust-coreloop").start()
     while True:

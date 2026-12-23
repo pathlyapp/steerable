@@ -121,6 +121,34 @@ export function failureReport(input: FailureReportInput): FailureReport {
         ],
         detail: input.message,
       };
+    case 'empty_model_turn':
+      return {
+        kind,
+        headline: '模型没有返回可执行内容。',
+        fixes: [`继续重试：${resume}`, resumed].filter(Boolean),
+        detail: input.message,
+      };
+    case 'provider_empty_stream':
+      return {
+        kind,
+        headline: '模型服务返回了空结果。',
+        fixes: [`继续重试：${resume}`, resumed].filter(Boolean),
+        detail: input.message,
+      };
+    case 'provider_tool_call_normalization':
+      return {
+        kind,
+        headline: '模型返回的工具调用格式无法解析。',
+        fixes: [`继续重试或更换支持工具调用的模型：${resume}`, resumed].filter(Boolean),
+        detail: input.message,
+      };
+    case 'tool_execution':
+      return {
+        kind,
+        headline: '工具连续执行失败，本轮已中止。',
+        fixes: [`排查工具错误后继续：${resume}`, resumed].filter(Boolean),
+        detail: input.message,
+      };
     default:
       return {
         kind,

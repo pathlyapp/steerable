@@ -55,6 +55,7 @@ _STATUS_DRIVING = {
 
 TRAJECTORY_KEY = "harnessTrajectory"
 MAX_TRAJECTORY_EVENTS = 100
+REDUCED_TRACE_SCHEMA_VERSION = 2
 
 
 def _utc_now_iso() -> str:
@@ -103,6 +104,7 @@ class HarnessExecutionState:
     budgets: ExecutionBudget = field(default_factory=ExecutionBudget)
     last_decision: dict[str, Any] | None = None
     updated_at: str | None = None
+    schema_version: int = REDUCED_TRACE_SCHEMA_VERSION
 
     @classmethod
     def new(cls) -> HarnessExecutionState:
@@ -120,6 +122,7 @@ class HarnessExecutionState:
             budgets=ExecutionBudget.from_dict(raw.get("budgets")),
             last_decision=raw.get("lastDecision"),
             updated_at=raw.get("updatedAt"),
+            schema_version=int(raw.get("schemaVersion") or REDUCED_TRACE_SCHEMA_VERSION),
         )
 
     def apply_steps(
@@ -153,6 +156,7 @@ class HarnessExecutionState:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "schemaVersion": self.schema_version,
             "runId": self.run_id,
             "goalId": self.goal_id,
             "status": self.status,

@@ -1,6 +1,7 @@
 {
  "name": "basic",
  "initialState": {
+  "schemaVersion": 2,
   "runId": "hrun_fixture",
   "goalId": "goal_fixture",
   "status": "planning",
@@ -98,6 +99,7 @@
   }
  ],
  "expectedFinal": {
+  "schemaVersion": 2,
   "runId": "hrun_fixture",
   "goalId": "goal_fixture",
   "status": "completed",
