@@ -61,9 +61,10 @@ export const readFailureKind = readTurnFailureKind;
  */
 export function failurePresentation(
   detail: TurnFailureDetail | undefined,
-  options: { completedSteps?: number } = {},
+  options: { completedSteps?: number; canContinue?: boolean } = {},
 ): FailurePresentation {
   const steps = options.completedSteps ?? 0;
+  const canContinue = options.canContinue ?? true;
   const attempts = detail?.attempts;
   const retried =
     typeof attempts === 'number' && attempts > 1
@@ -71,8 +72,9 @@ export function failurePresentation(
       : '';
   switch (detail?.kind) {
     case 'transport': {
-      const next =
-        steps > 0
+      const next = !canContinue
+        ? ''
+        : steps > 0
           ? t(
               "When your network is back, select Continue. The {count} completed steps won't run again.",
               { count: steps },
@@ -80,7 +82,7 @@ export function failurePresentation(
           : t('When your network is back, select Continue.');
       return {
         title: t("Can't reach the model service right now"),
-        body: t('The connection kept dropping. ') + retried + next,
+        body: (t('The connection kept dropping. ') + retried + next).trim(),
         primary: { kind: 'retry' },
         secondary: [{ kind: 'network-diagnostics' }],
         classified: true,
@@ -89,7 +91,9 @@ export function failurePresentation(
     case 'auth':
       return {
         title: t('The model service rejected the API key'),
-        body: t('Check the API key in settings, then select Continue.'),
+        body: canContinue
+          ? t('Check the API key in settings, then select Continue.')
+          : t('Check the API key in settings.'),
         primary: { kind: 'open-model-settings' },
         secondary: [{ kind: 'retry' }],
         classified: true,
@@ -97,7 +101,9 @@ export function failurePresentation(
     case 'rate_limit':
       return {
         title: t('The model service is limiting requests'),
-        body: t('Select Continue in a moment.'),
+        body: canContinue
+          ? t('Select Continue in a moment.')
+          : t('The service asked us to slow down.'),
         primary: { kind: 'retry' },
         secondary: [],
         classified: true,
@@ -105,7 +111,9 @@ export function failurePresentation(
     case 'server':
       return {
         title: t('The model service had an error'),
-        body: t('Select Continue in a moment.'),
+        body: canContinue
+          ? t('Select Continue in a moment.')
+          : t('The service reported its own failure.'),
         primary: { kind: 'retry' },
         secondary: [],
         classified: true,
@@ -113,7 +121,9 @@ export function failurePresentation(
     case 'context_overflow':
       return {
         title: t('This conversation is too long for the model'),
-        body: t('Compact earlier messages to free up space and continue, or start a new chat.'),
+        body: canContinue
+          ? t('Compact earlier messages to free up space and continue, or start a new chat.')
+          : t('The request exceeds the model window.'),
         primary: { kind: 'compact-and-retry' },
         secondary: [{ kind: 'new-chat' }, { kind: 'retry' }],
         classified: true,
@@ -131,7 +141,9 @@ export function failurePresentation(
     case 'empty_model_turn':
       return {
         title: t('The model returned no actionable response'),
-        body: t('The model produced no tool call and no final answer. Select Continue to try this turn again.'),
+        body: canContinue
+          ? t('The model produced no tool call and no final answer. Select Continue to try this turn again.')
+          : t('The model produced no tool call and no final answer.'),
         primary: { kind: 'retry' },
         secondary: [],
         classified: true,
@@ -139,7 +151,9 @@ export function failurePresentation(
     case 'provider_empty_stream':
       return {
         title: t('The model service returned an empty response'),
-        body: t('The service ended the response without usable text or a tool call. Select Continue to try again.'),
+        body: canContinue
+          ? t('The service ended the response without usable text or a tool call. Select Continue to try again.')
+          : t('The model service ended the response without usable output.'),
         primary: { kind: 'retry' },
         secondary: [],
         classified: true,
@@ -147,9 +161,11 @@ export function failurePresentation(
     case 'provider_tool_call_normalization':
       return {
         title: t('The model returned an unusable tool call'),
-        body: t(
-          'The provider emitted a raw tool call that failed normalization. Select Continue to retry, or switch to a model with standard tool-call support.',
-        ),
+        body: canContinue
+          ? t(
+              'The provider emitted a raw tool call that failed normalization. Select Continue to retry, or switch to a model with standard tool-call support.',
+            )
+          : t('The provider emitted a raw tool call that failed normalization.'),
         primary: { kind: 'retry' },
         secondary: [{ kind: 'open-model-settings' }],
         classified: true,
@@ -157,7 +173,9 @@ export function failurePresentation(
     case 'tool_execution':
       return {
         title: t('Tool execution failed'),
-        body: t('Tools failed repeatedly during this turn. Check the diagnostic details, then select Continue.'),
+        body: canContinue
+          ? t('Tools failed repeatedly during this turn. Check the diagnostic details, then select Continue.')
+          : t('Repeated tool execution errors stopped the turn.'),
         primary: { kind: 'retry' },
         secondary: [],
         classified: true,
@@ -165,7 +183,9 @@ export function failurePresentation(
     case 'invalid_request':
       return {
         title: t('The model service rejected this request'),
-        body: t('Select Continue to try again, or copy the diagnostic info to report it.'),
+        body: canContinue
+          ? t('Select Continue to try again, or copy the diagnostic info to report it.')
+          : t('Open Details to view or copy diagnostic info.'),
         primary: { kind: 'retry' },
         secondary: [],
         classified: true,
@@ -173,11 +193,37 @@ export function failurePresentation(
     default:
       return {
         title: t('Reply failed'),
-        body: t('Select Continue to try again, or copy the diagnostic info to report it.'),
+        body: canContinue
+          ? t('Select Continue to try again, or copy the diagnostic info to report it.')
+          : t('Open Details to view or copy diagnostic info.'),
         primary: { kind: 'retry' },
         secondary: [],
         classified: false,
       };
+  }
+}
+
+/** One-line collapsed summary for a failure or budget pause that was later continued. */
+export function continuedFailureLabel(
+  detail: TurnFailureDetail | undefined,
+  options: { budgetExhausted?: boolean } = {},
+): string {
+  if (options.budgetExhausted) {
+    return t('Execution paused here. Continued.');
+  }
+  switch (detail?.kind) {
+    case 'transport':
+      return t('Connection failed here. Continued.');
+    case 'auth':
+      return t('API key rejected here. Continued.');
+    case 'rate_limit':
+      return t('Rate limited here. Continued.');
+    case 'context_overflow':
+      return t('Context limit reached here. Continued.');
+    case 'tool_execution':
+      return t('Tool execution failed here. Continued.');
+    default:
+      return t('Reply failed here. Continued.');
   }
 }
 

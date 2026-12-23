@@ -29,7 +29,11 @@ import type { InspectTaskInput } from './executed-actions-model';
 import { StreamingStatus } from './StreamingStatus';
 import { classifyErrorMessage } from '@steerable/agent-protocol';
 import { TurnFailureCard, type TurnFailureCardProps } from './TurnFailureCard';
-import { readFailureDetail, type TurnFailureDetail } from './turn-failure';
+import {
+  continuedFailureLabel,
+  readFailureDetail,
+  type TurnFailureDetail,
+} from './turn-failure';
 import type { RetryState } from './RetryStatus';
 import { getFriendlyDate } from './timestamp';
 import { useCopy } from './useCopy';
@@ -437,7 +441,13 @@ function TurnErrorBubble({
  * needs them. The default is collapsed so a resumed conversation reads as
  * continuous work rather than a stack of past failures.
  */
-function ContinuedHereLine({ children }: { children: React.ReactNode }) {
+function ContinuedHereLine({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div data-testid="continued-here">
@@ -449,7 +459,7 @@ function ContinuedHereLine({ children }: { children: React.ReactNode }) {
         data-action="continued-here"
       >
         <LuTriangleAlert className="h-3 w-3" />
-        {t('Connection failed here. Continued.')}
+        {label}
         {open ? <LuChevronUp className="h-3 w-3" /> : <LuChevronDown className="h-3 w-3" />}
       </button>
       {open ? <div className="mt-1.5">{children}</div> : null}
@@ -687,8 +697,15 @@ export function AssistantMessage({
   );
 
   // A continued failure renders as one line; expanding it yields the card.
+  const continuedLabel = continuedFailureLabel(failure?.detail, {
+    budgetExhausted,
+  });
   const wrapContinued = (card: React.ReactNode) =>
-    continued ? <ContinuedHereLine>{card}</ContinuedHereLine> : card;
+    continued ? (
+      <ContinuedHereLine label={continuedLabel}>{card}</ContinuedHereLine>
+    ) : (
+      card
+    );
 
   return (
     <CurrentMessageIdContext.Provider value={message.id}>

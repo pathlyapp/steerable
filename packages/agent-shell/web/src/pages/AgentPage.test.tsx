@@ -1654,4 +1654,53 @@ describe('AgentPage 追问建议', () => {
     const card = await screen.findByTestId('turn-failure');
     expect(card.getAttribute('data-failure-kind')).toBe('context_overflow');
   });
+
+  it('认证失败回合点击 Continue 后立即收起为已继续行，不再在成功回复上方残留红色警告卡', async () => {
+    let callCount = 0;
+    streamMock.mockImplementation(
+      async (_input: unknown, onEvent: (event: SSEEvent) => void) => {
+        callCount += 1;
+        if (callCount === 1) {
+          onEvent({
+            type: 'agent',
+            event: 'message_id',
+            payload: {
+              messageId: 'msg-auth-fail',
+              messageMetadata: JSON.stringify({
+                completionStatus: 'failed',
+                completionReason: '401 Unauthorized',
+                traceId: 'trace-auth-401',
+                failure: {
+                  kind: 'auth',
+                  statusCode: 401,
+                  provider: 'deepseek',
+                },
+              }),
+            },
+          });
+          onEvent({ type: 'error', message: '401 Unauthorized' });
+        } else {
+          emitTextReply(onEvent, '你好，API Key 已恢复正常。');
+        }
+      },
+    );
+    renderPage('/agent/chat-1', makeCtx());
+    await screen.findByRole('textbox');
+    await typeComposer('hi');
+    pressEnter();
+
+    const card = await screen.findByTestId('turn-failure');
+    expect(card.getAttribute('data-failure-kind')).toBe('auth');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(await screen.findByText('你好，API Key 已恢复正常。')).toBeTruthy();
+    expect(screen.queryByTestId('turn-failure')).toBeNull();
+    const collapsed = screen.getByTestId('continued-here');
+    expect(collapsed.textContent).toContain('API key rejected here. Continued.');
+
+    fireEvent.click(screen.getByText('API key rejected here. Continued.'));
+    const expandedCard = screen.getByTestId('turn-failure');
+    expect(expandedCard.textContent).toContain('Check the API key in settings.');
+    expect(expandedCard.textContent).not.toContain('select Continue');
+  });
 });

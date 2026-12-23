@@ -227,6 +227,39 @@ function mergeSavedMemoriesJson(
   });
 }
 
+function stampContinuedMetadataJson(
+  rawJson: string | null | undefined,
+  isStreamErrorContent: boolean,
+  continuedAt: string,
+): string | null {
+  let base: Record<string, unknown> = {};
+  if (typeof rawJson === "string" && rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        base = parsed as Record<string, unknown>;
+      }
+    } catch {
+      base = {};
+    }
+  }
+  const status = base.completionStatus;
+  const isResumableStatus =
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "budget_exhausted";
+  if (!isResumableStatus && !isStreamErrorContent) {
+    return null;
+  }
+  if (typeof base.continuedAt === "string" && base.continuedAt.length > 0) {
+    return JSON.stringify(base);
+  }
+  return JSON.stringify({
+    ...base,
+    continuedAt,
+  });
+}
+
 type ChatMessageWithMetadata = ChatMessage & LocalChatMessage;
 
 interface ComposerTurnSettings {
@@ -1657,18 +1690,47 @@ function AgentChatView({
       ...(execPolicy === "full" ? { execPolicy: "full" as const } : {}),
     };
     const prevTailMeta = tailLiveMetadataRef.current;
-    if (prevTailMeta) {
-      const last = latestMessagesRef.current[latestMessagesRef.current.length - 1];
-      if (last?.role === "assistant") {
-        setLiveMetadataByMessageId((prev) => ({ ...prev, [last.id]: prevTailMeta }));
+    const currentList = latestMessagesRef.current;
+    const lastIdx = currentList.length - 1;
+    const last = lastIdx >= 0 ? currentList[lastIdx] : undefined;
+    if (last?.role === "assistant") {
+      const existingMeta =
+        (last as ChatMessageWithMetadata).messageMetadata ?? prevTailMeta;
+      const isStreamErrorContent = (last.content || "").startsWith(
+        "[stream error] ",
+      );
+      const stampedMeta = stampContinuedMetadataJson(
+        existingMeta,
+        isStreamErrorContent,
+        new Date().toISOString(),
+      );
+      const metaToArchive = stampedMeta ?? prevTailMeta;
+      const prevDbId = tailAssistantDbIdRef.current;
+      if (metaToArchive) {
+        setLiveMetadataByMessageId((prev) => ({
+          ...prev,
+          [last.id]: metaToArchive,
+          ...(prevDbId ? { [prevDbId]: metaToArchive } : {}),
+        }));
+      }
+      if (stampedMeta) {
+        const nextMessages = currentList.slice();
+        nextMessages[lastIdx] = {
+          ...last,
+          messageMetadata: stampedMeta,
+        } as ChatMessage;
+        latestMessagesRef.current = nextMessages;
+        setMessages(nextMessages);
       }
     }
+    setSuggestedReplies(null);
+    setTailAssistantDbId(null);
     tailLiveMetadataRef.current = null;
     setTailLiveMetadata(null);
     return resumeTurn({
       metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     });
-  }, [isStreaming, mode, execPolicy, resumeTurn]);
+  }, [isStreaming, mode, execPolicy, resumeTurn, setMessages]);
 
   // W7-1「忽略」：仅本次挂载隐藏卡片，不写库——标记仍在，下次打开会再提示。
   const handleDismissInterrupted = useCallback(() => {

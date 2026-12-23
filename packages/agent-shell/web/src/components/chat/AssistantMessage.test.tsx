@@ -363,12 +363,13 @@ describe('AssistantMessage 失败与停止', () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it('已继续过的失败收成一行，展开仍是原卡片（P5-03）', () => {
-    render(
+  it('已继续过的失败按错误类别收成一行，展开仍是原卡片（P5-03）', () => {
+    const { rerender } = render(
       <AssistantMessage
         message={metaMessage({
           completionStatus: 'failed',
           completionReason: 'transport error: ConnectError',
+          failure: { errorKind: 'transport' },
           continuedAt: '2026-11-05T06:05:00.000Z',
         })}
         isStreaming={false}
@@ -381,6 +382,49 @@ describe('AssistantMessage 失败与停止', () => {
     expect(screen.queryByTestId('turn-failure')).toBeNull();
     fireEvent.click(screen.getByText('Connection failed here. Continued.'));
     expect(screen.getByTestId('turn-failure')).toBeTruthy();
+
+    rerender(
+      <AssistantMessage
+        message={metaMessage({
+          completionStatus: 'failed',
+          completionReason: '401 Unauthorized',
+          failure: { errorKind: 'auth' },
+          continuedAt: '2026-11-05T06:05:00.000Z',
+        })}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+      />,
+    );
+    expect(screen.getByText('API key rejected here. Continued.')).toBeTruthy();
+
+    rerender(
+      <AssistantMessage
+        message={metaMessage({
+          completionStatus: 'failed',
+          completionReason: 'unexpected failure',
+          continuedAt: '2026-11-05T06:05:00.000Z',
+        })}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+      />,
+    );
+    expect(screen.getByText('Reply failed here. Continued.')).toBeTruthy();
+
+    rerender(
+      <AssistantMessage
+        message={metaMessage({
+          completionStatus: 'budget_exhausted',
+          completionReason: 'maxRounds reached',
+          continuedAt: '2026-11-05T06:05:00.000Z',
+        })}
+        isStreaming={false}
+        agents={[]}
+        currentAgent={null}
+      />,
+    );
+    expect(screen.getByText('Execution paused here. Continued.')).toBeTruthy();
   });
 
   it('没有 continuing 标记的失败不收起', () => {
