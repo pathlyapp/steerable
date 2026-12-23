@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.35](https://github.com/pathlyapp/steerable/compare/v0.14.34...v0.14.35) - 2026-12-23
+
+### Added
+
+- **runtime,shell:** Add bounded empty-turn recovery, manual retry safety, and failure diagnostics UI.
+
 ## [0.14.34](https://github.com/pathlyapp/steerable/compare/v0.14.33...v0.14.34) - 2026-12-22
 
 ### Added
