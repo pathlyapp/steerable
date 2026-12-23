@@ -17,8 +17,6 @@ import type {
   PackChatSlotTarget,
   PackHomeFooterPromptContribution,
   PackHomeFooterPromptProps,
-  PackHomeOnboardingStepContribution,
-  PackHomeOnboardingStepProps,
   PackStarterPromptContribution,
   PackRendererContributions,
   PackRouteContribution,
@@ -34,8 +32,6 @@ export type {
   PackChatSlotTarget,
   PackHomeFooterPromptContribution,
   PackHomeFooterPromptProps,
-  PackHomeOnboardingStepContribution,
-  PackHomeOnboardingStepProps,
   PackStarterPromptContribution,
   PackRendererContributions,
   PackRouteContribution,
@@ -49,7 +45,6 @@ const chatSlots: PackChatSlotContribution[] = [];
 const topBanners: ComponentType[] = [];
 const hiddenSlashSkills = new Set<string>();
 const homeFooterPrompts: PackHomeFooterPromptContribution[] = [];
-const homeSteps: PackHomeOnboardingStepContribution[] = [];
 const homeStarters: NonNullable<PackRendererContributions['homeStarters']>[] = [];
 const registeredPacks = new Set<string>();
 
@@ -60,7 +55,6 @@ export function registerPackRenderer(packId: string, contributions: PackRenderer
   }
   registeredPacks.add(packId);
   homeFooterPrompts.push(...(contributions.homeFooterPrompts ?? []));
-  homeSteps.push(...(contributions.homeOnboardingSteps ?? []));
   if (contributions.homeStarters) homeStarters.push(contributions.homeStarters);
   routes.push(...(contributions.routes ?? []));
   settingsPanels.push(...(contributions.settingsPanels ?? []));
@@ -71,10 +65,6 @@ export function registerPackRenderer(packId: string, contributions: PackRenderer
 
 export function getPackHomeFooterPrompts(): readonly PackHomeFooterPromptContribution[] {
   return homeFooterPrompts;
-}
-
-export function getPackHomeOnboardingSteps(): readonly PackHomeOnboardingStepContribution[] {
-  return homeSteps;
 }
 
 export function getPackHomeStarters(): readonly PackStarterPromptContribution[] {
