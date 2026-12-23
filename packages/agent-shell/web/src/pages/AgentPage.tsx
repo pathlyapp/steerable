@@ -99,6 +99,7 @@ import {
 import { readOrchestrationSetting } from "@/lib/orchestration-settings";
 import { pickDefaultAgentId } from "@/brand";
 import { HomeStarterGrid } from "@/components/chat/HomeStarterGrid";
+import { refreshSlashSources } from "@/lib/slash-sources";
 import { t } from "@/i18n";
 import {
   appendAttachmentRefs,
@@ -2314,7 +2315,13 @@ function AgentChatView({
         homeFooter={
           <HomeFooterSlot
             missing={missingLlmKey}
-            onCapabilitiesChanged={ctx.refreshAgents}
+            loading={credentialLoading}
+            onCapabilitiesChanged={async () => {
+              await Promise.all([
+                ctx.refreshAgents(),
+                refreshSlashSources({ afterImport: true }),
+              ]);
+            }}
             onChatsChanged={ctx.refreshChats}
             onNavigate={navigate}
           />
@@ -2784,7 +2791,13 @@ function EmptyChatGate() {
       </div>
       <HomeFooterSlot
         missing={missingLlmKey}
-        onCapabilitiesChanged={ctx.refreshAgents}
+        loading={credentialLoading}
+        onCapabilitiesChanged={async () => {
+          await Promise.all([
+            ctx.refreshAgents(),
+            refreshSlashSources({ afterImport: true }),
+          ]);
+        }}
         onChatsChanged={ctx.refreshChats}
         onNavigate={navigate}
       />

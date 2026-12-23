@@ -92,27 +92,20 @@ export interface PackChatSlotContribution {
 }
 
 export interface PackHomeFooterPromptProps {
+  /** Called when the user completes or explicitly dismisses the footer prompt so the host persists its promptId. */
   onDismissOrComplete: () => void;
+  /** Refreshes the expert selector and `/` skill catalog after new skills or experts are imported. */
   onCapabilitiesChanged: () => void | Promise<void>;
+  /** Refreshes the sidebar conversation list after past chats are imported. */
   onChatsChanged: () => void | Promise<void>;
+  /** Navigates to an in-app route (for example `/settings?tab=...`). */
   onNavigate: (to: string) => void;
 }
 
 export interface PackHomeFooterPromptContribution {
+  /** Stable persistence identifier stored in `completedStepIds`. */
   readonly promptId: string;
   readonly Component: ComponentType<PackHomeFooterPromptProps>;
-}
-
-export interface PackHomeOnboardingStepProps {
-  onComplete: () => void;
-  onCapabilitiesChanged: () => void | Promise<void>;
-  onNavigate: (to: string) => void;
-}
-
-export interface PackHomeOnboardingStepContribution {
-  readonly stepId: string;
-  readonly title: string | (() => string);
-  readonly Component: ComponentType<PackHomeOnboardingStepProps>;
 }
 
 export interface PackStarterPromptContribution {
@@ -128,7 +121,6 @@ export interface PackStarterPromptContribution {
 
 export interface PackRendererContributions {
   readonly homeFooterPrompts?: readonly PackHomeFooterPromptContribution[];
-  readonly homeOnboardingSteps?: readonly PackHomeOnboardingStepContribution[];
   readonly homeStarters?: readonly PackStarterPromptContribution[] | (() => readonly PackStarterPromptContribution[]);
   readonly routes?: readonly PackRouteContribution[];
   readonly settingsPanels?: readonly PackSettingsPanelContribution[];
