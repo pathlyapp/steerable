@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.36](https://github.com/pathlyapp/steerable/compare/v0.14.35...v0.14.36) - 2026-12-23
+
+### Added
+
+- **shell,pack-sdk:** Decouple missing-key onboarding from home footer prompts.
+
 ## [0.14.35](https://github.com/pathlyapp/steerable/compare/v0.14.34...v0.14.35) - 2026-12-23
 
 ### Added
