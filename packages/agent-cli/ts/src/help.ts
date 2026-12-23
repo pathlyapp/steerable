@@ -31,7 +31,9 @@ Usage:
   <product> chat list | show <id> | rm <id> | export <id> [--format md|json]
   <product> children list [--session <id>] [--active] | answer --child <id> [--wait]
   <product> skills list
-  <product> mcp list | add <name> -- <cmd...> | rm <name>
+  <product> mcp list | add <name> -- <cmd...> | rm <name> | login <name> | logout <name>
+  <product> schedule list | add <name> --cron <expr> --prompt <task> | run <id> | enable <id> | disable <id> | rm <id> | runs <id>
+  <product> hooks list | add <event> --command <cmd> [--matcher <pat>] | rm <event> <index>
   <product> app list | use <id> | reset
   <product> config get <key> | set <key> <value>
   <product> doctor [--json] [--deep] [--verbose]
@@ -138,11 +140,55 @@ export function mcpHelp(): string {
 Usage:
   <product> mcp list [--json]
   <product> mcp add <name> -- <cmd...>
+  <product> mcp add <name> --url <https://...> [--oauth]
   <product> mcp rm <name>
+  <product> mcp login <name> [--json]
+  <product> mcp logout <name> [--json]
 
 Examples:
   <product> mcp add files -- npx -y @modelcontextprotocol/server-filesystem .
+  <product> mcp add remote-docs --url https://mcp.example.com/mcp --oauth
+  <product> mcp login remote-docs
+  <product> mcp logout remote-docs
   <product> mcp rm files
+`.trim();
+}
+
+export function scheduleHelp(): string {
+  return `
+Usage:
+  <product> schedule [list] [--json]
+  <product> schedule add <name> (--cron "<expr>" | --delay <dur>) --prompt "<task>" [--target dedicated|new_each_run|chat] [--chat <id>] [--timezone <tz>] [--json]
+  <product> schedule run <id> [--json]
+  <product> schedule enable <id> [--json]
+  <product> schedule disable <id> [--json]
+  <product> schedule rm <id> [--json]
+  <product> schedule runs <id> [--json]
+
+Manages persistent host SQLite Cron and delayed one-shot tasks.
+
+Examples:
+  <product> schedule list
+  <product> schedule add "Daily digest" --cron "0 9 * * 1-5" --prompt "Summarize open tasks"
+  <product> schedule add "Follow up" --delay 30m --prompt "Check build status"
+  <product> schedule run <id>
+  <product> schedule runs <id>
+`.trim();
+}
+
+export function hooksHelp(): string {
+  return `
+Usage:
+  <product> hooks [list] [--json]
+  <product> hooks add <SessionStart|PreToolUse|PostToolUse|Stop|Notification> (--command "<cmd>" | --mcp-tool <tool> [--mcp-server <server>]) [--matcher "<pattern>"] [--json]
+  <product> hooks rm <event> <index> [--json]
+
+Manages declarative user lifecycle hooks stored in hooks.json.
+
+Examples:
+  <product> hooks list
+  <product> hooks add PostToolUse --command "npm run format" --matcher "local_write_file|local_edit_file"
+  <product> hooks rm PostToolUse 0
 `.trim();
 }
 

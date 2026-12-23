@@ -371,6 +371,16 @@ const PRESENTERS: Record<string, Presenter> = {
     kind: 'fetch',
     title: (args) => str(args, 'toolName') || 'MCP',
   },
+  mcp_list_resources: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => str(args, 'server') || 'MCP 资源列表',
+  },
+  mcp_read_resource: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => clip(str(args, 'uri'), 48) || 'MCP 资源',
+  },
   plugin_list: { card: 'generic', kind: 'read', title: () => '插件' },
   plugin_enable: { card: 'generic', kind: 'other', title: (args) => str(args, 'name') || '启用插件' },
   plugin_disable: { card: 'generic', kind: 'delete', title: (args) => str(args, 'name') || '停用插件' },

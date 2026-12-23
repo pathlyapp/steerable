@@ -284,6 +284,154 @@ describe('store-only CLI commands never boot the Python sidecar', () => {
   });
 });
 
+describe('schedule and hooks CLI commands', () => {
+  it('manages scheduled tasks via schedule add, list, disable, and rm', async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    const addRes = await run(
+      ['schedule', 'add', 'Daily digest', '--cron', '0 9 * * 1-5', '--prompt', 'Summarize repo'],
+      async (method, requestPath, body) => {
+        calls.push({ method, path: requestPath, body });
+        return {
+          status: 200,
+          data: {
+            job: {
+              id: 'sched-1',
+              name: 'Daily digest',
+              scheduleKind: 'cron',
+              cronExpr: '0 9 * * 1-5',
+              runAt: null,
+              enabled: true,
+              nextRunAt: '2026-12-24T09:00:00.000Z',
+              lastStatus: null,
+            },
+          },
+        };
+      },
+    );
+    expect(addRes.code).toBe(0);
+    expect(addRes.stdout).toContain('created schedule sched-1');
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      path: '/api/v2/schedules',
+      body: {
+        name: 'Daily digest',
+        scheduleKind: 'cron',
+        cronExpr: '0 9 * * 1-5',
+        prompt: 'Summarize repo',
+        targetMode: 'dedicated',
+        enabled: true,
+      },
+    });
+
+    const listRes = await run(['schedule', 'list'], async () => ({
+      status: 200,
+      data: {
+        jobs: [
+          {
+            id: 'sched-1',
+            name: 'Daily digest',
+            scheduleKind: 'cron',
+            cronExpr: '0 9 * * 1-5',
+            runAt: null,
+            enabled: true,
+            nextRunAt: '2026-12-24T09:00:00.000Z',
+            lastStatus: 'completed',
+          },
+        ],
+      },
+    }));
+    expect(listRes.code).toBe(0);
+    expect(listRes.stdout).toContain('sched-1\tDaily digest\t0 9 * * 1-5\tenabled\tcompleted');
+
+    const disableRes = await run(['schedule', 'disable', 'sched-1'], async (method, requestPath, body) => {
+      calls.push({ method, path: requestPath, body });
+      return { status: 200, data: { job: { id: 'sched-1', enabled: false } } };
+    });
+    expect(disableRes.code).toBe(0);
+    expect(calls.at(-1)).toEqual({
+      method: 'PATCH',
+      path: '/api/v2/schedules/sched-1',
+      body: { enabled: false },
+    });
+  });
+
+  it('adds, lists, and removes user lifecycle hooks', async () => {
+    let storedHooks: Record<string, Array<{ type: string; command?: string; matcher?: string }>> = {};
+    const handler: AgentClient['request'] = async (method, requestPath, body) => {
+      if (method === 'GET' && requestPath === '/api/v2/hooks') {
+        return { status: 200, data: { config: { version: 1, hooks: storedHooks } } };
+      }
+      if (method === 'PUT' && requestPath === '/api/v2/hooks') {
+        const next = (body as { config: { hooks: typeof storedHooks } }).config;
+        storedHooks = next.hooks;
+        return { status: 200, data: { config: next } };
+      }
+      return { status: 404, data: {} };
+    };
+
+    const addRes = await run(
+      ['hooks', 'add', 'PostToolUse', '--command', 'npm run format', '--matcher', 'local_write_file'],
+      handler,
+    );
+    expect(addRes.code).toBe(0);
+    expect(addRes.stdout).toContain('added PostToolUse hook');
+
+    const listRes = await run(['hooks', 'list'], handler);
+    expect(listRes.code).toBe(0);
+    expect(listRes.stdout).toContain('PostToolUse\t0\tlocal_write_file\tnpm run format');
+
+    const rmRes = await run(['hooks', 'rm', 'PostToolUse', '0'], handler);
+    expect(rmRes.code).toBe(0);
+    expect(storedHooks.PostToolUse).toBeUndefined();
+  });
+
+  it('supports Streamable HTTP mcp add --url --oauth, mcp login, and mcp logout', async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    const addRes = await run(
+      ['mcp', 'add', 'remote-docs', '--url', 'https://mcp.example.com/mcp', '--oauth'],
+      async (method, requestPath, body) => {
+        calls.push({ method, path: requestPath, body });
+        return { status: 200, data: { server: { id: 'srv-r7', name: 'remote-docs' } } };
+      },
+    );
+    expect(addRes.code).toBe(0);
+    expect(calls[0]).toEqual({
+      method: 'POST',
+      path: '/api/v2/mcp/servers',
+      body: {
+        name: 'remote-docs',
+        transport: 'streamable-http',
+        url: 'https://mcp.example.com/mcp',
+        oauth: { enabled: true },
+      },
+    });
+
+    const loginRes = await run(['mcp', 'login', 'remote-docs'], async (method, requestPath, body) => {
+      calls.push({ method, path: requestPath, body });
+      if (method === 'GET' && requestPath === '/api/v2/mcp/servers') {
+        return { status: 200, data: { servers: [{ id: 'srv-r7', name: 'remote-docs' }] } };
+      }
+      return { status: 200, data: { status: 'authorized' } };
+    });
+    expect(loginRes.code).toBe(0);
+    expect(loginRes.stdout).toContain('authorized remote-docs');
+
+    const logoutRes = await run(['mcp', 'logout', 'remote-docs'], async (method, requestPath, body) => {
+      calls.push({ method, path: requestPath, body });
+      if (method === 'GET' && requestPath === '/api/v2/mcp/servers') {
+        return { status: 200, data: { servers: [{ id: 'srv-r7', name: 'remote-docs' }] } };
+      }
+      return { status: 200, data: { success: true } };
+    });
+    expect(logoutRes.code).toBe(0);
+    expect(logoutRes.stdout).toContain('logged out remote-docs');
+    expect(calls.at(-1)).toMatchObject({
+      method: 'DELETE',
+      path: '/api/v2/mcp/servers/srv-r7/oauth',
+    });
+  });
+});
+
 function tempDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-cmd-'));
   dirs.push(dir);

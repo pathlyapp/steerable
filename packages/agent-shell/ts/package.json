@@ -23,6 +23,14 @@
       "types": "./dist/lsp/index.d.ts",
       "default": "./dist/lsp/index.js"
     },
+    "./hooks": {
+      "types": "./dist/hooks/index.d.ts",
+      "default": "./dist/hooks/index.js"
+    },
+    "./scheduler": {
+      "types": "./dist/scheduler/index.d.ts",
+      "default": "./dist/scheduler/index.js"
+    },
     "./capabilities": {
       "types": "./dist/capabilities/index.d.ts",
       "default": "./dist/capabilities/index.js"

@@ -13,7 +13,9 @@
 | `chat` | List, inspect, export, or delete conversations |
 | `children` | Inspect or answer delegated child/subagent sessions |
 | `skills` | List or inspect installed skills |
-| `mcp` | List or manage MCP servers |
+| `mcp` | List, configure, or authenticate MCP servers |
+| `schedule` | List, add, trigger (`run`), toggle (`enable`/`disable`), remove (`rm`), or inspect (`runs`) scheduled jobs |
+| `hooks` | List, add, or remove (`rm`) user lifecycle event hooks |
 | `app` | List, switch (`use`), or reset (`reset`) the active `ApplicationManifest` |
 | `memory` | Inspect (`list`), update (`edit`), `withdraw`, or `clear` host-isolated `MEMORY.md` notes |
 | `pack` | Scaffold (`init`), AST-validate (`test`), and sign/archive (`bundle`) `.spack.tgz` scenario packs |
@@ -70,4 +72,15 @@
 | `--suite` | string | Path to evaluation case directory or JSON file for `site-eval` |
 | `--model` | string | Target model identifier for `site-eval` |
 | `--base-url` | string | OpenAI-compatible private model gateway URL for `site-eval` |
+| `--cron` | string | 5-field Cron expression for `schedule add` |
+| `--delay` | string | One-time delay in minutes (or `<N>m`) for `schedule add` |
+| `--prompt` | string | Agent task prompt for `schedule add` |
+| `--target` | string | Conversation target (`dedicated` or `new`) for `schedule add` |
+| `--timezone` | string | IANA timezone identifier for `schedule add` |
+| `--command` | string | Shell command action for `hooks add` |
+| `--matcher` | string | Optional tool matcher pattern for `hooks add` |
+| `--mcp-server` | string | MCP server name or id for `hooks add` |
+| `--mcp-tool` | string | MCP tool name for `hooks add` |
+| `--url` | string | Streamable HTTP endpoint URL for `mcp add` |
+| `--oauth` | boolean | Enable OAuth 2.1 PKCE browser sign-in for `mcp add --url` |
 <!-- cli-flags-end -->

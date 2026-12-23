@@ -7,6 +7,7 @@ import { t } from '@/i18n';
 import { useAppRelease } from '@/components/SidebarRelease';
 import { AgentsSettingsPanel } from '@/components/settings/AgentsSettingsPanel';
 import { AppearanceSettingsPanel } from '@/components/settings/AppearanceSettingsPanel';
+import { AutomationSettingsPanel } from '@/components/settings/AutomationSettingsPanel';
 import { MemorySettingsPanel } from '@/components/settings/MemorySettingsPanel';
 import { OrchestrationSettingsPanel } from '@/components/settings/OrchestrationSettingsPanel';
 import { AppUpdateSettingsPanel } from '@/components/settings/AppUpdateSettingsPanel';
@@ -315,6 +316,26 @@ export function SettingsPage() {
             initialScope={initialScope}
             workspaceId={paramWorkspaceId ?? 'default'}
             defaultProjectId={paramWorkspaceId ? undefined : latestChatProjectId}
+          />
+        </SettingPageShell>
+      );
+    }
+
+    case 'automation': {
+      const paramProjectId = searchParams.get('projectId')?.trim() || undefined;
+      const latestChatProjectId = catalog?.chats?.[0]?.projectId ?? undefined;
+      return (
+        <SettingPageShell
+          title={t('Schedules & hooks')}
+          description={t(
+            'Manage recurring Cron tasks, delayed runs, and lifecycle event hooks.',
+          )}
+          width="wide"
+          banner={previewBanner}
+          testId="settings-section-automation"
+        >
+          <AutomationSettingsPanel
+            defaultProjectId={paramProjectId ?? latestChatProjectId}
           />
         </SettingPageShell>
       );

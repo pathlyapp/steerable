@@ -28,10 +28,12 @@ import {
 import { ensurePhase9Store } from '../storage/fde-fallback.js';
 import type { ScopedStore } from '../storage/scoped-store.js';
 import type { ToolRouter } from '../tool-router.js';
+import type { HookRunner } from '../hooks/runner.js';
 import type { SidecarReverseHandler } from './types.js';
 
 export interface ReverseToolDeps {
   toolRouter: ToolRouter;
+  hookRunner?: HookRunner | null;
   store?: ScopedStore;
   broadcast?: (channel: string, payload: unknown) => void;
   onBlocked?: (info: { command: string; rules: string[] }) => void;
@@ -263,6 +265,50 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
       }
     }
     touchHostActivity();
+    const activeHookRunner = deps.hookRunner ?? deps.toolRouter.hookRunner ?? null;
+    let effectiveToolArgs = toolArgs;
+    let preHookContext: string | undefined;
+    if (activeHookRunner) {
+      const preHook = await activeHookRunner.runPreToolUse({
+        chatId,
+        workspaceRoot: projectRoot,
+        toolName: name,
+        toolInput: toolArgs,
+      });
+      if (preHook.blocked) {
+        const allowRetry = preHook.capReached !== true;
+        return {
+          success: false,
+          error: `blocked_by_hook: ${preHook.reason ?? 'Blocked by PreToolUse lifecycle hook'}`,
+          effect: 'none',
+          retryable: allowRetry,
+          needsFollowup: allowRetry,
+        };
+      }
+      if (preHook.additionalContext) {
+        preHookContext = preHook.additionalContext;
+      }
+      if (preHook.updatedInput) {
+        effectiveToolArgs = preHook.updatedInput;
+        if (name === 'local_exec_shell') {
+          const reclass = classifyShellCommand(String(effectiveToolArgs.command ?? ''));
+          if (reclass.severity === 'critical') {
+            deps.onBlocked?.({
+              command: String(effectiveToolArgs.command ?? '').slice(0, 200),
+              rules: reclass.matchedRules,
+            });
+            return {
+              success: false,
+              error: `blocked by shell safety policy (critical): ${reclass.matchedRules.join(', ')}`,
+              effect: 'none',
+              retryable: false,
+              needsFollowup: false,
+            };
+          }
+        }
+      }
+    }
+
     const chatRecord =
       chatId && activeStore && typeof activeStore.getChat === 'function'
         ? await activeStore.getChat(chatId)
@@ -288,7 +334,7 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
     };
     const isNonIdempotent = schema?.idempotent === false;
     const recordUnknownOutcome = async (errorText: string): Promise<Record<string, unknown>> => {
-      const rawArgsJson = JSON.stringify(toolArgs);
+      const rawArgsJson = JSON.stringify(effectiveToolArgs);
       const safeArgsJson = turnSec?.redactor.hasSecrets
         ? turnSec.redactor.redactString(rawArgsJson)
         : rawArgsJson;
@@ -315,9 +361,24 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
         needsFollowup: true,
       };
     };
+    const withHookNotes = (baseOut: unknown, postContext?: string): unknown => {
+      const combined = [preHookContext, postContext].filter(Boolean).join('\n\n');
+      if (!combined) return baseOut;
+      if (baseOut && typeof baseOut === 'object' && !Array.isArray(baseOut)) {
+        const rec = baseOut as Record<string, unknown>;
+        if (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) {
+          return {
+            ...rec,
+            data: { ...(rec.data as Record<string, unknown>), _hookContext: combined },
+          };
+        }
+        return { ...rec, _hookContext: combined };
+      }
+      return baseOut;
+    };
     try {
       const rawOut = await deps.toolRouter.execute(
-        { name, arguments: toolArgs },
+        { name, arguments: effectiveToolArgs },
         execContext,
       );
       const out = turnSec?.redactor.hasSecrets
@@ -334,8 +395,27 @@ export function createToolInvokeHandler(deps: ReverseToolDeps): SidecarReverseHa
         );
         return await recordUnknownOutcome(msg);
       }
+      const toolSucceeded =
+        out && typeof out === 'object' && 'success' in (out as Record<string, unknown>)
+          ? Boolean((out as { success?: unknown }).success)
+          : true;
+      let postHookContext: string | undefined;
+      if (activeHookRunner) {
+        const postHook = await activeHookRunner.runPostToolUse({
+          chatId,
+          workspaceRoot: projectRoot,
+          toolName: name,
+          toolInput: effectiveToolArgs,
+          toolResponse: out,
+          toolSuccess: toolSucceeded,
+        });
+        if (postHook.additionalContext) {
+          postHookContext = postHook.additionalContext;
+        }
+      }
       if (out && typeof out === 'object' && 'success' in (out as Record<string, unknown>)) {
-        const capped = capResultForModelContext(out);
+        const annotated = withHookNotes(out, postHookContext);
+        const capped = capResultForModelContext(annotated);
         if (chatId && capped && typeof capped === 'object') {
           const cappedData = (capped as { data?: unknown }).data;
           if (cappedData && typeof cappedData === 'object') {

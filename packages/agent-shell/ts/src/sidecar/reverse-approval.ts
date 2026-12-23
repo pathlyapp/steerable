@@ -101,6 +101,8 @@ export interface ApprovalBridgeDeps {
    * means no window was available → fail closed.
    */
   broadcast: (channel: 'approval:request', payload: ApprovalPromptRequest) => void;
+  /** Optional broadcast when one or more pending approval requests are resolved. */
+  broadcastResolved?: (payload: { requestIds: string[] }) => void;
   /** True when at least one renderer window can receive the prompt. */
   hasWindow: () => boolean;
   onLog?: (line: string) => void;
@@ -313,6 +315,7 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
       const rawKind = APPROVAL_DECISION_KINDS.find((k) => k === p.kind);
       if (!rawKind) {
         entry.resolve(deny(`renderer returned an invalid decision kind: ${String(p.kind)}`));
+        deps.broadcastResolved?.({ requestIds: [requestId] });
         return { ok: true };
       }
       touchHostActivity();
@@ -321,6 +324,7 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
         (rawKind === 'allow_for_session' || rawKind === 'allow_always')
       ) {
         entry.resolve(deny('outward checkpoint forbids remembered approval grants'));
+        deps.broadcastResolved?.({ requestIds: [requestId] });
         return { ok: true };
       }
       if (
@@ -328,6 +332,7 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
         (rawKind === 'allow_for_session' || rawKind === 'allow_always')
       ) {
         entry.resolve(deny('dangerous command forbids remembered approval grants'));
+        deps.broadcastResolved?.({ requestIds: [requestId] });
         return { ok: true };
       }
 
@@ -372,6 +377,15 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
       if (targetChatId) {
         for (const [otherId, other] of pending) {
           if (other.prompt.chatId !== targetChatId) continue;
+          if (effectiveKind === 'abort') {
+            pending.delete(otherId);
+            resolvedIds.push(otherId);
+            drainedEntries.push({
+              entry: other,
+              reply: { kind: 'abort', reason: 'covered by turn abort' },
+            });
+            continue;
+          }
           if (other.prompt.checkpoint === 'outward' || other.prompt.dangerousReason) continue;
 
           if (
@@ -454,6 +468,7 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
           deps.onLog?.(`approval: failed to store egress grant: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
+      deps.broadcastResolved?.({ requestIds: [requestId, ...resolvedIds] });
       return resolvedIds.length > 0 ? { ok: true, resolvedIds } : { ok: true };
     },
   };

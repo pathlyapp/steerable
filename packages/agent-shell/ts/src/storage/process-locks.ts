@@ -123,3 +123,31 @@ export function instanceOwnerIsLive(userDataDir: string, instanceId: string): bo
     throw error;
   }
 }
+
+/**
+ * Non-blocking leader lease for the background Cron/delayed scheduler timer.
+ * Returns null when another live host process for the same `userDataDir` already owns the scheduler loop.
+ */
+export function tryAcquireSchedulerLease(userDataDir: string): HeldWriteLease | null {
+  try {
+    return acquireWriteLease(fileLockPath(userDataDir, 'scheduler'));
+  } catch (error) {
+    if (error instanceof StoreAlreadyOwnedError) return null;
+    throw error;
+  }
+}
+
+/**
+ * Non-blocking exclusive execution lease for one scheduled job id across processes.
+ */
+export function tryAcquireScheduleJobLease(
+  userDataDir: string,
+  jobId: string,
+): HeldWriteLease | null {
+  try {
+    return acquireWriteLease(fileLockPath(userDataDir, `schedule-job-${jobId}`));
+  } catch (error) {
+    if (error instanceof StoreAlreadyOwnedError) return null;
+    throw error;
+  }
+}

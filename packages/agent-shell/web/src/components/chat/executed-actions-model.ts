@@ -188,6 +188,8 @@ const KNOWN_TOOL_CARDS: Readonly<Record<string, ActionCardKind>> = {
   lsp_hover: 'read',
   lsp_document_symbols: 'read',
   memory_read: 'read',
+  mcp_list_resources: 'read',
+  mcp_read_resource: 'read',
   local_write_file: 'diff',
   write_file: 'diff',
   local_edit_file: 'diff',

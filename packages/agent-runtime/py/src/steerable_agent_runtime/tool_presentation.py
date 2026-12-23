@@ -79,6 +79,8 @@ BUILTIN_PRESENTATIONS: dict[str, dict[str, str]] = {
     "delegate_subagent": {"card": "generic", "kind": "other", "title_from": "task"},
     "mcp_list_tools": {"card": "generic", "kind": "fetch", "title_from": ""},
     "mcp_tool_exec": {"card": "generic", "kind": "fetch", "title_from": "toolName"},
+    "mcp_list_resources": {"card": "read", "kind": "read", "title_from": "server"},
+    "mcp_read_resource": {"card": "read", "kind": "read", "title_from": "uri"},
     "plugin_list": {"card": "generic", "kind": "read", "title_from": ""},
     "plugin_enable": {"card": "generic", "kind": "other", "title_from": "name"},
     "plugin_disable": {"card": "generic", "kind": "delete", "title_from": "name"},

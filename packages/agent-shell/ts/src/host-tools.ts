@@ -158,7 +158,7 @@ const FAMILY_TOOL_PREFIX: Record<HostToolFamilyId, readonly string[]> = {
     'job_output',
     'job_kill',
   ],
-  mcp: ['mcp_list_tools', 'mcp_tool_exec'],
+  mcp: ['mcp_list_tools', 'mcp_tool_exec', 'mcp_list_resources', 'mcp_read_resource'],
   web: ['web_search', 'web_fetch'],
   plugins: ['plugin_list', 'plugin_enable', 'plugin_disable', 'plugin_reload'],
 };

@@ -360,13 +360,16 @@ export interface HostBridge {
    */
   approval?: {
     onRequest: (callback: (request: ApprovalPromptRequest) => void) => () => void;
+    onResolved?: (
+      callback: (payload: { requestIds: string[] }) => void,
+    ) => () => void;
     decide: (decision: {
       requestId: string;
       kind: ApprovalDecisionKind;
       reason?: string;
       grantDirectory?: string;
       amendment?: ApprovalDecisionExtras['amendment'];
-    }) => Promise<void>;
+    }) => Promise<{ ok?: boolean; resolvedIds?: string[] } | void>;
     pending: () => Promise<ApprovalPromptRequest[]>;
   };
   /**
