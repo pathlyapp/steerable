@@ -1140,7 +1140,11 @@ async def run_native(
             worker_error.append(exc)
             logger.exception("Rust CoreLoop worker failed")
         finally:
-            aio_loop.call_soon_threadsafe(out.put_nowait, None)
+            if not aio_loop.is_closed():
+                try:
+                    aio_loop.call_soon_threadsafe(out.put_nowait, None)
+                except RuntimeError:
+                    pass
 
     threading.Thread(target=worker, daemon=True, name="steerable-rust-coreloop").start()
     while True:

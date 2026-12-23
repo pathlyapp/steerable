@@ -480,7 +480,7 @@ async def test_done_forwards_structured_empty_turn_failure() -> None:
 
     payload = transport.events[0][1]
     assert payload["ok"] is False
-    assert payload["failure"] == {"errorKind": "empty_model_turn"}
+    assert payload["failure"] == {"errorKind": "empty_model_turn", "model": "fake"}
 
 
 _DONE_BASE = {

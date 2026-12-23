@@ -102,6 +102,12 @@ export interface TraceExportResult {
   privacyMode: string;
 }
 
+/** Sanitized read-only summary returned by `diagnostics.empty_turn`. */
+export interface EmptyTurnDiagnosticsResult {
+  latest: Record<string, unknown> | null;
+  countsByKind: Record<string, number>;
+}
+
 /** One finished turn, as `metrics.export` accepts it. Counts and labels only. */
 export interface MetricsExportSample {
   outcome: 'completed' | 'failed' | 'cancelled';
@@ -715,6 +721,14 @@ export class AgentRuntime {
 
   exportTrace(traceId: string): Promise<TraceExportResult> {
     return this.process.request('trace.export', { traceId });
+  }
+
+  /** Fetch sanitized empty-turn classification summary and per-kind counts. */
+  fetchEmptyTurnDiagnostics(params?: {
+    chatId?: string;
+    traceId?: string;
+  }): Promise<EmptyTurnDiagnosticsResult> {
+    return this.process.request('diagnostics.empty_turn', params);
   }
 
   /** POST turn-outcome counters to a collector's `/v1/metrics`. */

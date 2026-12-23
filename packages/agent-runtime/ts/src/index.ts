@@ -47,6 +47,7 @@ export {
   type ChatStreamHandle,
   type ChatStreamParams,
   type ChatStreamStatus,
+  type EmptyTurnDiagnosticsResult,
   type SessionMessages,
   type SkillInfo,
   type ToolDescriptor,
