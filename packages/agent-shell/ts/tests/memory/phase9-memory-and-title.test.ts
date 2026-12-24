@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -188,6 +188,47 @@ describe('Phase 9 S4: Title Refresh, Dual-Layer Memory, Snapshot KV Cache, Zero-
     });
     expect(shellAttempt.success).toBe(false);
     expect(shellAttempt.error).toContain('private-deny');
+
+    // R8.2: mcp-oauth-vault.json is also protected in host-isolated private storage
+    const oauthVaultFile = path.join(tempDir, 'mcp-oauth-vault.json');
+    writeFileSync(oauthVaultFile, '{"tokens":{}}', 'utf8');
+    const vaultRead = await executor.readLocalFile({ path: oauthVaultFile });
+    expect(vaultRead.success).toBe(false);
+    expect(vaultRead.error).toContain('host-isolated private storage');
+
+    const vaultShell = await executor.executeShell({
+      command: `cat "${oauthVaultFile}"`,
+    });
+    expect(vaultShell.success).toBe(false);
+    expect(vaultShell.error).toContain('private-deny');
+
+    // R8.2: On win32, private path checks are case- and slash-insensitive
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      const upperVaultVariant = path.join(tempDir, 'MCP-OAUTH-VAULT.JSON').replace(/\//g, '\\');
+      const winCheck = (
+        executor as unknown as {
+          checkPrivateHostFilePath: (p: string) => string | null;
+          detectPrivateHostDataAccess: (cmd: string) => string | null;
+        }
+      );
+      expect(winCheck.checkPrivateHostFilePath(upperVaultVariant)).toContain(
+        'host-isolated private storage',
+      );
+      expect(
+        winCheck.checkPrivateHostFilePath(
+          path.join(tempDir, 'MEMORY', 'Tenant', 'MEMORY.MD').replace(/\//g, '\\'),
+        ),
+      ).toContain('host-isolated private storage');
+      expect(
+        winCheck.detectPrivateHostDataAccess(
+          `powershell -c "Get-Content '${tempDir.toUpperCase().replace(/\//g, '\\\\')}\\\\credential-master-key.bin'"`,
+        ),
+      ).toContain('private-deny');
+    } finally {
+      Object.defineProperty(process, 'platform', realPlatform);
+    }
   });
 
   it('T-MEM-03, T-MEM-04, T-MEM-05 & T-MEM-09: preserves prefix snapshot across mid-session edits/withdraws, refreshes post-compaction, rejects >16 KiB without FIFO eviction, and strips insights free text', async () => {

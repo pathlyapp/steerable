@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.39](https://github.com/pathlyapp/steerable/compare/v0.14.38...v0.14.39) - 2026-12-24
+
+### Fixed
+
+- The Windows shell now passes private storage paths and the active outbound proxy to the Keel 1.0.20 spawn helper. Local file and shell tools also protect the OAuth vault. Security settings report partial network enforcement on Windows.
+
 ## [0.14.38](https://github.com/pathlyapp/steerable/compare/v0.14.37...v0.14.38) - 2026-12-24
 
 ### Changed

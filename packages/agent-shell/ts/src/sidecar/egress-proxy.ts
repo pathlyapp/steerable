@@ -27,7 +27,13 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { defaultSearchBaseUrl } from '../storage/web-search-settings.js';
 import { resolveSidecarPython } from './supervisor.js';
+import {
+  getActiveEgressProxyEndpoint,
+  setActiveEgressProxyEndpoint,
+} from './egress-state.js';
 import { resolvePlatformRuntime } from '@steerable/agent-runtime';
+
+export { getActiveEgressProxyEndpoint };
 
 type EgressProxyChild = ChildProcessByStdio<null, Readable, Readable>;
 
@@ -549,16 +555,9 @@ export function getEgressPosture(): EgressPosture | null {
 }
 
 /**
- * 当前活跃代理的 `127.0.0.1:<port>` 端点（无论是否 broker 模式）。P3.2
- * shell-via-proxy：chat 的 execSandbox 在代理活跃时把 allowedHosts 收敛到
- * 这个 localhost 端点，Seatbelt 据此判 enforcement="full"，requireFull
- * 才能缺省开。代理未运行时为 null（回退到 baseUrl 派生的 partial 路径）。
+ * 当前活跃代理的 `127.0.0.1:<port>` 端点（无论是否 broker 模式）存于
+ * `egress-state.ts`，此处通过顶层 re-export 保持对外接口与单测 mock 兼容。
  */
-let activeProxyEndpoint: string | null = null;
-
-export function getActiveEgressProxyEndpoint(): string | null {
-  return activeProxyEndpoint;
-}
 
 /**
  * 活跃代理的控制端点（loopback-only `POST /allow` + Bearer）。token 只驻留
@@ -739,7 +738,7 @@ export async function startEgressProxy(
     ? { host: plan.broker.host, proxyUrl: plan.proxyUrl }
     : null;
   activeBrokerAuthorization = plan.broker?.secretValue ?? null;
-  activeProxyEndpoint = plan.proxyEndpoint;
+  setActiveEgressProxyEndpoint(plan.proxyEndpoint);
   activeControl =
     plan.control && controlPort
       ? { port: controlPort, token: plan.control.tokenValue, log: onLog }
@@ -748,7 +747,7 @@ export async function startEgressProxy(
   child.on('exit', (code, signal) => {
     activeBroker = null;
     activeBrokerAuthorization = null;
-    activeProxyEndpoint = null;
+    setActiveEgressProxyEndpoint(null);
     activeControl = null;
     if (!stopping) {
       onLog(`egress proxy exited unexpectedly (code ${code}, signal ${signal})`);
@@ -761,7 +760,7 @@ export async function startEgressProxy(
       stopping = true;
       activeBroker = null;
       activeBrokerAuthorization = null;
-      activeProxyEndpoint = null;
+      setActiveEgressProxyEndpoint(null);
       activeControl = null;
       if (!child.killed) child.kill('SIGTERM');
     },

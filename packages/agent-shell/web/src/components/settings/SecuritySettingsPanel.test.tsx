@@ -76,6 +76,20 @@ describe('SecuritySettingsPanel — layer-1 态势披露', () => {
     expect(await screen.findByText(/bwrap · partial enforcement/)).toBeTruthy();
   });
 
+  it('Windows 受限令牌生效时披露私有存储禁读与无 WFP 的部分强制态势', async () => {
+    getSidecarSandboxPosture.mockResolvedValue({
+      posture: posture({
+        backend: 'windows-restricted-token',
+        enforcement: 'partial',
+        reason: 'active',
+      }),
+    });
+    render(<SecuritySettingsPanel />);
+    expect(await screen.findByText(/Windows restricted token · partial enforcement/)).toBeTruthy();
+    expect(screen.getByText(/host private storage.*denies reads/)).toBeTruthy();
+    expect(screen.getByText(/Kernel network filtering \(WFP\) is not used/)).toBeTruthy();
+  });
+
   it('sidecar 未就绪时不冒充任何一种姿态', async () => {
     getSidecarSandboxPosture.mockRejectedValue(new Error('503'));
     render(<SecuritySettingsPanel />);

@@ -62,7 +62,7 @@ function activeBody(backend: SidecarSandboxPosture['backend']): string {
       );
     case 'windows-restricted-token':
       return t(
-        'The sidecar process runs under a Windows restricted token + Job Object: writes are limited to ~/.steerable. The helper does not enforce network policy (no WFP), so this is recorded as "partial".',
+        'The sidecar process runs under a Windows restricted token (Sub-Medium integrity) + Job Object: writes are limited to ~/.steerable, and host private storage (credentials, OAuth vault, memory) denies reads. Kernel network filtering (WFP) is not used without elevation, so this is recorded as "partial".',
       );
     case 'none':
       return '';
