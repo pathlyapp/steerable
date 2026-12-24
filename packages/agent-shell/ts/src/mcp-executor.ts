@@ -1,5 +1,4 @@
 import { execFileSync } from 'child_process';
-import { createHmac, randomBytes } from 'node:crypto';
 import { createRequire } from 'module';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -258,7 +257,9 @@ export function resolveHttpHeaders(
   return headers;
 }
 
-const MCP_CACHE_KEY_SECRET = randomBytes(32);
+const MAX_INTERNED_MCP_KEYS = 1024;
+const internedMcpConfigKeys = new Map<string, string>();
+let nextMcpConfigKeySeq = 0;
 
 export function mcpConfigKey(
   rawConfig: McpServerConfig | LegacyMcpServerConfig,
@@ -278,16 +279,21 @@ export function mcpConfigKey(
         url: config.url,
         headers: resolveHttpHeaders(config, env),
         reconnect: config.reconnect ?? {},
+        oauthEnabled: Boolean(config.oauth?.enabled),
+        oauthServerId: config.oauthServerId ?? '',
+        oauthClientId: config.oauth?.clientId ?? '',
+        oauthScope: config.oauth?.scope ?? '',
       };
-  const digest = createHmac('sha256', MCP_CACHE_KEY_SECRET)
-    .update(JSON.stringify(material))
-    .digest('hex');
-  if (config.transport === 'stdio') return digest;
-  const modeSlot = config.oauth?.enabled ? 'pkce' : 'none';
-  const idSlot = config.oauthServerId ?? '';
-  const clientSlot = config.oauth?.clientId ?? '';
-  const scopeSlot = config.oauth?.scope ?? '';
-  return `${digest}:${modeSlot}:${idSlot}:${clientSlot}:${scopeSlot}`;
+  const serialized = JSON.stringify(material);
+  const existing = internedMcpConfigKeys.get(serialized);
+  if (existing) return existing;
+  if (internedMcpConfigKeys.size >= MAX_INTERNED_MCP_KEYS) {
+    const oldest = internedMcpConfigKeys.keys().next().value;
+    if (oldest !== undefined) internedMcpConfigKeys.delete(oldest);
+  }
+  const assigned = `mcp-conn-${++nextMcpConfigKeySeq}`;
+  internedMcpConfigKeys.set(serialized, assigned);
+  return assigned;
 }
 
 function normalizeExecutorConfig(
