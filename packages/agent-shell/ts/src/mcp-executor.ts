@@ -1,5 +1,4 @@
 import { execFileSync } from 'child_process';
-import { createHash } from 'node:crypto';
 import { createRequire } from 'module';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -10,6 +9,8 @@ import {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { redactSubprocessText } from './env-sanitizer.js';
+import { mcpOAuthManager, type McpOAuthConfig } from './mcp-oauth.js';
 
 // In ESM there is no `__filename` global; use the module URL to seed a local
 // CommonJS require() so we can `require.resolve()` MCP server packages that
@@ -26,6 +27,9 @@ const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
  */
 const MCP_REQUEST_TIMEOUT_MS = 3 * 60 * 1000;
 export const MAX_MCP_SERVER_TOOLS = 64;
+export const MAX_MCP_SERVER_RESOURCES = 128;
+export const MAX_MCP_SERVER_PROMPTS = 64;
+export const MAX_MCP_RESOURCE_READ_BYTES = 128 * 1024;
 const CONNECT_RETRY_DELAYS_MS = [0, 250, 1_000] as const;
 const DEFAULT_RECONNECTION: StreamableHTTPReconnectionOptions = {
   initialReconnectionDelay: 500,
@@ -98,12 +102,16 @@ export interface StdioMcpServerConfig {
 export interface StreamableHttpMcpServerConfig {
   transport: 'streamable-http';
   url: string;
-  /** Non-sensitive literal headers. Authorization must come from an env reference. */
+  /** Non-sensitive literal headers. Authorization must come from an env reference or OAuth 2.1. */
   headers?: Record<string, string>;
   /** Header name -> environment variable name. */
   headersFromEnv?: Record<string, string>;
   bearerTokenEnvVar?: string;
   reconnect?: Partial<StreamableHTTPReconnectionOptions>;
+  oauth?: McpOAuthConfig;
+  oauthServerId?: string;
+  oauthUserDataDir?: string;
+  oauthMasterKey?: Buffer;
 }
 
 export type McpServerConfig = StdioMcpServerConfig | StreamableHttpMcpServerConfig;
@@ -141,6 +149,92 @@ export interface ListedTool {
   inputSchema?: unknown;
 }
 
+export interface ListedMcpResource {
+  uri: string;
+  name: string;
+  title?: string;
+  description: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface ReadMcpResourceResult {
+  success: boolean;
+  uri?: string;
+  mimeType?: string;
+  text?: string;
+  bytes?: number;
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface ListedMcpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+export interface ListedMcpPrompt {
+  name: string;
+  title?: string;
+  description: string;
+  arguments: ListedMcpPromptArgument[];
+}
+
+export interface McpPromptMessageItem {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface GetMcpPromptResult {
+  success: boolean;
+  description?: string;
+  messages?: McpPromptMessageItem[];
+  renderedText?: string;
+  truncated?: boolean;
+  error?: string;
+}
+
+function clipRedactedUtf8(
+  rawText: string,
+  maxBytes = MAX_MCP_RESOURCE_READ_BYTES,
+): { text: string; bytes: number; truncated: boolean } {
+  const cap = Number.isFinite(maxBytes)
+    ? Math.max(256, Math.min(MAX_MCP_RESOURCE_READ_BYTES, Math.floor(maxBytes)))
+    : MAX_MCP_RESOURCE_READ_BYTES;
+  const clean = redactSubprocessText(rawText);
+  const buf = Buffer.from(clean, 'utf8');
+  if (buf.byteLength <= cap) {
+    return { text: clean, bytes: buf.byteLength, truncated: false };
+  }
+  let end = cap;
+  // Back off incomplete trailing UTF-8 multibyte sequence so decoding never emits U+FFFD.
+  while (end > 0 && (buf[end]! & 0b1100_0000) === 0b1000_0000) {
+    end -= 1;
+  }
+  if (end > 0 && buf[end - 1]! >= 0b1100_0000) {
+    const lead = buf[end - 1]!;
+    const expectedLen =
+      (lead & 0b1111_1000) === 0b1111_0000
+        ? 4
+        : (lead & 0b1111_0000) === 0b1110_0000
+          ? 3
+          : 2;
+    if (cap - (end - 1) < expectedLen) {
+      end -= 1;
+    }
+  }
+  const sliced = buf.subarray(0, end).toString('utf8');
+  return { text: sliced, bytes: end, truncated: true };
+}
+
+function isMethodNotFoundError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === -32601) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /-32601|method not found/i.test(msg);
+}
+
 export function resolveHttpHeaders(
   config: StreamableHttpMcpServerConfig,
   env: Record<string, string | undefined> = process.env,
@@ -163,6 +257,10 @@ export function resolveHttpHeaders(
   return headers;
 }
 
+const MAX_INTERNED_MCP_KEYS = 1024;
+const internedMcpConfigKeys = new Map<string, string>();
+let nextMcpConfigKeySeq = 0;
+
 export function mcpConfigKey(
   rawConfig: McpServerConfig | LegacyMcpServerConfig,
   env: Record<string, string | undefined> = process.env,
@@ -181,8 +279,21 @@ export function mcpConfigKey(
         url: config.url,
         headers: resolveHttpHeaders(config, env),
         reconnect: config.reconnect ?? {},
+        oauthEnabled: Boolean(config.oauth?.enabled),
+        oauthServerId: config.oauthServerId ?? '',
+        oauthClientId: config.oauth?.clientId ?? '',
+        oauthScope: config.oauth?.scope ?? '',
       };
-  return createHash('sha256').update(JSON.stringify(material)).digest('hex');
+  const serialized = JSON.stringify(material);
+  const existing = internedMcpConfigKeys.get(serialized);
+  if (existing) return existing;
+  if (internedMcpConfigKeys.size >= MAX_INTERNED_MCP_KEYS) {
+    const oldest = internedMcpConfigKeys.keys().next().value;
+    if (oldest !== undefined) internedMcpConfigKeys.delete(oldest);
+  }
+  const assigned = `mcp-conn-${++nextMcpConfigKeySeq}`;
+  internedMcpConfigKeys.set(serialized, assigned);
+  return assigned;
 }
 
 function normalizeExecutorConfig(
@@ -232,14 +343,15 @@ function parseHttpUrl(raw: string): URL {
 function sameOriginFetch(origin: URL): FetchLike {
   return async (input, init) => {
     let current = new URL(String(input), origin);
+    const requestOrigin = current.origin;
     for (let redirects = 0; redirects <= 5; redirects += 1) {
       const response = await fetch(current, { ...init, redirect: 'manual' });
       if (response.status < 300 || response.status >= 400) return response;
       const location = response.headers.get('location');
       if (!location) return response;
       const next = new URL(location, current);
-      if (next.origin !== origin.origin) {
-        throw new Error(`MCP HTTP redirect crossed origin: ${origin.origin} -> ${next.origin}`);
+      if (next.origin !== requestOrigin) {
+        throw new Error(`MCP HTTP redirect crossed origin: ${requestOrigin} -> ${next.origin}`);
       }
       current = next;
     }
@@ -313,6 +425,23 @@ export interface McpExecutorLike {
     onChanged?: (tools: ListedTool[]) => void,
     onUnavailable?: (error: string) => void,
   ): Promise<{ success: boolean; tools?: ListedTool[]; error?: string }>;
+  listResources?(
+    config: McpServerConfig | LegacyMcpServerConfig,
+  ): Promise<{ success: boolean; resources?: ListedMcpResource[]; error?: string }>;
+  readResource?(
+    config: McpServerConfig | LegacyMcpServerConfig,
+    uri: string,
+    options?: { maxBytes?: number },
+  ): Promise<ReadMcpResourceResult>;
+  listPrompts?(
+    config: McpServerConfig | LegacyMcpServerConfig,
+  ): Promise<{ success: boolean; prompts?: ListedMcpPrompt[]; error?: string }>;
+  getPrompt?(
+    config: McpServerConfig | LegacyMcpServerConfig,
+    name: string,
+    args?: Record<string, string>,
+  ): Promise<GetMcpPromptResult>;
+  evictConfig?(config: McpServerConfig | LegacyMcpServerConfig): Promise<void>;
 }
 
 export class McpExecutor implements McpExecutorLike {
@@ -354,14 +483,248 @@ export class McpExecutor implements McpExecutorLike {
           }
         }
       }
-      const text = textParts.join('\n') || JSON.stringify(result.content);
+      const text = redactSubprocessText(textParts.join('\n') || JSON.stringify(result.content));
       if (result.isError) return { success: false, error: text };
       return { success: true, text };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
       const key = mcpConfigKey(config);
       await this.closeEntry(key);
       return { success: false, error: withMcpTroubleshootHint(`Tool execution failed: ${msg}`) };
+    } finally {
+      entry.inflight -= 1;
+      entry.lastUsed = Date.now();
+    }
+  }
+
+  async evictConfig(rawConfig: McpServerConfig | LegacyMcpServerConfig): Promise<void> {
+    const config = normalizeExecutorConfig(rawConfig);
+    try {
+      await this.closeEntry(mcpConfigKey(config));
+    } catch {
+      // Ignore missing env vars when evicting a partially configured server.
+    }
+  }
+
+  async listResources(
+    rawConfig: McpServerConfig | LegacyMcpServerConfig,
+  ): Promise<{ success: boolean; resources?: ListedMcpResource[]; error?: string }> {
+    const config = normalizeExecutorConfig(rawConfig);
+    let entry: PoolEntry;
+    try {
+      entry = await this.getOrCreate(config);
+    } catch (err) {
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: startupError(config, msg) };
+    }
+
+    entry.inflight += 1;
+    try {
+      const resources: ListedMcpResource[] = [];
+      let cursor: string | undefined;
+      do {
+        const listing = await entry.client.listResources(
+          cursor ? { cursor } : undefined,
+          { timeout: MCP_REQUEST_TIMEOUT_MS },
+        );
+        for (const item of listing.resources ?? []) {
+          resources.push({
+            uri: item.uri,
+            name: redactSubprocessText(item.name || item.uri),
+            ...(item.title ? { title: redactSubprocessText(item.title) } : {}),
+            description: redactSubprocessText(item.description ?? ''),
+            ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+            ...(typeof item.size === 'number' ? { size: item.size } : {}),
+          });
+          if (resources.length >= MAX_MCP_SERVER_RESOURCES) break;
+        }
+        cursor = resources.length >= MAX_MCP_SERVER_RESOURCES ? undefined : listing.nextCursor;
+      } while (cursor);
+      return { success: true, resources };
+    } catch (err) {
+      if (isMethodNotFoundError(err)) {
+        return { success: true, resources: [] };
+      }
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: `List resources failed: ${msg}` };
+    } finally {
+      entry.inflight -= 1;
+      entry.lastUsed = Date.now();
+    }
+  }
+
+  async readResource(
+    rawConfig: McpServerConfig | LegacyMcpServerConfig,
+    uri: string,
+    options?: { maxBytes?: number },
+  ): Promise<ReadMcpResourceResult> {
+    const trimmedUri = uri.trim();
+    if (!trimmedUri) {
+      return { success: false, error: 'Resource URI is required' };
+    }
+    const config = normalizeExecutorConfig(rawConfig);
+    let entry: PoolEntry;
+    try {
+      entry = await this.getOrCreate(config);
+    } catch (err) {
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: startupError(config, msg) };
+    }
+
+    entry.inflight += 1;
+    try {
+      const res = await entry.client.readResource(
+        { uri: trimmedUri },
+        { timeout: MCP_REQUEST_TIMEOUT_MS },
+      );
+      const chunks: string[] = [];
+      let mimeType: string | undefined;
+      for (const item of res.contents ?? []) {
+        if (!mimeType && typeof item.mimeType === 'string') {
+          mimeType = item.mimeType;
+        }
+        if ('text' in item && typeof item.text === 'string') {
+          chunks.push(item.text);
+        } else if ('blob' in item && typeof item.blob === 'string') {
+          const isTextualMime =
+            !item.mimeType ||
+            item.mimeType.startsWith('text/') ||
+            /json|xml|yaml|javascript|typescript|markdown/i.test(item.mimeType);
+          if (isTextualMime) {
+            chunks.push(Buffer.from(item.blob, 'base64').toString('utf8'));
+          } else {
+            const approxBytes = Math.floor((item.blob.length * 3) / 4);
+            chunks.push(
+              `[Binary MCP resource: uri=${trimmedUri}, mimeType=${item.mimeType ?? 'application/octet-stream'}, approxBytes=${approxBytes}]`,
+            );
+          }
+        }
+      }
+      const clipped = clipRedactedUtf8(chunks.join('\n'), options?.maxBytes);
+      return {
+        success: true,
+        uri: trimmedUri,
+        ...(mimeType ? { mimeType } : {}),
+        text: clipped.text,
+        bytes: clipped.bytes,
+        truncated: clipped.truncated,
+      };
+    } catch (err) {
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: `Read resource failed: ${msg}` };
+    } finally {
+      entry.inflight -= 1;
+      entry.lastUsed = Date.now();
+    }
+  }
+
+  async listPrompts(
+    rawConfig: McpServerConfig | LegacyMcpServerConfig,
+  ): Promise<{ success: boolean; prompts?: ListedMcpPrompt[]; error?: string }> {
+    const config = normalizeExecutorConfig(rawConfig);
+    let entry: PoolEntry;
+    try {
+      entry = await this.getOrCreate(config);
+    } catch (err) {
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: startupError(config, msg) };
+    }
+
+    entry.inflight += 1;
+    try {
+      const prompts: ListedMcpPrompt[] = [];
+      let cursor: string | undefined;
+      do {
+        const listing = await entry.client.listPrompts(
+          cursor ? { cursor } : undefined,
+          { timeout: MCP_REQUEST_TIMEOUT_MS },
+        );
+        for (const item of listing.prompts ?? []) {
+          prompts.push({
+            name: item.name,
+            ...(item.title ? { title: redactSubprocessText(item.title) } : {}),
+            description: redactSubprocessText(item.description ?? ''),
+            arguments: (item.arguments ?? []).map((arg) => ({
+              name: arg.name,
+              ...(arg.description ? { description: redactSubprocessText(arg.description) } : {}),
+              ...(typeof arg.required === 'boolean' ? { required: arg.required } : {}),
+            })),
+          });
+          if (prompts.length >= MAX_MCP_SERVER_PROMPTS) break;
+        }
+        cursor = prompts.length >= MAX_MCP_SERVER_PROMPTS ? undefined : listing.nextCursor;
+      } while (cursor);
+      return { success: true, prompts };
+    } catch (err) {
+      if (isMethodNotFoundError(err)) {
+        return { success: true, prompts: [] };
+      }
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: `List prompts failed: ${msg}` };
+    } finally {
+      entry.inflight -= 1;
+      entry.lastUsed = Date.now();
+    }
+  }
+
+  async getPrompt(
+    rawConfig: McpServerConfig | LegacyMcpServerConfig,
+    name: string,
+    args?: Record<string, string>,
+  ): Promise<GetMcpPromptResult> {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      return { success: false, error: 'Prompt name is required' };
+    }
+    const config = normalizeExecutorConfig(rawConfig);
+    let entry: PoolEntry;
+    try {
+      entry = await this.getOrCreate(config);
+    } catch (err) {
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: startupError(config, msg) };
+    }
+
+    entry.inflight += 1;
+    try {
+      const res = await entry.client.getPrompt(
+        { name: trimmedName, ...(args && Object.keys(args).length > 0 ? { arguments: args } : {}) },
+        { timeout: MCP_REQUEST_TIMEOUT_MS },
+      );
+      const messages: McpPromptMessageItem[] = [];
+      for (const msg of res.messages ?? []) {
+        const role = msg.role === 'assistant' ? 'assistant' : 'user';
+        const content = msg.content;
+        let partText = '';
+        if (content && typeof content === 'object') {
+          if ('text' in content && typeof content.text === 'string') {
+            partText = content.text;
+          } else if ('resource' in content && content.resource && typeof content.resource === 'object') {
+            const r = content.resource as { uri?: string; text?: string };
+            partText = typeof r.text === 'string' ? r.text : `[Resource: ${r.uri ?? 'unknown'}]`;
+          } else {
+            partText = JSON.stringify(content);
+          }
+        }
+        messages.push({
+          role,
+          text: clipRedactedUtf8(partText).text,
+        });
+      }
+      const joined = messages
+        .map((m) => (messages.length > 1 ? `[${m.role}]\n${m.text}` : m.text))
+        .join('\n\n');
+      const clipped = clipRedactedUtf8(joined);
+      return {
+        success: true,
+        ...(res.description ? { description: redactSubprocessText(res.description) } : {}),
+        messages,
+        renderedText: clipped.text,
+        truncated: clipped.truncated,
+      };
+    } catch (err) {
+      const msg = redactSubprocessText(err instanceof Error ? err.message : String(err));
+      return { success: false, error: `Get prompt failed: ${msg}` };
     } finally {
       entry.inflight -= 1;
       entry.lastUsed = Date.now();
@@ -465,9 +828,30 @@ export class McpExecutor implements McpExecutorLike {
     }
     const url = parseHttpUrl(config.url);
     const headers = resolveHttpHeaders(config);
+    const fetchFn = sameOriginFetch(url);
+    const useOAuth = Boolean(
+      config.oauthServerId &&
+        (config.oauth?.enabled ||
+          mcpOAuthManager.hasStoredTokens(
+            config.oauthServerId,
+            config.oauthUserDataDir,
+            config.oauthMasterKey,
+          )),
+    );
+    const authProvider = useOAuth
+      ? mcpOAuthManager.createRuntimeProvider({
+          serverId: config.oauthServerId!,
+          serverUrl: url.toString(),
+          oauthConfig: config.oauth,
+          userDataDir: config.oauthUserDataDir,
+          explicitMasterKey: config.oauthMasterKey,
+          fetchFn,
+        })
+      : undefined;
     return new StreamableHTTPClientTransport(url, {
+      ...(authProvider ? { authProvider } : {}),
       requestInit: { headers },
-      fetch: sameOriginFetch(url),
+      fetch: fetchFn,
       reconnectionOptions: {
         ...DEFAULT_RECONNECTION,
         ...(config.reconnect ?? {}),

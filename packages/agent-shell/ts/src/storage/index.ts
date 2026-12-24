@@ -76,8 +76,30 @@ import {
 import type { ReliabilitySummary } from './reliability-summary.js';
 import type { TenantScope } from './driver.js';
 import type { ScopedStore } from './scoped-store.js';
+import type {
+  CreateScheduledJobInput,
+  ScheduledJobRecord,
+  ScheduledJobRunRecord,
+  ScheduleKind,
+  ScheduleRunStatus,
+  SchedulerScopedStore,
+  ScheduleTargetMode,
+  ScheduleTriggerKind,
+  UpdateScheduledJobInput,
+} from '../scheduler/types.js';
 
 export type { UsageConnectionBucket, UsageModelBucket, UsageSummary } from './usage-summary.js';
+export type {
+  CreateScheduledJobInput,
+  ScheduledJobRecord,
+  ScheduledJobRunRecord,
+  ScheduleKind,
+  ScheduleRunStatus,
+  SchedulerScopedStore,
+  ScheduleTargetMode,
+  ScheduleTriggerKind,
+  UpdateScheduledJobInput,
+} from '../scheduler/types.js';
 
 export interface ChatSessionRecord {
   id: string;
@@ -263,7 +285,7 @@ const DEFAULT_LOCAL_USER_ID = 'local';
 // insightsApiBase 对端）定义，改名会破坏对端解析。
 const INSIGHTS_EXPORT_SCHEMA = 'deeppath-agent-insights/v1'; // shell-neutral:allow（线协议常量，见上行）
 
-export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
+export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore, SchedulerScopedStore {
   constructor(
     private readonly db: Database.Database,
     readonly scope: TenantScope,
@@ -694,6 +716,55 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
         last_status TEXT,
         PRIMARY KEY (tenant_id, user_id, scope_kind, scope_id)
       );
+
+      CREATE TABLE IF NOT EXISTS scheduled_jobs (
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        schedule_kind TEXT NOT NULL,
+        cron_expr TEXT,
+        run_at TEXT,
+        timezone TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        target_mode TEXT NOT NULL DEFAULT 'dedicated',
+        target_chat_id TEXT,
+        project_id TEXT,
+        agent_id TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        next_run_at TEXT,
+        last_run_at TEXT,
+        last_status TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, user_id, id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
+        ON scheduled_jobs(tenant_id, user_id, enabled, next_run_at);
+
+      CREATE TABLE IF NOT EXISTS scheduled_job_runs (
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        job_id TEXT NOT NULL,
+        chat_id TEXT,
+        trigger_kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        error TEXT,
+        summary TEXT,
+        owner_instance_id TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        duration_ms INTEGER,
+        PRIMARY KEY (tenant_id, user_id, id),
+        FOREIGN KEY (tenant_id, user_id, job_id)
+          REFERENCES scheduled_jobs(tenant_id, user_id, id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_scheduled_job_runs_job
+        ON scheduled_job_runs(tenant_id, user_id, job_id, datetime(started_at) DESC);
     `);
 
     // 跨轮压缩已下沉框架 CoreLoop（token 压力触发 CompactionHooks，压缩边界
@@ -3219,6 +3290,371 @@ export class SqliteScopedStore implements ScopedStore, Phase9ScopedStore {
       status: String(row.status) === 'revoked' ? 'revoked' : 'active',
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
+    };
+  }
+
+  // ─── Phase 23B R6.2 Persistent Cron & Delayed Scheduler ─────────────
+
+  async listScheduledJobs(): Promise<ScheduledJobRecord[]> {
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM scheduled_jobs
+        WHERE tenant_id = ? AND user_id = ?
+        ORDER BY datetime(created_at) DESC, id DESC
+      `)
+      .all(this.scope.tenantId, this.scope.userId) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.mapScheduledJob(row));
+  }
+
+  async getScheduledJob(jobId: string): Promise<ScheduledJobRecord | null> {
+    const row = this.db
+      .prepare(`
+        SELECT * FROM scheduled_jobs
+        WHERE tenant_id = ? AND user_id = ? AND id = ?
+      `)
+      .get(this.scope.tenantId, this.scope.userId, jobId) as Record<string, unknown> | undefined;
+    return row ? this.mapScheduledJob(row) : null;
+  }
+
+  async createScheduledJob(input: CreateScheduledJobInput): Promise<ScheduledJobRecord> {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const timezone = input.timezone?.trim() || 'UTC';
+    const targetMode: ScheduleTargetMode =
+      input.targetMode === 'chat' || input.targetMode === 'new_each_run'
+        ? input.targetMode
+        : 'dedicated';
+    const enabled = input.enabled !== false ? 1 : 0;
+
+    this.db
+      .prepare(`
+        INSERT INTO scheduled_jobs (
+          tenant_id, user_id, id, name, schedule_kind, cron_expr, run_at, timezone,
+          prompt, target_mode, target_chat_id, project_id, agent_id,
+          enabled, next_run_at, last_run_at, last_status, last_error,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+      `)
+      .run(
+        this.scope.tenantId,
+        this.scope.userId,
+        id,
+        input.name,
+        input.scheduleKind,
+        input.cronExpr ?? null,
+        input.runAt ?? null,
+        timezone,
+        input.prompt,
+        targetMode,
+        input.targetChatId ?? null,
+        input.projectId ?? null,
+        input.agentId ?? null,
+        enabled,
+        input.nextRunAt ?? null,
+        now,
+        now,
+      );
+    return (await this.getScheduledJob(id))!;
+  }
+
+  async updateScheduledJob(
+    jobId: string,
+    updates: UpdateScheduledJobInput,
+  ): Promise<ScheduledJobRecord | null> {
+    const current = await this.getScheduledJob(jobId);
+    if (!current) return null;
+    const now = new Date().toISOString();
+
+    const name = updates.name !== undefined ? updates.name : current.name;
+    const scheduleKind = updates.scheduleKind !== undefined ? updates.scheduleKind : current.scheduleKind;
+    const cronExpr = updates.cronExpr !== undefined ? updates.cronExpr : current.cronExpr;
+    const runAt = updates.runAt !== undefined ? updates.runAt : current.runAt;
+    const timezone = updates.timezone !== undefined ? updates.timezone : current.timezone;
+    const prompt = updates.prompt !== undefined ? updates.prompt : current.prompt;
+    const targetMode = updates.targetMode !== undefined ? updates.targetMode : current.targetMode;
+    const targetChatId =
+      updates.targetChatId !== undefined ? updates.targetChatId : current.targetChatId;
+    const projectId = updates.projectId !== undefined ? updates.projectId : current.projectId;
+    const agentId = updates.agentId !== undefined ? updates.agentId : current.agentId;
+    const enabled = updates.enabled !== undefined ? updates.enabled : current.enabled;
+    const nextRunAt = updates.nextRunAt !== undefined ? updates.nextRunAt : current.nextRunAt;
+    const lastRunAt = updates.lastRunAt !== undefined ? updates.lastRunAt : current.lastRunAt;
+    const lastStatus = updates.lastStatus !== undefined ? updates.lastStatus : current.lastStatus;
+    const lastError = updates.lastError !== undefined ? updates.lastError : current.lastError;
+
+    this.db
+      .prepare(`
+        UPDATE scheduled_jobs SET
+          name = ?,
+          schedule_kind = ?,
+          cron_expr = ?,
+          run_at = ?,
+          timezone = ?,
+          prompt = ?,
+          target_mode = ?,
+          target_chat_id = ?,
+          project_id = ?,
+          agent_id = ?,
+          enabled = ?,
+          next_run_at = ?,
+          last_run_at = ?,
+          last_status = ?,
+          last_error = ?,
+          updated_at = ?
+        WHERE tenant_id = ? AND user_id = ? AND id = ?
+      `)
+      .run(
+        name,
+        scheduleKind,
+        cronExpr,
+        runAt,
+        timezone,
+        prompt,
+        targetMode,
+        targetChatId,
+        projectId,
+        agentId,
+        enabled ? 1 : 0,
+        nextRunAt,
+        lastRunAt,
+        lastStatus,
+        lastError,
+        now,
+        this.scope.tenantId,
+        this.scope.userId,
+        jobId,
+      );
+    return this.getScheduledJob(jobId);
+  }
+
+  async deleteScheduledJob(jobId: string): Promise<boolean> {
+    this.db
+      .prepare(`DELETE FROM scheduled_job_runs WHERE tenant_id = ? AND user_id = ? AND job_id = ?`)
+      .run(this.scope.tenantId, this.scope.userId, jobId);
+    const info = this.db
+      .prepare(`DELETE FROM scheduled_jobs WHERE tenant_id = ? AND user_id = ? AND id = ?`)
+      .run(this.scope.tenantId, this.scope.userId, jobId);
+    return info.changes > 0;
+  }
+
+  async createScheduledJobRun(input: {
+    jobId: string;
+    chatId: string | null;
+    triggerKind: ScheduleTriggerKind;
+    startedAt?: string;
+  }): Promise<ScheduledJobRunRecord> {
+    const id = randomUUID();
+    const startedAt = input.startedAt ?? new Date().toISOString();
+    const ownerInstanceId = currentStorageInstanceId();
+    this.db
+      .prepare(`
+        INSERT INTO scheduled_job_runs (
+          tenant_id, user_id, id, job_id, chat_id, trigger_kind, status,
+          error, summary, owner_instance_id, started_at, finished_at, duration_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, 'running', NULL, NULL, ?, ?, NULL, NULL)
+      `)
+      .run(
+        this.scope.tenantId,
+        this.scope.userId,
+        id,
+        input.jobId,
+        input.chatId,
+        input.triggerKind,
+        ownerInstanceId,
+        startedAt,
+      );
+    return {
+      id,
+      jobId: input.jobId,
+      chatId: input.chatId,
+      triggerKind: input.triggerKind,
+      status: 'running',
+      error: null,
+      summary: null,
+      startedAt,
+      finishedAt: null,
+      durationMs: null,
+    };
+  }
+
+  async finishScheduledJobRun(
+    runId: string,
+    input: {
+      chatId?: string | null;
+      status: Exclude<ScheduleRunStatus, 'running'>;
+      error?: string | null;
+      summary?: string | null;
+      finishedAt?: string;
+      durationMs?: number | null;
+    },
+  ): Promise<ScheduledJobRunRecord | null> {
+    const existing = this.db
+      .prepare(`
+        SELECT * FROM scheduled_job_runs
+        WHERE tenant_id = ? AND user_id = ? AND id = ?
+      `)
+      .get(this.scope.tenantId, this.scope.userId, runId) as Record<string, unknown> | undefined;
+    if (!existing) return null;
+
+    const finishedAt = input.finishedAt ?? new Date().toISOString();
+    const chatId =
+      input.chatId !== undefined
+        ? input.chatId
+        : existing.chat_id != null
+          ? String(existing.chat_id)
+          : null;
+    const durationMs =
+      input.durationMs !== undefined
+        ? input.durationMs
+        : Math.max(0, new Date(finishedAt).getTime() - new Date(String(existing.started_at)).getTime());
+
+    this.db
+      .prepare(`
+        UPDATE scheduled_job_runs SET
+          chat_id = ?,
+          status = ?,
+          error = ?,
+          summary = ?,
+          finished_at = ?,
+          duration_ms = ?
+        WHERE tenant_id = ? AND user_id = ? AND id = ?
+      `)
+      .run(
+        chatId,
+        input.status,
+        input.error ?? null,
+        input.summary ?? null,
+        finishedAt,
+        durationMs,
+        this.scope.tenantId,
+        this.scope.userId,
+        runId,
+      );
+
+    const updated = this.db
+      .prepare(`
+        SELECT * FROM scheduled_job_runs
+        WHERE tenant_id = ? AND user_id = ? AND id = ?
+      `)
+      .get(this.scope.tenantId, this.scope.userId, runId) as Record<string, unknown> | undefined;
+    return updated ? this.mapScheduledJobRun(updated) : null;
+  }
+
+  async listScheduledJobRuns(jobId: string, limit = 20): Promise<ScheduledJobRunRecord[]> {
+    const clamped = Math.min(200, Math.max(1, Math.floor(limit)));
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM scheduled_job_runs
+        WHERE tenant_id = ? AND user_id = ? AND job_id = ?
+        ORDER BY datetime(started_at) DESC, id DESC
+        LIMIT ?
+      `)
+      .all(this.scope.tenantId, this.scope.userId, jobId, clamped) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.mapScheduledJobRun(row));
+  }
+
+  async failRunningScheduledJobRuns(reason: string): Promise<number> {
+    const rows = this.db
+      .prepare(`
+        SELECT id, job_id, owner_instance_id AS owner, started_at
+        FROM scheduled_job_runs
+        WHERE tenant_id = ? AND user_id = ? AND status = 'running'
+      `)
+      .all(this.scope.tenantId, this.scope.userId) as Array<{
+      id: string;
+      job_id: string;
+      owner: string | null;
+      started_at: string;
+    }>;
+    const dataDir = path.dirname(this.db.name);
+    const now = new Date().toISOString();
+    let swept = 0;
+    for (const row of rows) {
+      if (row.owner && instanceOwnerIsLive(dataDir, row.owner)) continue;
+      const durationMs = Math.max(0, new Date(now).getTime() - new Date(row.started_at).getTime());
+      const info = this.db
+        .prepare(`
+          UPDATE scheduled_job_runs SET
+            status = 'failed',
+            error = ?,
+            finished_at = ?,
+            duration_ms = ?
+          WHERE tenant_id = ? AND user_id = ? AND id = ? AND status = 'running'
+        `)
+        .run(reason, now, durationMs, this.scope.tenantId, this.scope.userId, row.id);
+      if (info.changes > 0) {
+        swept += info.changes;
+        this.db
+          .prepare(`
+            UPDATE scheduled_jobs SET
+              last_status = 'failed',
+              last_error = ?,
+              updated_at = ?
+            WHERE tenant_id = ? AND user_id = ? AND id = ? AND last_status = 'running'
+          `)
+          .run(reason, now, this.scope.tenantId, this.scope.userId, row.job_id);
+      }
+    }
+    return swept;
+  }
+
+  private mapScheduledJob(row: Record<string, unknown>): ScheduledJobRecord {
+    const rawKind = String(row.schedule_kind);
+    const scheduleKind: ScheduleKind = rawKind === 'once' ? 'once' : 'cron';
+    const rawTarget = String(row.target_mode ?? 'dedicated');
+    const targetMode: ScheduleTargetMode =
+      rawTarget === 'chat' || rawTarget === 'new_each_run' ? rawTarget : 'dedicated';
+    const rawStatus = row.last_status != null ? String(row.last_status) : null;
+    const lastStatus: ScheduleRunStatus | null =
+      rawStatus === 'running' ||
+      rawStatus === 'completed' ||
+      rawStatus === 'failed' ||
+      rawStatus === 'busy_skipped'
+        ? rawStatus
+        : null;
+    return {
+      id: String(row.id),
+      name: String(row.name),
+      scheduleKind,
+      cronExpr: row.cron_expr != null ? String(row.cron_expr) : null,
+      runAt: row.run_at != null ? String(row.run_at) : null,
+      timezone: String(row.timezone || 'UTC'),
+      prompt: String(row.prompt),
+      targetMode,
+      targetChatId: row.target_chat_id != null ? String(row.target_chat_id) : null,
+      projectId: row.project_id != null ? String(row.project_id) : null,
+      agentId: row.agent_id != null ? String(row.agent_id) : null,
+      enabled: Number(row.enabled ?? 1) === 1,
+      nextRunAt: row.next_run_at != null ? String(row.next_run_at) : null,
+      lastRunAt: row.last_run_at != null ? String(row.last_run_at) : null,
+      lastStatus,
+      lastError: row.last_error != null ? String(row.last_error) : null,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  private mapScheduledJobRun(row: Record<string, unknown>): ScheduledJobRunRecord {
+    const rawTrigger = String(row.trigger_kind);
+    const triggerKind: ScheduleTriggerKind = rawTrigger === 'manual' ? 'manual' : 'scheduled';
+    const rawStatus = String(row.status);
+    const status: ScheduleRunStatus =
+      rawStatus === 'running' ||
+      rawStatus === 'failed' ||
+      rawStatus === 'busy_skipped'
+        ? rawStatus
+        : 'completed';
+    return {
+      id: String(row.id),
+      jobId: String(row.job_id),
+      chatId: row.chat_id != null ? String(row.chat_id) : null,
+      triggerKind,
+      status,
+      error: row.error != null ? String(row.error) : null,
+      summary: row.summary != null ? String(row.summary) : null,
+      startedAt: String(row.started_at),
+      finishedAt: row.finished_at != null ? String(row.finished_at) : null,
+      durationMs: row.duration_ms != null ? Number(row.duration_ms) : null,
     };
   }
 

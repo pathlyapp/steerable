@@ -97,7 +97,14 @@ export function TurnFailureCard({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
-  const presentation = failurePresentation(detail, { completedSteps });
+  const canContinue =
+    action !== undefined &&
+    (action({ kind: 'retry' }) !== null ||
+      action({ kind: 'compact-and-retry' }) !== null);
+  const presentation = failurePresentation(detail, {
+    completedSteps,
+    canContinue,
+  });
   const actions = [presentation.primary, ...presentation.secondary]
     .map((entry) => ({ entry, handler: action?.(entry) ?? null }))
     .filter((row): row is { entry: FailureAction; handler: TurnFailureActionHandler } =>

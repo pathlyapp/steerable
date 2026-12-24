@@ -56,6 +56,7 @@ import {
 import { getHostActivitySnapshot } from '../local-backend/turn-security-context.js';
 import { isHostRouteAllowed } from '../host-tools.js';
 import { getResolvedHostTools } from '../host-tools-runtime.js';
+import { MCP_OAUTH_CALLBACK_PATH, mcpOAuthManager } from '../mcp-oauth.js';
 
 /** 与 router.handleStream 内部的路由正则保持一致——只有这些路径是流式。 */
 const STREAM_PATH_PATTERNS = [
@@ -657,7 +658,7 @@ export function createBsServer(deps: BsServerDeps): Server {
     }
   }
 
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     void (async () => {
       // 门 1：Host 白名单（含静态——rebound 浏览器连 index.html 里的
       // token 都不许拿到）。
@@ -676,6 +677,20 @@ export function createBsServer(deps: BsServerDeps): Server {
         if (res.headersSent) {
           throw new Error('BS middleware returned pass after starting a response');
         }
+      }
+      if (pathname === MCP_OAUTH_CALLBACK_PATH && req.method === 'GET') {
+        const oauthResult = await mcpOAuthManager.handleLoopbackCallback({
+          state: url.searchParams.get('state'),
+          code: url.searchParams.get('code'),
+          error: url.searchParams.get('error'),
+          errorDescription: url.searchParams.get('error_description'),
+        });
+        res.writeHead(oauthResult.status, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(oauthResult.html);
+        return;
       }
       if (pathname === '/api/v2/auth/bootstrap' && req.method === 'GET') {
         const payload = await resolvePublicBootstrap(req.headers, {
@@ -741,4 +756,16 @@ export function createBsServer(deps: BsServerDeps): Server {
       else res.end();
     });
   });
+
+  server.on('listening', () => {
+    const addr = server.address();
+    if (addr && typeof addr === 'object' && typeof addr.port === 'number') {
+      mcpOAuthManager.setHostLoopbackOrigin(`http://127.0.0.1:${addr.port}`);
+    }
+  });
+  server.on('close', () => {
+    mcpOAuthManager.setHostLoopbackOrigin(null);
+  });
+
+  return server;
 }

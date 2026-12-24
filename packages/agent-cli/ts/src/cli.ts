@@ -26,9 +26,9 @@ import {
   type ProjectSpec,
 } from './project-binding.js';
 import { readFileSync } from 'node:fs';
-import { appCommand, chatCommand, childrenCommand, configCommand, mcpCommand, memoryCommand, skillsCommand, type CommandIO } from './commands.js';
+import { appCommand, chatCommand, childrenCommand, configCommand, hooksCommand, mcpCommand, memoryCommand, scheduleCommand, skillsCommand, type CommandIO } from './commands.js';
 import { EXIT_CONFIG, EXIT_INTERRUPTED, EXIT_OK, EXIT_TURN_FAILED, EXIT_USAGE } from './exit-codes.js';
-import { appHelp, chatHelp, childrenHelp, configHelp, diagBundleHelp, doctorHelp, loginHelp, logoutHelp, mcpHelp, memoryHelp, packHelp, preflightHelp, renderCommandName, rootHelp, runHelp, siteEvalHelp, skillsHelp, tuiHelp, webHelp } from './help.js';
+import { appHelp, chatHelp, childrenHelp, configHelp, diagBundleHelp, doctorHelp, hooksHelp, loginHelp, logoutHelp, mcpHelp, memoryHelp, packHelp, preflightHelp, renderCommandName, rootHelp, runHelp, scheduleHelp, siteEvalHelp, skillsHelp, tuiHelp, webHelp } from './help.js';
 import { runPackCliCommand } from './pack.js';
 import { runPreflightChecks } from './preflight.js';
 import { exportDiagBundle } from './diag-bundle.js';
@@ -125,6 +125,17 @@ async function runCli(options: CliOptions): Promise<number> {
         model: { type: 'string' },
         connection: { type: 'string' },
         'base-url': { type: 'string' },
+        cron: { type: 'string' },
+        delay: { type: 'string' },
+        prompt: { type: 'string' },
+        target: { type: 'string' },
+        timezone: { type: 'string' },
+        command: { type: 'string' },
+        matcher: { type: 'string' },
+        'mcp-server': { type: 'string' },
+        'mcp-tool': { type: 'string' },
+        url: { type: 'string' },
+        oauth: { type: 'boolean', default: false },
       },
     });
   } catch (error) {
@@ -150,6 +161,11 @@ async function runCli(options: CliOptions): Promise<number> {
   if (command === 'children') return dispatch(parsed, options, stdout, stderr, present(options, childrenHelp()), childrenCommand);
   if (command === 'skills') return dispatch(parsed, options, stdout, stderr, present(options, skillsHelp()), skillsCommand);
   if (command === 'mcp') return dispatch(parsed, options, stdout, stderr, present(options, mcpHelp()), mcpCommand, { startSidecar: false });
+  if (command === 'schedule') {
+    const startSidecar = parsed.positionals[1] === 'run';
+    return dispatch(parsed, options, stdout, stderr, present(options, scheduleHelp()), scheduleCommand, { startSidecar });
+  }
+  if (command === 'hooks') return dispatch(parsed, options, stdout, stderr, present(options, hooksHelp()), hooksCommand, { startSidecar: false });
   if (command === 'app') return dispatch(parsed, options, stdout, stderr, present(options, appHelp()), appCommand, { startSidecar: false });
   if (command === 'memory') return dispatch(parsed, options, stdout, stderr, present(options, memoryHelp()), memoryCommand, { startSidecar: false });
   if (command === 'pack') {
@@ -501,6 +517,22 @@ function commandIO(parsed: ReturnType<typeof parseArgs>): CommandIO {
     wait: parsed.values.wait === true,
     ...(typeof parsed.values.scope === 'string' ? { scope: parsed.values.scope } : {}),
     ...(typeof parsed.values.text === 'string' ? { text: parsed.values.text } : {}),
+    ...(typeof parsed.values.cron === 'string' ? { cron: parsed.values.cron } : {}),
+    ...(typeof parsed.values.delay === 'string' ? { delay: parsed.values.delay } : {}),
+    ...(typeof parsed.values.prompt === 'string' ? { prompt: parsed.values.prompt } : {}),
+    ...(typeof parsed.values.target === 'string' ? { target: parsed.values.target } : {}),
+    ...(typeof parsed.values.chat === 'string' ? { chat: parsed.values.chat } : {}),
+    ...(typeof parsed.values.timezone === 'string' ? { timezone: parsed.values.timezone } : {}),
+    ...(typeof parsed.values.command === 'string' ? { command: parsed.values.command } : {}),
+    ...(typeof parsed.values.matcher === 'string' ? { matcher: parsed.values.matcher } : {}),
+    ...(typeof parsed.values['mcp-server'] === 'string'
+      ? { mcpServer: parsed.values['mcp-server'] }
+      : {}),
+    ...(typeof parsed.values['mcp-tool'] === 'string'
+      ? { mcpTool: parsed.values['mcp-tool'] }
+      : {}),
+    ...(typeof parsed.values.url === 'string' ? { url: parsed.values.url } : {}),
+    oauth: parsed.values.oauth === true,
   };
 }
 

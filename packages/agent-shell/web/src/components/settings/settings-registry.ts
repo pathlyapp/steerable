@@ -4,6 +4,7 @@ import {
   LuBookOpen,
   LuBot,
   LuChartBar,
+  LuClock,
   LuCpu,
   LuDownload,
   LuInfo,
@@ -51,6 +52,8 @@ const LEGACY_SECTION_ALIASES: Record<string, { tabId: string; anchorId: string |
   appearance: { tabId: 'general', anchorId: 'appearance' },
   orchestration: { tabId: 'general', anchorId: 'orchestration' },
   'python-runner': { tabId: 'general', anchorId: 'python-runner' },
+  schedules: { tabId: 'automation', anchorId: 'schedules' },
+  hooks: { tabId: 'automation', anchorId: 'hooks' },
   diagnose: { tabId: 'usage', anchorId: 'diagnose' },
   insights: { tabId: 'security', anchorId: 'insights' },
   telemetry: { tabId: 'security', anchorId: 'telemetry' },
@@ -231,6 +234,27 @@ export function buildSettingsNavEntries(
       description: t('Manage automatic memory mode, personal notes, and project rules.'),
       keywords: [t('Personal memory'), t('Project memory'), 'MEMORY.md'],
       Icon: LuBookOpen,
+    });
+  }
+  if (!hiddenSet.has('automation')) {
+    entries.push({
+      id: 'automation',
+      group: 'capabilities',
+      label: t('Schedules & hooks'),
+      description: t(
+        'Manage recurring Cron tasks, delayed runs, and lifecycle event hooks.',
+      ),
+      keywords: [
+        t('Scheduled tasks'),
+        t('Lifecycle hooks'),
+        'cron',
+        'schedule',
+        'hooks',
+        'SessionStart',
+        'PreToolUse',
+        'PostToolUse',
+      ],
+      Icon: LuClock,
     });
   }
   pushPackPanels('capabilities');

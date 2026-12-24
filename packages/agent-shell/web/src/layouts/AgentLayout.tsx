@@ -332,6 +332,32 @@ function AgentLayoutContent() {
     return unsubscribe;
   }, []);
   useEffect(() => {
+    const bridge = getHostBridge();
+    if (!bridge?.onPackEvent) return;
+    return bridge.onPackEvent('schedule:notification', (raw) => {
+      void refreshChatsRef.current();
+      const payload = raw as {
+        jobName?: string;
+        status?: string;
+        summary?: string | null;
+        error?: string | null;
+      } | null;
+      if (
+        payload?.jobName &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification(payload.jobName, {
+            body: payload.error ?? payload.summary ?? payload.status ?? '',
+          });
+        } catch {
+          /* Notification constructor may be blocked in headless or embedded contexts */
+        }
+      }
+    });
+  }, []);
+  useEffect(() => {
     const onImported = () => {
       void refreshChatsRef.current();
     };

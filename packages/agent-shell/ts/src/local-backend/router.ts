@@ -99,6 +99,13 @@ import { SidecarSupervisor } from '../sidecar/index.js';
 import { diagnoseLlmConnection } from './llm-diagnose.js';
 import { readLlmAccount } from './llm-account.js';
 import {
+  HookRunner,
+  loadProjectHooksConfig,
+  readUserHooksConfig,
+  writeUserHooksConfig,
+} from '../hooks/index.js';
+import { SchedulerService } from '../scheduler/index.js';
+import {
   brandSkillVars,
   buildSystemPrompt,
   buildForcedSkillMessage,
@@ -106,6 +113,7 @@ import {
   type ForcedMcpTool,
 } from './prompt-builder.js';
 import { parseUserMessageTriggers } from './message-triggers.js';
+import { mcpOAuthManager, type McpOAuthConfig } from '../mcp-oauth.js';
 import { findSkill, getUserSkillsDir, loadSkills, classifySkillOrigin, listSkillRoots } from './skill-loader.js';
 import { installSkillFromDirectory } from './skill-install.js';
 import { generateChatTitle } from './ai-title.js';
@@ -414,10 +422,12 @@ export interface StreamResult {
   turn?: {
     completionStatus: string;
     madeProgress: boolean;
+    assistantText?: string;
+    workspaceRoot?: string;
   };
 }
 
-export type ChatWakeTrigger = 'goal' | 'loop';
+export type ChatWakeTrigger = 'goal' | 'loop' | 'schedule' | 'hook_stop';
 
 export interface WakeResult {
   started: boolean;
@@ -707,6 +717,8 @@ export class LocalBackendRouter {
   private readonly broadcast: LocalBackendBroadcast | null;
   /** 4.6a/4.6c：任务面板的路由入口（列表 + 合并/丢弃）。未注入时任务路由 503。 */
   private readonly taskService: TaskService | null;
+  private schedulerService: SchedulerService | null = null;
+  private fallbackHookRunner: HookRunner | null = null;
   private readonly modelCatalogSync: ModelCatalogSyncService;
   private readonly imageGenService: ImageGenService;
   private readonly visionInspectService: VisionInspectService;
@@ -868,6 +880,84 @@ export class LocalBackendRouter {
     goals?.onChange((chatId, goal) => {
       this.broadcast?.('goal-changed', { chatId, goal });
     });
+  }
+
+  setScheduler(service: SchedulerService | null): void {
+    this.schedulerService = service;
+  }
+
+  private getHookRunner(): HookRunner {
+    if (this.toolRouter.hookRunner) return this.toolRouter.hookRunner;
+    if (!this.fallbackHookRunner) {
+      this.fallbackHookRunner = new HookRunner({
+        resolveProjectForChat: async (chatId) => {
+          const chat = await this.store.getChat(chatId);
+          if (!chat?.projectId || !this.toolRouter.projectRegistry) return null;
+          const proj = this.toolRouter.projectRegistry.get(chat.projectId);
+          if (!proj) return null;
+          return {
+            id: proj.id,
+            folderPath: proj.folderPath,
+            trusted: this.toolRouter.projectRegistry.isTrusted(proj.id),
+          };
+        },
+        invokeMcpTool: async ({ server, tool, arguments: toolArgs }) => {
+          const registry = this.toolRouter.mcpRegistry;
+          if (!registry) return { success: false, error: 'MCP registry unavailable' };
+          if (tool.startsWith('mcp__')) {
+            const out = await this.toolRouter.execute({ name: tool, arguments: toolArgs });
+            if (out && typeof out === 'object' && 'success' in (out as Record<string, unknown>)) {
+              const rec = out as { success: boolean; data?: unknown; error?: string };
+              return {
+                success: rec.success,
+                text: rec.data !== undefined ? JSON.stringify(rec.data) : undefined,
+                error: rec.error,
+              };
+            }
+            return { success: true, text: JSON.stringify(out) };
+          }
+          const targetServer = server
+            ? registry.get(server) ??
+              registry.list().find((s) => registry.serverKey(s) === server) ??
+              null
+            : null;
+          if (!targetServer) {
+            return { success: false, error: `MCP server not found: ${server ?? '(unspecified)'}` };
+          }
+          const token = `mcp__${registry.serverKey(targetServer)}__${tool}`;
+          const out = await this.toolRouter.execute({ name: token, arguments: toolArgs });
+          if (out && typeof out === 'object' && 'success' in (out as Record<string, unknown>)) {
+            const rec = out as { success: boolean; data?: unknown; error?: string };
+            return {
+              success: rec.success,
+              text: rec.data !== undefined ? JSON.stringify(rec.data) : undefined,
+              error: rec.error,
+            };
+          }
+          return { success: true, text: JSON.stringify(out) };
+        },
+      });
+    }
+    return this.fallbackHookRunner;
+  }
+
+  private getScheduler(): SchedulerService {
+    if (!this.schedulerService) {
+      this.schedulerService = new SchedulerService({
+        store: () => this.store,
+        wakeChat: async (chatId, input) => {
+          const res = await this.wakeChat(chatId, input);
+          return {
+            started: res.started,
+            reason: res.reason,
+            status: res.status ?? (res.started ? 200 : 500),
+          };
+        },
+        broadcast: this.broadcast ?? undefined,
+        hookRunner: this.getHookRunner(),
+      });
+    }
+    return this.schedulerService;
   }
 
   private async syncImageGenFlag(store: ScopedStore = this.store): Promise<void> {
@@ -2487,13 +2577,98 @@ export class LocalBackendRouter {
             void registry.refreshTools(server.id).catch(() => {});
           }
         }
-        return { status: 200, data: { mcpTools: registry.listEnabledToolEntries() } };
+        return {
+          status: 200,
+          data: {
+            mcpTools: registry.listEnabledToolEntries(),
+            mcpPrompts: registry.listEnabledPromptEntries?.() ?? [],
+            mcpResources: registry.listEnabledResourceEntries?.() ?? [],
+          },
+        };
       } catch (err) {
         return {
           status: 500,
           data: { error: err instanceof Error ? err.message : String(err) },
         };
       }
+    }
+
+    if (
+      method === 'GET' &&
+      (pathname === '/api/v2/chat-agents/mcp-resources' || pathname === '/api/v2/mcp/resources')
+    ) {
+      const registry = this.toolRouter.mcpRegistry;
+      if (!registry) return { status: 200, data: { mcpResources: [] } };
+      try {
+        await Promise.allSettled(
+          registry
+            .list()
+            .filter((s) => s.enabled && !registry.getCachedResources(s.id))
+            .map((s) => registry.refreshResources(s.id)),
+        );
+        return { status: 200, data: { mcpResources: registry.listEnabledResourceEntries() } };
+      } catch (err) {
+        return {
+          status: 500,
+          data: { error: err instanceof Error ? err.message : String(err) },
+        };
+      }
+    }
+
+    if (
+      method === 'GET' &&
+      (pathname === '/api/v2/chat-agents/mcp-prompts' || pathname === '/api/v2/mcp/prompts')
+    ) {
+      const registry = this.toolRouter.mcpRegistry;
+      if (!registry) return { status: 200, data: { mcpPrompts: [] } };
+      try {
+        await Promise.allSettled(
+          registry
+            .list()
+            .filter((s) => s.enabled && !registry.getCachedPrompts(s.id))
+            .map((s) => registry.refreshPrompts(s.id)),
+        );
+        return { status: 200, data: { mcpPrompts: registry.listEnabledPromptEntries() } };
+      } catch (err) {
+        return {
+          status: 500,
+          data: { error: err instanceof Error ? err.message : String(err) },
+        };
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/mcp/resources/read') {
+      const registry = this.toolRouter.mcpRegistry;
+      if (!registry) return { status: 503, data: { error: 'MCP 注册表不可用' } };
+      const payload = this.toRecord(request.body);
+      const server = typeof payload.server === 'string' ? payload.server.trim() : '';
+      const uri = typeof payload.uri === 'string' ? payload.uri.trim() : '';
+      if (!server || !uri) {
+        return { status: 400, data: { error: 'server and uri are required' } };
+      }
+      const maxBytes =
+        typeof payload.maxBytes === 'number' && Number.isFinite(payload.maxBytes)
+          ? payload.maxBytes
+          : undefined;
+      const res = await registry.readEnabledResource(server, uri, { maxBytes });
+      return { status: res.success ? 200 : 400, data: res };
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/mcp/prompts/get') {
+      const registry = this.toolRouter.mcpRegistry;
+      if (!registry) return { status: 503, data: { error: 'MCP 注册表不可用' } };
+      const payload = this.toRecord(request.body);
+      const token = typeof payload.token === 'string' ? payload.token.trim() : '';
+      if (!token) {
+        return { status: 400, data: { error: 'token is required' } };
+      }
+      const remainder = typeof payload.remainder === 'string' ? payload.remainder : undefined;
+      const explicitArgs =
+        payload.arguments && typeof payload.arguments === 'object' && !Array.isArray(payload.arguments)
+          ? stringRecord(payload.arguments)
+          : undefined;
+      const res = await registry.resolvePromptByToken(token, remainder, explicitArgs);
+      return { status: res.success ? 200 : 400, data: res };
     }
 
     if (method === 'GET' && pathname === '/api/v2/skills/trust-policy') {
@@ -2858,11 +3033,15 @@ export class LocalBackendRouter {
       if (!registry) return { status: 503, data: { error: 'MCP 注册表不可用' } };
       const servers = registry.list().map((s) => {
         const cached = registry.getCachedTools(s.id);
+        const resources = registry.getCachedResources?.(s.id) ?? null;
+        const prompts = registry.getCachedPrompts?.(s.id) ?? null;
         return {
           ...registry.toPublicEntry(s),
           serverKey: registry.serverKey(s),
           toolCount: cached?.tools.length ?? 0,
           toolsPreview: cached?.tools.slice(0, 8).map((t) => t.name) ?? [],
+          resourceCount: resources?.resources.length ?? 0,
+          promptCount: prompts?.prompts.length ?? 0,
           lastError: cached?.error ?? null,
           lastFetchedAt: cached?.fetchedAt ?? null,
         };
@@ -2885,6 +3064,12 @@ export class LocalBackendRouter {
               bearerTokenEnvVar:
                 typeof payload.bearerTokenEnvVar === 'string'
                   ? payload.bearerTokenEnvVar
+                  : undefined,
+              oauth:
+                payload.oauth &&
+                typeof payload.oauth === 'object' &&
+                !Array.isArray(payload.oauth)
+                  ? (payload.oauth as McpOAuthConfig)
                   : undefined,
               reconnect:
                 payload.reconnect &&
@@ -2973,6 +3158,12 @@ export class LocalBackendRouter {
               typeof payload.bearerTokenEnvVar === 'string'
                 ? payload.bearerTokenEnvVar
                 : undefined,
+            oauth:
+              payload.oauth &&
+              typeof payload.oauth === 'object' &&
+              !Array.isArray(payload.oauth)
+                ? (payload.oauth as McpOAuthConfig)
+                : undefined,
             enabled: typeof payload.enabled === 'boolean' ? payload.enabled : undefined,
           });
           if (updated.enabled) void registry.refreshTools(updated.id).catch(() => {});
@@ -2985,6 +3176,121 @@ export class LocalBackendRouter {
       if (method === 'DELETE') {
         const deleted = registry.delete(serverId);
         return { status: 200, data: { success: true, deleted } };
+      }
+    }
+
+    const mcpOAuthActionMatch = pathname.match(
+      /^\/api\/v2\/mcp\/servers\/([^/]+)\/oauth(?:\/(start|logout))?$/,
+    );
+    if (mcpOAuthActionMatch) {
+      const registry = this.toolRouter.mcpRegistry;
+      if (!registry) return { status: 503, data: { error: 'MCP 注册表不可用' } };
+      const serverId = decodeURIComponent(mcpOAuthActionMatch[1]!);
+      const subAction = mcpOAuthActionMatch[2];
+      const server = registry.get(serverId);
+      if (!server) return this.notFound('MCP server not found');
+      if (server.transport !== 'streamable-http') {
+        return {
+          status: 400,
+          data: { error: 'MCP OAuth 2.1 is only supported on Streamable HTTP servers' },
+        };
+      }
+
+      if (method === 'GET' && !subAction) {
+        return {
+          status: 200,
+          data: { oauth: registry.getOAuthStatus(server) },
+        };
+      }
+
+      if ((method === 'DELETE' && !subAction) || (method === 'POST' && subAction === 'logout')) {
+        mcpOAuthManager.clearCredentials(server.id);
+        await registry.evictConnection(server.id);
+        this.broadcast?.('mcp:oauth-updated', { serverId: server.id });
+        return {
+          status: 200,
+          data: { success: true, oauth: registry.getOAuthStatus(server) },
+        };
+      }
+
+      if (method === 'POST' && subAction === 'start') {
+        const payload = this.toRecord(request.body);
+        const waitForCallback = payload.wait === true;
+        const openBrowser = payload.openBrowser !== false;
+        const timeoutMs =
+          typeof payload.timeoutMs === 'number' && Number.isFinite(payload.timeoutMs)
+            ? payload.timeoutMs
+            : undefined;
+        try {
+          if (!server.oauth?.enabled) {
+            registry.update(server.id, {
+              oauth: { ...(server.oauth ?? {}), enabled: true },
+            });
+          }
+          const latest = registry.get(server.id) ?? server;
+          const started = await mcpOAuthManager.startAuthorizationFlow({
+            serverId: latest.id,
+            serverUrl: (latest as { url: string }).url,
+            oauthConfig: latest.transport === 'streamable-http' ? latest.oauth : undefined,
+            openBrowser,
+            timeoutMs,
+            onAuthorized: async () => {
+              await registry.evictConnection(latest.id);
+              await registry.refreshTools(latest.id).catch(() => {});
+              this.broadcast?.('mcp:oauth-updated', { serverId: latest.id });
+            },
+          });
+
+          if (started.status === 'authorized') {
+            return {
+              status: 200,
+              data: {
+                status: 'authorized',
+                oauth: registry.getOAuthStatus(latest),
+              },
+            };
+          }
+
+          if (waitForCallback) {
+            const completion = await started.waitForCompletion;
+            if (!completion.ok) {
+              return {
+                status: 400,
+                data: {
+                  status: 'failed',
+                  error: completion.error ?? 'OAuth authorization failed',
+                  authorizationUrl: started.authorizationUrl,
+                  oauth: registry.getOAuthStatus(latest),
+                },
+              };
+            }
+            return {
+              status: 200,
+              data: {
+                status: 'authorized',
+                authorizationUrl: started.authorizationUrl,
+                oauth: registry.getOAuthStatus(latest),
+              },
+            };
+          }
+
+          return {
+            status: 200,
+            data: {
+              status: 'redirect',
+              authorizationUrl: started.authorizationUrl,
+              callbackUrl: started.callbackUrl,
+              state: started.state,
+              browserOpened: started.browserOpened,
+              oauth: registry.getOAuthStatus(latest),
+            },
+          };
+        } catch (err) {
+          return {
+            status: 400,
+            data: { error: err instanceof Error ? err.message : String(err) },
+          };
+        }
       }
     }
 
@@ -3005,6 +3311,182 @@ export class LocalBackendRouter {
         };
       } catch (err) {
         return { status: 400, data: { error: err instanceof Error ? err.message : String(err) } };
+      }
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/hooks') {
+      const userCfg = readUserHooksConfig({
+        userDataDir: getUserDataDir(),
+        includeSharedHome: false,
+      });
+      let projectInspection = null;
+      const queryProjectId = url.searchParams.get('projectId')?.trim() || '';
+      const queryChatId = url.searchParams.get('chatId')?.trim() || '';
+      const projectRegistry = this.toolRouter.projectRegistry;
+      let resolvedProjectId = queryProjectId;
+      if (!resolvedProjectId && queryChatId) {
+        resolvedProjectId = (await this.store.getChat(queryChatId))?.projectId ?? '';
+      }
+      if (resolvedProjectId && projectRegistry) {
+        const proj = projectRegistry.get(resolvedProjectId);
+        if (proj) {
+          projectInspection = loadProjectHooksConfig(
+            proj.folderPath,
+            projectRegistry.isTrusted(proj.id),
+          ).inspection;
+        }
+      }
+      return {
+        status: 200,
+        data: {
+          path: userCfg.primaryPath,
+          config: userCfg.doc,
+          ...(userCfg.error ? { error: userCfg.error } : {}),
+          projectInspection,
+        },
+      };
+    }
+
+    if ((method === 'PUT' || method === 'POST') && pathname === '/api/v2/hooks') {
+      try {
+        const payload = this.toRecord(request.body);
+        const saved = writeUserHooksConfig(payload.config ?? payload, getUserDataDir());
+        return {
+          status: 200,
+          data: {
+            config: saved,
+          },
+        };
+      } catch (err) {
+        return {
+          status: 400,
+          data: { error: err instanceof Error ? err.message : String(err) },
+        };
+      }
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/schedules') {
+      try {
+        const jobs = await this.getScheduler().listJobs();
+        return { status: 200, data: { jobs } };
+      } catch (err) {
+        return { status: 503, data: { error: err instanceof Error ? err.message : String(err) } };
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/schedules') {
+      try {
+        const payload = this.toRecord(request.body);
+        const job = await this.getScheduler().createJob({
+          name: String(payload.name ?? ''),
+          scheduleKind: payload.scheduleKind === 'once' ? 'once' : 'cron',
+          cronExpr: typeof payload.cronExpr === 'string' ? payload.cronExpr : null,
+          runAt: typeof payload.runAt === 'string' ? payload.runAt : null,
+          delaySeconds:
+            typeof payload.delaySeconds === 'number' ? payload.delaySeconds : undefined,
+          timezone: typeof payload.timezone === 'string' ? payload.timezone : undefined,
+          prompt: String(payload.prompt ?? ''),
+          targetMode:
+            payload.targetMode === 'chat' || payload.targetMode === 'new_each_run'
+              ? payload.targetMode
+              : 'dedicated',
+          targetChatId:
+            typeof payload.targetChatId === 'string' ? payload.targetChatId : null,
+          projectId: typeof payload.projectId === 'string' ? payload.projectId : null,
+          agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
+          enabled: payload.enabled !== false,
+        });
+        return { status: 200, data: { job } };
+      } catch (err) {
+        return { status: 400, data: { error: err instanceof Error ? err.message : String(err) } };
+      }
+    }
+
+    const scheduleRunNowMatch = pathname.match(/^\/api\/v2\/schedules\/([^/]+)\/run$/);
+    if (method === 'POST' && scheduleRunNowMatch) {
+      const jobId = decodeURIComponent(scheduleRunNowMatch[1]!);
+      try {
+        const run = await this.getScheduler().runJobNow(jobId);
+        const job = await this.getScheduler().getJob(jobId);
+        return { status: 200, data: { run, job } };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = msg.includes('not found') ? 404 : msg.includes('already running') ? 409 : 400;
+        return { status, data: { error: msg } };
+      }
+    }
+
+    const scheduleRunsMatch = pathname.match(/^\/api\/v2\/schedules\/([^/]+)\/runs$/);
+    if (method === 'GET' && scheduleRunsMatch) {
+      const jobId = decodeURIComponent(scheduleRunsMatch[1]!);
+      const rawLimit = Number(url.searchParams.get('limit') ?? '20');
+      const limit = Number.isFinite(rawLimit) ? rawLimit : 20;
+      try {
+        const job = await this.getScheduler().getJob(jobId);
+        if (!job) return this.notFound('Schedule not found');
+        const runs = await this.getScheduler().listRuns(jobId, limit);
+        return { status: 200, data: { runs } };
+      } catch (err) {
+        return { status: 400, data: { error: err instanceof Error ? err.message : String(err) } };
+      }
+    }
+
+    const scheduleItemMatch = pathname.match(/^\/api\/v2\/schedules\/([^/]+)$/);
+    if (scheduleItemMatch) {
+      const jobId = decodeURIComponent(scheduleItemMatch[1]!);
+      if (method === 'GET') {
+        const job = await this.getScheduler().getJob(jobId);
+        if (!job) return this.notFound('Schedule not found');
+        return { status: 200, data: { job } };
+      }
+      if (method === 'PATCH' || method === 'PUT') {
+        try {
+          const payload = this.toRecord(request.body);
+          const job = await this.getScheduler().updateJob(jobId, {
+            ...(typeof payload.name === 'string' ? { name: payload.name } : {}),
+            ...(payload.scheduleKind === 'cron' || payload.scheduleKind === 'once'
+              ? { scheduleKind: payload.scheduleKind }
+              : {}),
+            ...(payload.cronExpr !== undefined
+              ? { cronExpr: typeof payload.cronExpr === 'string' ? payload.cronExpr : null }
+              : {}),
+            ...(payload.runAt !== undefined
+              ? { runAt: typeof payload.runAt === 'string' ? payload.runAt : null }
+              : {}),
+            ...(typeof payload.delaySeconds === 'number'
+              ? { delaySeconds: payload.delaySeconds }
+              : {}),
+            ...(typeof payload.timezone === 'string' ? { timezone: payload.timezone } : {}),
+            ...(typeof payload.prompt === 'string' ? { prompt: payload.prompt } : {}),
+            ...(payload.targetMode === 'dedicated' ||
+            payload.targetMode === 'chat' ||
+            payload.targetMode === 'new_each_run'
+              ? { targetMode: payload.targetMode }
+              : {}),
+            ...(payload.targetChatId !== undefined
+              ? {
+                  targetChatId:
+                    typeof payload.targetChatId === 'string' ? payload.targetChatId : null,
+                }
+              : {}),
+            ...(payload.projectId !== undefined
+              ? { projectId: typeof payload.projectId === 'string' ? payload.projectId : null }
+              : {}),
+            ...(payload.agentId !== undefined
+              ? { agentId: typeof payload.agentId === 'string' ? payload.agentId : null }
+              : {}),
+            ...(typeof payload.enabled === 'boolean' ? { enabled: payload.enabled } : {}),
+          });
+          if (!job) return this.notFound('Schedule not found');
+          return { status: 200, data: { job } };
+        } catch (err) {
+          return { status: 400, data: { error: err instanceof Error ? err.message : String(err) } };
+        }
+      }
+      if (method === 'DELETE') {
+        const deleted = await this.getScheduler().deleteJob(jobId);
+        if (!deleted) return this.notFound('Schedule not found');
+        return { status: 200, data: { success: true, deleted } };
       }
     }
 
@@ -4461,6 +4943,7 @@ export class LocalBackendRouter {
       this.resolveStore(request.principal),
       async () => {
         const result = await this.handleStreamScoped(request, emit, options);
+        await this.continueStopHook(request, result, options);
         await this.continueActiveGoal(request, result, options);
         return result;
       },
@@ -4506,6 +4989,15 @@ export class LocalBackendRouter {
       });
       if (result.status === 409) return { started: false, reason: 'busy', status: result.status };
       if (result.status !== 200) return { started: false, reason: 'failed', status: result.status };
+      await this.continueStopHook(
+        {
+          method: 'POST',
+          path: `/api/v2/chats/${encodeURIComponent(chatId)}/send`,
+          body: { internal: true, trigger: input.trigger, sourceId: input.sourceId },
+        },
+        result,
+        {},
+      );
       await this.continueActiveGoal(
         {
           method: 'POST',
@@ -4516,6 +5008,31 @@ export class LocalBackendRouter {
         {},
       );
       return { started: true, status: result.status };
+    });
+  }
+
+  private async continueStopHook(
+    request: LocalBackendRequest,
+    result: StreamResult,
+    options: StreamOptions,
+  ): Promise<void> {
+    if (!result.turn || result.turn.completionStatus !== 'completed') return;
+    if (options.signal?.aborted === true) return;
+    const pathname = new URL(request.path, 'http://local.backend').pathname;
+    const match = pathname.match(/^\/api\/v2\/chats\/([^/]+)\/(?:send|run|agent)$/);
+    if (!match) return;
+    const chatId = decodeURIComponent(match[1]);
+    const stopRes = await this.getHookRunner().runStop({
+      chatId,
+      workspaceRoot: result.turn.workspaceRoot ?? null,
+      assistantText: result.turn.assistantText ?? '',
+      completionStatus: result.turn.completionStatus,
+    });
+    if (!stopRes.blocked) return;
+    await this.wakeChat(chatId, {
+      trigger: 'hook_stop',
+      message: `[Lifecycle Stop Hook] ${stopRes.reason ?? 'Please satisfy the Stop hook check before finishing.'}`,
+      sourceId: 'stop-hook',
     });
   }
 
@@ -4839,6 +5356,8 @@ export class LocalBackendRouter {
     const cleanUserMessageText = cleanedResult.cleanText;
     const forcedSkillName = cleanedResult.skillName;
     const forcedMcpToolToken = cleanedResult.mcpToolToken;
+    const forcedMcpPromptToken = cleanedResult.mcpPromptToken;
+    const forcedMcpPromptRemainder = cleanedResult.mcpPromptRemainder;
 
     // 仅在以下条件全部成立时才在本轮结束后生成 AI 标题：
     //   1. 当前标题仍是 storage.createChat 默认值「新对话」（用户没自己改过）
@@ -4993,6 +5512,11 @@ export class LocalBackendRouter {
         forcedMcpTool,
         currentUserMessageId,
         { mention: mentionRoster, ambient: ambientRoster },
+        {
+          forcedPromptToken: forcedMcpPromptToken,
+          forcedPromptRemainder: forcedMcpPromptRemainder,
+          rawUserText: userMessageText,
+        },
       );
 
     // A4: the sidecar-hosted CoreLoop is the only chat path (the TS loop
@@ -5373,6 +5897,11 @@ export class LocalBackendRouter {
       /** 常驻可委派的：只进系统提示名录，派不派由模型判断。 */
       ambient: MentionDelegateProfile[];
     } = { mention: [], ambient: [] },
+    mcpTurnInput: {
+      forcedPromptToken?: string;
+      forcedPromptRemainder?: string;
+      rawUserText?: string;
+    } = {},
   ): Promise<{
     systemPrompt: string;
     messages: LlmMessage[];
@@ -5657,8 +6186,48 @@ export class LocalBackendRouter {
         })}\n\n---\n\n${latestUserMessage}`;
       }
     }
+    if (mcpTurnInput.forcedPromptToken && this.toolRouter.mcpRegistry) {
+      const promptRes = await this.toolRouter.mcpRegistry.resolvePromptByToken(
+        mcpTurnInput.forcedPromptToken,
+        mcpTurnInput.forcedPromptRemainder,
+      );
+      if (promptRes.success && promptRes.renderedText?.trim()) {
+        finalUserContent = `<mcp-prompt name="${promptRes.promptName ?? mcpTurnInput.forcedPromptToken}" server="${promptRes.serverName ?? ''}">\n${promptRes.renderedText.trim()}\n</mcp-prompt>\n\n${finalUserContent}`;
+      }
+    }
+    const mcpResourceMentions = this.extractMcpResourceMentions(
+      payload,
+      mcpTurnInput.rawUserText ?? latestUserMessage,
+    );
+    if (mcpResourceMentions.length > 0 && this.toolRouter.mcpRegistry) {
+      const resourceBlocks: string[] = [];
+      for (const ref of mcpResourceMentions) {
+        const readRes = await this.toolRouter.mcpRegistry.readEnabledResource(
+          ref.serverKey,
+          ref.uri,
+        );
+        if (readRes.success && typeof readRes.text === 'string') {
+          const truncAttr = readRes.truncated ? ' truncated="true"' : '';
+          resourceBlocks.push(
+            `<mcp-resource server="${readRes.serverKey ?? ref.serverKey}" uri="${ref.uri}"${truncAttr}>\n${readRes.text}\n</mcp-resource>`,
+          );
+        }
+      }
+      if (resourceBlocks.length > 0) {
+        finalUserContent = `${resourceBlocks.join('\n\n')}\n\n${finalUserContent}`;
+      }
+    }
     if (memoryInjection.tailDeltaNotice) {
       finalUserContent = `${memoryInjection.tailDeltaNotice}\n\n${finalUserContent}`;
+    }
+    if (payload.trigger !== 'hook_stop') {
+      const sessionStartHook = await this.getHookRunner().runSessionStart({
+        chatId,
+        workspaceRoot,
+      });
+      if (sessionStartHook.additionalContext) {
+        finalUserContent = `<hook-context>\n${sessionStartHook.additionalContext}\n</hook-context>\n\n${finalUserContent}`;
+      }
     }
 
     // W6-3 多模态：渲染进程把图片附件以 metadata.images（{path,name}）传上来，
@@ -7063,11 +7632,26 @@ export class LocalBackendRouter {
         });
       }
     }
+    if (payload.trigger !== 'schedule' && payload.trigger !== 'hook_stop' && !sidecarLost) {
+      if (completionStatus === 'failed') {
+        void this.getHookRunner()
+          .runNotification({
+            chatId,
+            workspaceRoot,
+            kind: 'turn_failed',
+            title: 'Turn failed',
+            message: completionReason || 'Turn failed',
+          })
+          .catch(() => {});
+      }
+    }
     return {
       status: 200,
       turn: {
         completionStatus,
         madeProgress: executedActions.length > 0 || assistantText.length > 0,
+        assistantText: safeAssistantText,
+        workspaceRoot,
       },
     };
   }
@@ -7209,16 +7793,59 @@ export class LocalBackendRouter {
   // message-triggers.ts（便于单测）；这里只注入两个存在性检查器。技能名
   // 集合来自框架解析（skills.list RPC），异步预取后注入同步闭包，保持
   // parseUserMessageTriggers 纯同步。
+  private extractMcpResourceMentions(
+    payload: Record<string, unknown>,
+    text: string,
+  ): Array<{ serverKey: string; uri: string }> {
+    const seen = new Set<string>();
+    const out: Array<{ serverKey: string; uri: string }> = [];
+    const pushRef = (serverKey: string, uri: string) => {
+      const s = serverKey.trim();
+      const u = uri.trim();
+      if (!s || !u) return;
+      const key = `${s}\u0000${u}`;
+      if (seen.has(key) || out.length >= 8) return;
+      seen.add(key);
+      out.push({ serverKey: s, uri: u });
+    };
+
+    if (Array.isArray(payload.referencedMcpResources)) {
+      for (const item of payload.referencedMcpResources) {
+        if (typeof item === 'string' && item.startsWith('mcp:')) {
+          const rest = item.slice(4);
+          const sep = rest.indexOf(':');
+          if (sep > 0) pushRef(rest.slice(0, sep), rest.slice(sep + 1));
+        } else if (item && typeof item === 'object') {
+          const rec = item as { serverKey?: unknown; uri?: unknown };
+          if (typeof rec.serverKey === 'string' && typeof rec.uri === 'string') {
+            pushRef(rec.serverKey, rec.uri);
+          }
+        }
+      }
+    }
+
+    const pattern = /(?:^|\s)@mcp:([a-z0-9-]+):([^\s]+)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = pattern.exec(text)) !== null) {
+      pushRef(m[1]!, m[2]!);
+    }
+    return out;
+  }
+
   private async cleanUserMessage(content: string): Promise<{
     cleanText: string;
     skillName?: string;
     mcpToolToken?: string;
+    mcpPromptToken?: string;
+    mcpPromptRemainder?: string;
   }> {
     const knownSkills = await this.knownSkillNameSet();
     return parseUserMessageTriggers(content, {
       isKnownSkill: (name) => knownSkills.has(name),
       resolveMcpToolToken: (token) =>
         this.toolRouter.mcpRegistry?.findToolByToken(token)?.token ?? null,
+      resolveMcpPromptToken: (token) =>
+        this.toolRouter.mcpRegistry?.findPromptByToken(token)?.token ?? null,
     });
   }
 

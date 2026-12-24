@@ -34,6 +34,26 @@ export type McpToolItem = {
   description: string;
 };
 
+export type McpPromptItem = {
+  /** Slash trigger token `mcp_prompt__<serverKey>__<promptName>`. */
+  token: string;
+  promptName: string;
+  serverKey: string;
+  serverName: string;
+  description: string;
+};
+
+export type McpResourceItem = {
+  /** `@` mention token `mcp:<serverKey>:<uri>`. */
+  mentionToken: string;
+  uri: string;
+  name: string;
+  serverKey: string;
+  serverName: string;
+  description: string;
+  mimeType?: string;
+};
+
 export interface SlashSources {
   skills: SkillItem[];
   mcpTools: McpToolItem[];
@@ -100,8 +120,13 @@ export function resolveSlashTool(
   name: string,
   skills: SkillItem[] = [],
   mcpTools: McpToolItem[] = [],
+  mcpPrompts: McpPromptItem[] = [],
 ): SlashToolRef | null {
   const key = name.toLowerCase();
+
+  const prompt = mcpPrompts.find((p) => p.token.toLowerCase() === key);
+  if (prompt) return { type: 'mcp', id: prompt.token, label: name };
+  if (key.startsWith('mcp_prompt__')) return { type: 'mcp', id: name, label: name };
 
   const mcp = mcpTools.find((t) => t.token.toLowerCase() === key);
   if (mcp) return { type: 'mcp', id: mcp.token, label: name };
@@ -121,8 +146,13 @@ export function resolveSlashTool(
 const EMPTY: SlashSources = { skills: [], mcpTools: [] };
 
 let cached: SlashSources = EMPTY;
+let cachedPrompts: McpPromptItem[] = [];
+let cachedResources: McpResourceItem[] = [];
 let inflight: Promise<SlashSources> | null = null;
 const listeners = new Set<(sources: SlashSources) => void>();
+const extraListeners = new Set<
+  (extra: { mcpPrompts: McpPromptItem[]; mcpResources: McpResourceItem[] }) => void
+>();
 
 let generation = 0;
 
@@ -135,6 +165,8 @@ async function load(requestGeneration: number, requireSkills: boolean): Promise<
 
   let skills = cached.skills;
   let mcpTools = cached.mcpTools;
+  let mcpPrompts = cachedPrompts;
+  let mcpResources = cachedResources;
 
   try {
     const res = await bridge.localBackend.request<{ skills: SkillItem[] }>({
@@ -148,11 +180,17 @@ async function load(requestGeneration: number, requireSkills: boolean): Promise<
   }
 
   try {
-    const res = await bridge.localBackend.request<{ mcpTools: McpToolItem[] }>({
+    const res = await bridge.localBackend.request<{
+      mcpTools?: McpToolItem[];
+      mcpPrompts?: McpPromptItem[];
+      mcpResources?: McpResourceItem[];
+    }>({
       method: 'GET',
       path: '/api/v2/chat-agents/mcp-tools',
     });
     mcpTools = res.mcpTools || [];
+    mcpPrompts = res.mcpPrompts || [];
+    mcpResources = res.mcpResources || [];
   } catch (err) {
     // MCP 服务不可用时静默降级——技能候选不受影响
     console.error('slash-sources failed to fetch MCP tools:', err);
@@ -160,7 +198,10 @@ async function load(requestGeneration: number, requireSkills: boolean): Promise<
 
   if (generation !== requestGeneration) return cached;
   cached = { skills, mcpTools };
+  cachedPrompts = mcpPrompts;
+  cachedResources = mcpResources;
   for (const listener of listeners) listener(cached);
+  for (const listener of extraListeners) listener({ mcpPrompts, mcpResources });
   return cached;
 }
 
@@ -185,19 +226,33 @@ export function refreshSlashSources(options?: { afterImport?: boolean }): Promis
  * `refresh` when the `/` menu opens so a just-connected MCP server shows up.
  */
 export function useSlashSources(): SlashSources & {
+  mcpPrompts: McpPromptItem[];
+  mcpResources: McpResourceItem[];
   refresh: () => Promise<SlashSources>;
 } {
   const [sources, setSources] = useState<SlashSources>(cached);
+  const [extra, setExtra] = useState<{
+    mcpPrompts: McpPromptItem[];
+    mcpResources: McpResourceItem[];
+  }>({ mcpPrompts: cachedPrompts, mcpResources: cachedResources });
 
   useEffect(() => {
     listeners.add(setSources);
+    extraListeners.add(setExtra);
     void refreshSlashSources();
     return () => {
       listeners.delete(setSources);
+      extraListeners.delete(setExtra);
     };
   }, []);
 
   const refresh = useCallback(() => refreshSlashSources(), []);
 
-  return { skills: sources.skills, mcpTools: sources.mcpTools, refresh };
+  return {
+    skills: sources.skills,
+    mcpTools: sources.mcpTools,
+    mcpPrompts: extra.mcpPrompts,
+    mcpResources: extra.mcpResources,
+    refresh,
+  };
 }

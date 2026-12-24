@@ -2,6 +2,16 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.37](https://github.com/pathlyapp/steerable/compare/v0.14.36...v0.14.37) - 2026-12-23
+
+### Added
+
+- **shell,cli,runtime:** Add lifecycle hooks, cron scheduler, MCP OAuth/resources/prompts, and sibling approval drainage.
+
+### Fixed
+
+- **shell:** Collapse continued failure cards live and match copy to failure state.
+
 ## [0.14.36](https://github.com/pathlyapp/steerable/compare/v0.14.35...v0.14.36) - 2026-12-23
 
 ### Added

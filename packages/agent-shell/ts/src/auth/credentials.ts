@@ -267,6 +267,55 @@ function decryptPayload(
   return JSON.parse(decrypted.toString('utf8')) as StoredSecretPayload;
 }
 
+export interface EncryptedEnvelope {
+  cipherText: string;
+  iv: string;
+  authTag: string;
+}
+
+/**
+ * Encrypts an arbitrary JSON-serializable secret object with the host
+ * CredentialBroker AES-256-GCM master key (never writes plaintext to disk).
+ */
+export function encryptHostSecretJson(
+  value: unknown,
+  explicitKey?: Buffer,
+): EncryptedEnvelope {
+  const key = resolveMasterKey(explicitKey);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const plain = Buffer.from(JSON.stringify(value), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return {
+    cipherText: encrypted.toString('base64'),
+    iv: iv.toString('base64'),
+    authTag: authTag.toString('base64'),
+  };
+}
+
+/**
+ * Decrypts an envelope produced by {@link encryptHostSecretJson} using the host
+ * CredentialBroker AES-256-GCM master key.
+ */
+export function decryptHostSecretJson<T = unknown>(
+  envelope: EncryptedEnvelope,
+  explicitKey?: Buffer,
+): T {
+  const key = resolveMasterKey(explicitKey);
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    key,
+    Buffer.from(envelope.iv, 'base64'),
+  );
+  decipher.setAuthTag(Buffer.from(envelope.authTag, 'base64'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(envelope.cipherText, 'base64')),
+    decipher.final(),
+  ]);
+  return JSON.parse(decrypted.toString('utf8')) as T;
+}
+
 function effectiveAuthKind(source: PackDataSource): NonNullable<PackDataSource['authKind']> {
   return source.authKind ?? 'bearer';
 }

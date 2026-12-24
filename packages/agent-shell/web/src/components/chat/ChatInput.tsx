@@ -49,6 +49,8 @@ import {
   resolveSlashTool,
   SLASH_TOKEN_PATTERN,
   useSlashSources,
+  type McpPromptItem,
+  type McpResourceItem,
   type McpToolItem,
   type SkillItem,
 } from '@/lib/slash-sources';
@@ -197,7 +199,7 @@ export interface ChatInputProps {
 }
 
 export type MentionReference = {
-  type: 'agent' | 'chat' | 'skill' | 'mcp';
+  type: 'agent' | 'chat' | 'skill' | 'mcp' | 'mcp-resource';
   id: string;
   label: string;
 };
@@ -213,10 +215,10 @@ type MentionQuery = {
   query: string;
 };
 
-// ── "/" 触发器：本地技能 + MCP 工具 ─────────────────────────────────────
-// 两类候选混排在同一个弹层里（技能在前、MCP 工具在后，分组标题隔开），
+// ── "/" 触发器：本地技能 + MCP 工具 + MCP 提示模板 ─────────────────────────
+// 三类候选混排在同一个弹层里（技能在前、MCP 工具次之、MCP 提示模板在后，分组标题隔开），
 // 选中后统一把 insertToken 以 "/<token> " 形式写回输入框。MCP token 即
-// 后端一等工具名 mcp__<serverKey>__<toolName>，cleanUserMessage 会识别。
+// 后端一等工具名 mcp__<serverKey>__<toolName> 或提示模板 mcp_prompt__<serverKey>__<promptName>。
 // 候选清单与内置技能的隐藏规则由 `@/lib/slash-sources` 单点持有，消息气泡
 // 里的工具卡片走同一份数据。
 
@@ -229,7 +231,8 @@ type SlashSuggestion =
       targetMode: ChatMode;
     }
   | { kind: 'skill'; insertToken: string; skill: SkillItem }
-  | { kind: 'mcp'; insertToken: string; mcp: McpToolItem };
+  | { kind: 'mcp'; insertToken: string; mcp: McpToolItem }
+  | { kind: 'mcp-prompt'; insertToken: string; prompt: McpPromptItem };
 
 type MentionChipRange = {
   start: number;
@@ -249,7 +252,7 @@ function mentionChipClassName(ref?: MentionReference): string {
   if (ref?.type === 'skill') {
     return `${base} bg-amber-500/10 text-amber-600 outline outline-1 outline-amber-500/20 -outline-offset-1 dark:bg-amber-500/20 dark:text-amber-400`;
   }
-  if (ref?.type === 'mcp') {
+  if (ref?.type === 'mcp' || ref?.type === 'mcp-resource') {
     return `${base} bg-sky-500/10 text-sky-600 outline outline-1 outline-sky-500/20 -outline-offset-1 dark:bg-sky-500/20 dark:text-sky-400`;
   }
   return `${base} bg-agent-foreground/10 text-agent-foreground`;
@@ -1063,6 +1066,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       [propSkills, slashSources.skills],
     );
     const mcpTools = propMcpTools ?? slashSources.mcpTools;
+    const mcpPrompts: McpPromptItem[] = slashSources.mcpPrompts ?? [];
+    const mcpResources: McpResourceItem[] = slashSources.mcpResources ?? [];
     const [suggestions, setSuggestions] = useState<SlashSuggestion[]>([]);
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [selectedIndex, setSelectedIndex] = useState(0);
@@ -1134,8 +1139,29 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             : t('Past chat'),
         }));
 
-      return [...agentSuggestions, ...chatSuggestions].slice(0, MAX_MENTION_SUGGESTIONS);
-    }, [chats, mentionQuery, sortedAgents]);
+      const resourceSuggestions: MentionSuggestion[] = mcpResources
+        .filter(
+          (res) =>
+            matchesQuery(res.name) ||
+            matchesQuery(res.uri) ||
+            matchesQuery(res.serverName) ||
+            matchesQuery(res.mentionToken),
+        )
+        .slice(0, MAX_MENTION_SUGGESTIONS)
+        .map((res) => ({
+          type: 'mcp-resource',
+          id: res.mentionToken,
+          label: res.mentionToken,
+          description: res.description
+            ? `${res.serverName} · ${res.description}`
+            : `${res.serverName} · ${res.name}`,
+        }));
+
+      return [...agentSuggestions, ...chatSuggestions, ...resourceSuggestions].slice(
+        0,
+        MAX_MENTION_SUGGESTIONS,
+      );
+    }, [chats, mcpResources, mentionQuery, sortedAgents]);
 
     useEffect(() => {
       if (selectedMentionIndex >= mentionSuggestions.length) {
@@ -1186,8 +1212,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     // 已启动的 MCP）。首次拉取由 useSlashSources 自己完成。
     const refreshSlashSources = slashSources.refresh;
     useEffect(() => {
-      if (slashQuery) void refreshSlashSources();
-    }, [slashQuery, refreshSlashSources]);
+      if (slashQuery || mentionQuery) void refreshSlashSources();
+    }, [slashQuery, mentionQuery, refreshSlashSources]);
 
     // 技能池由光标处的 "/" token 驱动（getSlashQuery）——输入框已有内容时
     // 在任意位置输入 "/" 同样触发，不再要求整段内容以 "/" 开头且不含空格。
@@ -1270,14 +1296,23 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               (t.description && t.description.toLowerCase().includes(query))
           )
           .map((t) => ({ kind: 'mcp' as const, insertToken: t.token, mcp: t }));
-        const combined = [...commandMatches, ...skillMatches, ...mcpMatches];
+        const mcpPromptMatches: SlashSuggestion[] = mcpPrompts
+          .filter(
+            (p) =>
+              p.promptName.toLowerCase().includes(query) ||
+              p.serverName.toLowerCase().includes(query) ||
+              p.token.toLowerCase().includes(query) ||
+              (p.description && p.description.toLowerCase().includes(query)),
+          )
+          .map((p) => ({ kind: 'mcp-prompt' as const, insertToken: p.token, prompt: p }));
+        const combined = [...commandMatches, ...skillMatches, ...mcpMatches, ...mcpPromptMatches];
         setSuggestions(combined);
         setShowSuggestions(combined.length > 0);
         setSelectedIndex(0);
       } else {
         setShowSuggestions(false);
       }
-    }, [slashQuery, skills, mcpTools, onModeChange]);
+    }, [slashQuery, skills, mcpTools, mcpPrompts, onModeChange]);
 
     // 渲染行：分组标题 + 候选项（idx 对应扁平 suggestions 的下标，供高亮/键盘导航）
     const suggestionRows = useMemo(() => {
@@ -1287,6 +1322,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       const commandGroup = suggestions.filter((s) => s.kind === 'command');
       const skillGroup = suggestions.filter((s) => s.kind === 'skill');
       const mcpGroup = suggestions.filter((s) => s.kind === 'mcp');
+      const mcpPromptGroup = suggestions.filter((s) => s.kind === 'mcp-prompt');
       let idx = 0;
       if (commandGroup.length > 0) {
         rows.push({ type: 'header', label: t('Chat mode') });
@@ -1299,6 +1335,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       if (mcpGroup.length > 0) {
         rows.push({ type: 'header', label: t('Call an MCP tool (MCP Tool)') });
         for (const s of mcpGroup) rows.push({ type: 'item', item: s, idx: idx++ });
+      }
+      if (mcpPromptGroup.length > 0) {
+        rows.push({ type: 'header', label: t('Use an MCP prompt (MCP Prompt)') });
+        for (const p of mcpPromptGroup) rows.push({ type: 'item', item: p, idx: idx++ });
       }
       return rows;
     }, [suggestions]);
@@ -1483,6 +1523,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       const onKey = (event: globalThis.KeyboardEvent) => {
         const isStopAlias = (event.metaKey || event.ctrlKey) && event.key === '.';
         const isEscape = event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey;
+        if (isEscape && document.querySelector('[data-testid="approval-composer"]')) {
+          return;
+        }
         if (!event.defaultPrevented && (isStopAlias || isEscape)) {
           event.preventDefault();
           onCancel();
@@ -2292,6 +2335,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   >
                     {item.label.trim()[0]?.toUpperCase() ?? 'A'}
                   </span>
+                ) : item.type === 'mcp-resource' ? (
+                  <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-agent-muted text-agent-muted-foreground">
+                    <LuPlug className="h-3 w-3" />
+                  </span>
                 ) : (
                   <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-agent-muted text-agent-muted-foreground">
                     <LuMessageSquare className="h-3 w-3" />
@@ -2301,7 +2348,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   <span className="flex items-center gap-1.5">
                     <span className="truncate text-xs font-medium">@{item.label}</span>
                     <span className="shrink-0 rounded-full bg-agent-muted px-1.5 py-0.5 text-[0.625rem] text-agent-muted-foreground">
-                      {item.type === 'agent' ? 'Agent' : t('Chat')}
+                      {item.type === 'agent'
+                        ? 'Agent'
+                        : item.type === 'mcp-resource'
+                          ? t('Resource')
+                          : t('Chat')}
                     </span>
                   </span>
                   {item.description && (
@@ -2384,6 +2435,23 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                         {row.item.skill.description && (
                           <div className="text-[0.625rem] text-agent-muted-foreground/80 line-clamp-1">
                             {row.item.skill.description}
+                          </div>
+                        )}
+                      </>
+                    ) : row.item.kind === 'mcp-prompt' ? (
+                      <>
+                        <div className="text-xs font-medium truncate">
+                          {row.item.prompt.promptName}
+                          <span className="ml-1.5 text-[0.625rem] font-normal text-agent-muted-foreground/70">
+                            · {row.item.prompt.serverName}
+                          </span>
+                        </div>
+                        <div className="text-[0.625rem] text-agent-muted-foreground/60 truncate">
+                          /{row.item.prompt.token}
+                        </div>
+                        {row.item.prompt.description && (
+                          <div className="text-[0.625rem] text-agent-muted-foreground/80 line-clamp-1">
+                            {row.item.prompt.description}
                           </div>
                         )}
                       </>

@@ -15,6 +15,8 @@ export interface MessageTriggers {
   cleanText: string;
   skillName?: string;
   mcpToolToken?: string;
+  mcpPromptToken?: string;
+  mcpPromptRemainder?: string;
 }
 
 export interface TriggerResolvers {
@@ -25,9 +27,14 @@ export interface TriggerResolvers {
    * 规范名，用户手敲可能大小写不符）；未启用 / 不存在返回 null。
    */
   resolveMcpToolToken(token: string): string | null;
+  /**
+   * 把用户输入的 mcp_prompt token 规范成注册表里的精确 token；不存在返回 null。
+   */
+  resolveMcpPromptToken?(token: string): string | null;
 }
 
 const MCP_TOKEN_PATTERN = /^mcp__/i;
+const MCP_PROMPT_TOKEN_PATTERN = /^mcp_prompt__/i;
 
 export function parseUserMessageTriggers(
   content: string,
@@ -40,6 +47,18 @@ export function parseUserMessageTriggers(
     const rawToken =
       spaceIndex !== -1 ? trimmed.slice(1, spaceIndex).trim() : trimmed.slice(1).trim();
     const remainText = spaceIndex !== -1 ? trimmed.slice(spaceIndex + 1).trim() : '';
+
+    if (MCP_PROMPT_TOKEN_PATTERN.test(rawToken)) {
+      const token = resolvers.resolveMcpPromptToken?.(rawToken) ?? rawToken;
+      const cleanText = remainText
+        ? `【指定MCP提示模板: ${token}】${remainText}`
+        : `【指定MCP提示模板: ${token}】请按该 MCP 提示模板执行。`;
+      return {
+        cleanText,
+        mcpPromptToken: token,
+        ...(remainText ? { mcpPromptRemainder: remainText } : {}),
+      };
+    }
 
     // MCP 工具触发优先于技能：token 命名空间 mcp__* 与技能名天然隔离。
     if (MCP_TOKEN_PATTERN.test(rawToken)) {
@@ -64,7 +83,22 @@ export function parseUserMessageTriggers(
     const matchedText = match[0];
     const typed = match[1];
 
-    if (MCP_TOKEN_PATTERN.test(typed)) {
+    if (MCP_PROMPT_TOKEN_PATTERN.test(typed)) {
+      const token = resolvers.resolveMcpPromptToken?.(typed) ?? null;
+      if (token) {
+        return buildMidMessageResult(
+          trimmed,
+          matchIndex,
+          matchedText,
+          typed,
+          (remainText) =>
+            remainText
+              ? `【指定MCP提示模板: ${token}】${remainText}`
+              : `【指定MCP提示模板: ${token}】请按该 MCP 提示模板执行。`,
+          { mcpPromptToken: token },
+        );
+      }
+    } else if (MCP_TOKEN_PATTERN.test(typed)) {
       const token = resolvers.resolveMcpToolToken(typed);
       if (token) {
         return buildMidMessageResult(
@@ -106,12 +140,16 @@ function buildMidMessageResult(
   matchedText: string,
   typedToken: string,
   buildCleanText: (remainText: string) => string,
-  trigger: { skillName?: string; mcpToolToken?: string },
+  trigger: { skillName?: string; mcpToolToken?: string; mcpPromptToken?: string },
 ): MessageTriggers {
   const tokenStart = matchIndex + matchedText.indexOf('/');
   const tokenEnd = tokenStart + 1 + typedToken.length;
   const remainText = (trimmed.slice(0, tokenStart) + trimmed.slice(tokenEnd))
     .replace(/\s{2,}/g, ' ')
     .trim();
-  return { cleanText: buildCleanText(remainText), ...trigger };
+  return {
+    cleanText: buildCleanText(remainText),
+    ...trigger,
+    ...(trigger.mcpPromptToken && remainText ? { mcpPromptRemainder: remainText } : {}),
+  };
 }

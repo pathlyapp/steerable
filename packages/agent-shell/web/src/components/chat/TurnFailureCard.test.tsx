@@ -61,6 +61,21 @@ describe('失败卡片的提示', () => {
     expect(failurePresentation({ kind: 'transport', attempts: 5 }).body).toContain('4');
     expect(failurePresentation({ kind: 'transport', attempts: 1 }).body).not.toContain('Retried');
   });
+
+  it('canContinue 为 false 时不再引导点击不存在的 Continue 按钮', () => {
+    expect(
+      failurePresentation({ kind: 'auth' }, { canContinue: false }).body,
+    ).toBe('Check the API key in settings.');
+    expect(
+      failurePresentation(TRANSPORT, { completedSteps: 8, canContinue: false }).body,
+    ).not.toContain('Continue');
+    expect(
+      failurePresentation({ kind: 'invalid_request' }, { canContinue: false }).body,
+    ).toBe('Open Details to view or copy diagnostic info.');
+    expect(
+      failurePresentation(undefined, { canContinue: false }).body,
+    ).toBe('Open Details to view or copy diagnostic info.');
+  });
 });
 
 describe('失败卡片', () => {
@@ -120,11 +135,16 @@ describe('失败卡片', () => {
     expect(retry.getAttribute('title')).toBe('busy');
   });
 
-  it('一个动作都不可用时卡片仍然可读，详情照常可展开', () => {
-    render(<TurnFailureCard detail={TRANSPORT} reason={RAW} />);
+  it('一个动作都不可用时卡片仍然可读，不提示点击 Continue，详情照常可展开', () => {
+    const { rerender } = render(<TurnFailureCard detail={TRANSPORT} reason={RAW} />);
     expect(screen.getByText("Can't reach the model service right now")).toBeTruthy();
+    expect(screen.getByTestId('turn-failure').textContent).not.toContain('select Continue');
     fireEvent.click(screen.getByText('Details'));
     expect(screen.getByTestId('turn-failure-details')).toBeTruthy();
+
+    rerender(<TurnFailureCard detail={{ kind: 'auth' }} reason="401" />);
+    expect(screen.getByText('Check the API key in settings.')).toBeTruthy();
+    expect(screen.getByTestId('turn-failure').textContent).not.toContain('select Continue');
   });
 });
 

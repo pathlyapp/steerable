@@ -11,11 +11,19 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  MAX_MCP_SERVER_PROMPTS,
+  MAX_MCP_SERVER_RESOURCES,
   MAX_MCP_SERVER_TOOLS,
   mcpExecutor,
+  type GetMcpPromptResult,
+  type ListedMcpPrompt,
+  type ListedMcpPromptArgument,
+  type ListedMcpResource,
   type McpExecutorLike,
   type McpServerConfig,
+  type ReadMcpResourceResult,
 } from './mcp-executor.js';
+import { mcpOAuthManager, type McpOAuthConfig, type McpOAuthPublicStatus } from './mcp-oauth.js';
 
 interface McpServerCommon {
   id: string;
@@ -40,6 +48,7 @@ export interface StreamableHttpMcpServerEntry extends McpServerCommon {
   headers: Record<string, string>;
   headersFromEnv: Record<string, string>;
   bearerTokenEnvVar?: string;
+  oauth?: McpOAuthConfig;
   reconnect?: {
     initialReconnectionDelay?: number;
     maxReconnectionDelay?: number;
@@ -70,6 +79,7 @@ export interface CreateStreamableHttpMcpServerInput extends CreateMcpServerCommo
   headers?: Record<string, string>;
   headersFromEnv?: Record<string, string>;
   bearerTokenEnvVar?: string;
+  oauth?: McpOAuthConfig;
   reconnect?: StreamableHttpMcpServerEntry['reconnect'];
   command?: never;
 }
@@ -89,6 +99,7 @@ export interface UpdateMcpServerInput {
   headers?: Record<string, string>;
   headersFromEnv?: Record<string, string>;
   bearerTokenEnvVar?: string;
+  oauth?: McpOAuthConfig;
   reconnect?: StreamableHttpMcpServerEntry['reconnect'];
   enabled?: boolean;
 }
@@ -101,6 +112,18 @@ export interface McpServerKvStore {
 
 export interface CachedToolList {
   tools: Array<{ name: string; description: string; inputSchema?: unknown }>;
+  fetchedAt: string;
+  error: string | null;
+}
+
+export interface CachedResourceList {
+  resources: ListedMcpResource[];
+  fetchedAt: string;
+  error: string | null;
+}
+
+export interface CachedPromptList {
+  prompts: ListedMcpPrompt[];
   fetchedAt: string;
   error: string | null;
 }
@@ -122,6 +145,29 @@ export interface McpToolEntry {
   serverKey: string;
   serverName: string;
   description: string;
+  serverId: string;
+}
+
+export interface McpResourceEntry {
+  /** `@` mention token `mcp:<serverKey>:<uri>` inserted into the composer. */
+  mentionToken: string;
+  uri: string;
+  name: string;
+  description: string;
+  mimeType?: string;
+  serverKey: string;
+  serverName: string;
+  serverId: string;
+}
+
+export interface McpPromptEntry {
+  /** `/` slash trigger token `mcp_prompt__<serverKey>__<promptName>`. */
+  token: string;
+  promptName: string;
+  description: string;
+  arguments: ListedMcpPromptArgument[];
+  serverKey: string;
+  serverName: string;
   serverId: string;
 }
 
@@ -158,12 +204,20 @@ function normalizeTransportInput(input: CreateMcpServerInput): TransportFields {
       throw new Error('Authorization 不允许明文保存；请使用 bearerTokenEnvVar 或 headersFromEnv');
     }
     const bearerTokenEnvVar = input.bearerTokenEnvVar?.trim() || undefined;
+    const oauth: McpOAuthConfig | undefined = input.oauth
+      ? {
+          ...(typeof input.oauth.enabled === 'boolean' ? { enabled: input.oauth.enabled } : {}),
+          ...(input.oauth.clientId?.trim() ? { clientId: input.oauth.clientId.trim() } : {}),
+          ...(input.oauth.scope?.trim() ? { scope: input.oauth.scope.trim() } : {}),
+        }
+      : undefined;
     return {
       transport: 'streamable-http',
       url,
       headers,
       headersFromEnv: { ...(input.headersFromEnv ?? {}) },
       bearerTokenEnvVar,
+      ...(oauth ? { oauth } : {}),
       reconnect: input.reconnect ? { ...input.reconnect } : undefined,
     };
   }
@@ -214,6 +268,8 @@ function stringValue(value: unknown): string {
 export class McpServerRegistry {
   /** serverId → 最近一次 listTools 的结果（内存缓存，重启后由后台刷新重建）。 */
   private readonly toolCache = new Map<string, CachedToolList>();
+  private readonly resourceCache = new Map<string, CachedResourceList>();
+  private readonly promptCache = new Map<string, CachedPromptList>();
 
   constructor(
     private readonly store: McpServerKvStore,
@@ -302,6 +358,9 @@ export class McpServerRegistry {
             (current.transport === 'streamable-http'
               ? current.bearerTokenEnvVar
               : undefined),
+          oauth:
+            updates.oauth ??
+            (current.transport === 'streamable-http' ? current.oauth : undefined),
           reconnect:
             updates.reconnect ??
             (current.transport === 'streamable-http' ? current.reconnect : undefined),
@@ -314,19 +373,29 @@ export class McpServerRegistry {
       updatedAt: new Date().toISOString(),
       ...normalizeTransportInput(transportInput),
     };
+    void this.executor.evictConfig?.(this.toExecutorConfig(current));
     servers[idx] = next;
     this.store.set(STORE_KEY, servers);
     // 配置变了，旧工具缓存不可信
     this.toolCache.delete(id);
+    this.resourceCache.delete(id);
+    this.promptCache.delete(id);
     return next;
   }
 
   delete(id: string): boolean {
     const servers = this.list();
+    const existing = servers.find((s) => s.id === id);
     const next = servers.filter((s) => s.id !== id);
     if (next.length === servers.length) return false;
+    if (existing) {
+      void this.executor.evictConfig?.(this.toExecutorConfig(existing));
+    }
+    mcpOAuthManager.clearCredentials(id);
     this.store.set(STORE_KEY, next);
     this.toolCache.delete(id);
+    this.resourceCache.delete(id);
+    this.promptCache.delete(id);
     return true;
   }
 
@@ -427,7 +496,14 @@ export class McpServerRegistry {
           headersFromEnv: entry.headersFromEnv,
           bearerTokenEnvVar: entry.bearerTokenEnvVar,
           reconnect: entry.reconnect,
+          ...(entry.oauth ? { oauth: entry.oauth } : {}),
+          oauthServerId: entry.id,
         };
+  }
+
+  getOAuthStatus(entry: McpServerEntry): McpOAuthPublicStatus | null {
+    if (entry.transport !== 'streamable-http') return null;
+    return mcpOAuthManager.getPublicStatus(entry.id, entry.oauth);
   }
 
   toPublicEntry(entry: McpServerEntry): Record<string, unknown> {
@@ -454,11 +530,21 @@ export class McpServerRegistry {
           headersFromEnv: { ...entry.headersFromEnv },
           bearerTokenEnvVar: entry.bearerTokenEnvVar,
           reconnect: entry.reconnect,
+          ...(entry.oauth ? { oauthConfig: entry.oauth } : {}),
+          oauth: mcpOAuthManager.getPublicStatus(entry.id, entry.oauth),
         };
   }
 
   getCachedTools(serverId: string): CachedToolList | null {
     return this.toolCache.get(serverId) ?? null;
+  }
+
+  getCachedResources(serverId: string): CachedResourceList | null {
+    return this.resourceCache.get(serverId) ?? null;
+  }
+
+  getCachedPrompts(serverId: string): CachedPromptList | null {
+    return this.promptCache.get(serverId) ?? null;
   }
 
   /**
@@ -496,6 +582,219 @@ export class McpServerRegistry {
     return (
       this.listEnabledToolEntries().find((e) => e.token.toLowerCase() === needle) ?? null
     );
+  }
+
+  findEnabledServer(idKeyOrName: string): McpServerEntry | null {
+    const needle = idKeyOrName.trim().toLowerCase();
+    if (!needle) return null;
+    for (const s of this.list()) {
+      if (!s.enabled) continue;
+      if (
+        s.id === idKeyOrName ||
+        s.name.toLowerCase() === needle ||
+        this.serverKey(s).toLowerCase() === needle
+      ) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  listEnabledResourceEntries(): McpResourceEntry[] {
+    const out: McpResourceEntry[] = [];
+    for (const server of this.list()) {
+      if (!server.enabled) continue;
+      const cached = this.getCachedResources(server.id);
+      if (!cached || cached.resources.length === 0) continue;
+      const serverKey = this.serverKey(server);
+      for (const r of cached.resources) {
+        out.push({
+          mentionToken: `mcp:${serverKey}:${r.uri}`,
+          uri: r.uri,
+          name: r.name || r.uri,
+          description: r.description ?? '',
+          ...(r.mimeType ? { mimeType: r.mimeType } : {}),
+          serverKey,
+          serverName: server.name,
+          serverId: server.id,
+        });
+      }
+    }
+    return out;
+  }
+
+  async refreshResources(serverId: string): Promise<CachedResourceList> {
+    const entry = this.list().find((s) => s.id === serverId);
+    if (!entry) throw new Error('服务不存在');
+    if (!this.executor.listResources) {
+      const empty: CachedResourceList = {
+        resources: [],
+        fetchedAt: new Date().toISOString(),
+        error: null,
+      };
+      this.resourceCache.set(serverId, empty);
+      return empty;
+    }
+    const res = await this.executor.listResources(this.toExecutorConfig(entry));
+    const cached: CachedResourceList = res.success
+      ? {
+          resources: (res.resources ?? []).slice(0, MAX_MCP_SERVER_RESOURCES),
+          fetchedAt: new Date().toISOString(),
+          error: null,
+        }
+      : {
+          resources: [],
+          fetchedAt: new Date().toISOString(),
+          error: res.error ?? '未知错误',
+        };
+    this.resourceCache.set(serverId, cached);
+    return cached;
+  }
+
+  async readEnabledResource(
+    serverKeyOrId: string,
+    uri: string,
+    options?: { maxBytes?: number },
+  ): Promise<ReadMcpResourceResult & { serverKey?: string; serverName?: string }> {
+    const server = this.findEnabledServer(serverKeyOrId);
+    if (!server) {
+      return {
+        success: false,
+        error: `MCP server "${serverKeyOrId}" is not found or disabled`,
+      };
+    }
+    if (!this.executor.readResource) {
+      return { success: false, error: 'MCP executor does not support readResource' };
+    }
+    const res = await this.executor.readResource(
+      this.toExecutorConfig(server),
+      uri,
+      options,
+    );
+    return {
+      ...res,
+      serverKey: this.serverKey(server),
+      serverName: server.name,
+    };
+  }
+
+  listEnabledPromptEntries(): McpPromptEntry[] {
+    const out: McpPromptEntry[] = [];
+    for (const server of this.list()) {
+      if (!server.enabled) continue;
+      const cached = this.getCachedPrompts(server.id);
+      if (!cached || cached.prompts.length === 0) continue;
+      const serverKey = this.serverKey(server);
+      for (const p of cached.prompts) {
+        out.push({
+          token: `mcp_prompt__${serverKey}__${p.name}`,
+          promptName: p.name,
+          description: p.description ?? '',
+          arguments: p.arguments ?? [],
+          serverKey,
+          serverName: server.name,
+          serverId: server.id,
+        });
+      }
+    }
+    return out;
+  }
+
+  findPromptByToken(token: string): McpPromptEntry | null {
+    const needle = token.trim().toLowerCase();
+    if (!needle.startsWith('mcp_prompt__')) return null;
+    return (
+      this.listEnabledPromptEntries().find((e) => e.token.toLowerCase() === needle) ?? null
+    );
+  }
+
+  async refreshPrompts(serverId: string): Promise<CachedPromptList> {
+    const entry = this.list().find((s) => s.id === serverId);
+    if (!entry) throw new Error('服务不存在');
+    if (!this.executor.listPrompts) {
+      const empty: CachedPromptList = {
+        prompts: [],
+        fetchedAt: new Date().toISOString(),
+        error: null,
+      };
+      this.promptCache.set(serverId, empty);
+      return empty;
+    }
+    const res = await this.executor.listPrompts(this.toExecutorConfig(entry));
+    const cached: CachedPromptList = res.success
+      ? {
+          prompts: (res.prompts ?? []).slice(0, MAX_MCP_SERVER_PROMPTS),
+          fetchedAt: new Date().toISOString(),
+          error: null,
+        }
+      : {
+          prompts: [],
+          fetchedAt: new Date().toISOString(),
+          error: res.error ?? '未知错误',
+        };
+    this.promptCache.set(serverId, cached);
+    return cached;
+  }
+
+  async resolvePromptByToken(
+    token: string,
+    remainderText?: string,
+    explicitArgs?: Record<string, string>,
+  ): Promise<GetMcpPromptResult & { promptName?: string; serverName?: string }> {
+    const trimmed = token.trim();
+    let entry = this.findPromptByToken(trimmed);
+    let server: McpServerEntry | null = entry ? this.get(entry.serverId) : null;
+    let promptName = entry?.promptName ?? '';
+
+    if (!server && trimmed.toLowerCase().startsWith('mcp_prompt__')) {
+      const rest = trimmed.slice('mcp_prompt__'.length);
+      const sep = rest.indexOf('__');
+      if (sep > 0) {
+        const srvKey = rest.slice(0, sep);
+        promptName = rest.slice(sep + 2);
+        server = this.findEnabledServer(srvKey);
+        if (server && !this.getCachedPrompts(server.id)) {
+          await this.refreshPrompts(server.id).catch(() => {});
+          entry = this.findPromptByToken(trimmed);
+        }
+      }
+    }
+
+    if (!server || !server.enabled || !promptName) {
+      return {
+        success: false,
+        error: `MCP prompt "${trimmed}" is not available`,
+      };
+    }
+    if (!this.executor.getPrompt) {
+      return { success: false, error: 'MCP executor does not support getPrompt' };
+    }
+
+    const args: Record<string, string> = { ...(explicitArgs ?? {}) };
+    const firstArg = entry?.arguments?.[0]?.name;
+    if (firstArg && remainderText?.trim() && args[firstArg] === undefined) {
+      args[firstArg] = remainderText.trim();
+    }
+
+    const res = await this.executor.getPrompt(
+      this.toExecutorConfig(server),
+      promptName,
+      Object.keys(args).length > 0 ? args : undefined,
+    );
+    return {
+      ...res,
+      promptName,
+      serverName: server.name,
+    };
+  }
+
+  async evictConnection(serverId: string): Promise<void> {
+    const entry = this.list().find((s) => s.id === serverId);
+    if (!entry) return;
+    await this.executor.evictConfig?.(this.toExecutorConfig(entry));
+    this.toolCache.delete(serverId);
+    this.resourceCache.delete(serverId);
+    this.promptCache.delete(serverId);
   }
 
   /** 连接服务并刷新工具缓存；失败时缓存错误信息（tools 为空）。 */
@@ -540,6 +839,15 @@ export class McpServerRegistry {
             : result.error ?? '未知错误',
         };
     this.toolCache.set(serverId, cached);
+    if (result.success) {
+      await Promise.allSettled([
+        this.refreshResources(serverId),
+        this.refreshPrompts(serverId),
+      ]);
+    } else {
+      this.resourceCache.delete(serverId);
+      this.promptCache.delete(serverId);
+    }
     return cached;
   }
 

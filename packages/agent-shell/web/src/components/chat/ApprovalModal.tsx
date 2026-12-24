@@ -309,8 +309,8 @@ export function ApprovalPromptMenu({
         onDecide('allow_once');
       }
     };
-    window.addEventListener('keydown', onWindowKeyDown);
-    return () => window.removeEventListener('keydown', onWindowKeyDown);
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
   }, [isOutward, isEgress, isDangerous, folderGrant, moreOpen, current.requestId, onDecide]);
 
   const outsideWorkspace =

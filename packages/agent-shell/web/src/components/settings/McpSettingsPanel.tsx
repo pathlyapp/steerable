@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  LuKeyRound,
   LuLoaderCircle,
+  LuLogOut,
   LuPencil,
   LuPlug,
   LuPlus,
@@ -14,7 +16,7 @@ import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
 
 /**
  * McpSettingsPanel — MCP 服务管理面板（JSON 导入 / 手动增改 / 启停 / 测试 /
- * 删除）。
+ * OAuth 2.1 授权 / 删除）。
  *
  * 渲染在 `/settings?section=plugins` 的 MCP 分类（AgentLayout 右侧内容区）。
  *
@@ -23,7 +25,16 @@ import { getHostBridge, hasHostBridge } from '@/lib/host-bridge';
  * `agent-mcp-servers.json`。
  */
 
-/** GET /api/v2/mcp/servers 返回的服务条目（含工具缓存状态）。 */
+export interface McpOAuthStatusInfo {
+  enabled: boolean;
+  state: 'none' | 'connected' | 'expired' | 'pending';
+  expiresAt: string | null;
+  hasRefreshToken: boolean;
+  scope: string | null;
+  updatedAt: string | null;
+}
+
+/** GET /api/v2/mcp/servers 返回的服务条目（含工具缓存状态与 OAuth 状态）。 */
 export interface McpServerInfo {
   id: string;
   name: string;
@@ -36,10 +47,14 @@ export interface McpServerInfo {
   headerNames?: string[];
   headersFromEnv?: Record<string, string>;
   bearerTokenEnvVar?: string;
+  oauthConfig?: { enabled?: boolean; clientId?: string; scope?: string };
+  oauth?: McpOAuthStatusInfo;
   enabled: boolean;
   serverKey: string;
   toolCount: number;
   toolsPreview: string[];
+  resourceCount?: number;
+  promptCount?: number;
   lastError: string | null;
   lastFetchedAt: string | null;
 }
@@ -63,8 +78,11 @@ export function McpSettingsPanel() {
   const [mcpFormHeaders, setMcpFormHeaders] = useState('');
   const [mcpFormHeadersFromEnv, setMcpFormHeadersFromEnv] = useState('');
   const [mcpFormBearerEnv, setMcpFormBearerEnv] = useState('');
+  const [mcpFormOAuthEnabled, setMcpFormOAuthEnabled] = useState(false);
+  const [mcpFormOAuthScope, setMcpFormOAuthScope] = useState('');
   const [mcpSaving, setMcpSaving] = useState(false);
   const [mcpTestingId, setMcpTestingId] = useState<string | null>(null);
+  const [mcpAuthId, setMcpAuthId] = useState<string | null>(null);
   const [mcpDeletingId, setMcpDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,6 +108,14 @@ export function McpSettingsPanel() {
     void fetchMcpServers();
   }, [fetchMcpServers]);
 
+  useEffect(() => {
+    const bridge = getHostBridge();
+    if (!bridge?.onPackEvent) return;
+    return bridge.onPackEvent('mcp:oauth-updated', () => {
+      void fetchMcpServers();
+    });
+  }, [fetchMcpServers]);
+
   const resetMcpForm = () => {
     setMcpEditingId(null);
     setMcpFormTransport('stdio');
@@ -102,6 +128,8 @@ export function McpSettingsPanel() {
     setMcpFormHeaders('');
     setMcpFormHeadersFromEnv('');
     setMcpFormBearerEnv('');
+    setMcpFormOAuthEnabled(false);
+    setMcpFormOAuthScope('');
   };
 
   const parseEnvLines = (raw: string): Record<string, string> => {
@@ -141,6 +169,14 @@ export function McpSettingsPanel() {
               : {}),
             headersFromEnv: parseEnvLines(mcpFormHeadersFromEnv),
             bearerTokenEnvVar: mcpFormBearerEnv.trim() || undefined,
+            ...(mcpFormOAuthEnabled || mcpEditingId
+              ? {
+                  oauth: {
+                    enabled: mcpFormOAuthEnabled,
+                    ...(mcpFormOAuthScope.trim() ? { scope: mcpFormOAuthScope.trim() } : {}),
+                  },
+                }
+              : {}),
           };
       if (mcpEditingId) {
         await getHostBridge()!.localBackend.request({
@@ -183,7 +219,44 @@ export function McpSettingsPanel() {
         .join('\n'),
     );
     setMcpFormBearerEnv(server.bearerTokenEnvVar || '');
+    setMcpFormOAuthEnabled(Boolean(server.oauthConfig?.enabled ?? server.oauth?.enabled));
+    setMcpFormOAuthScope(server.oauthConfig?.scope ?? server.oauth?.scope ?? '');
     setMcpFormOpen(true);
+  };
+
+  const handleOAuthSignIn = async (server: McpServerInfo) => {
+    if (!hasHostBridge()) return;
+    setMcpAuthId(server.id);
+    setError(null);
+    try {
+      await getHostBridge()!.localBackend.request({
+        method: 'POST',
+        path: `/api/v2/mcp/servers/${encodeURIComponent(server.id)}/oauth/start`,
+        body: { openBrowser: true },
+      });
+      await fetchMcpServers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMcpAuthId(null);
+    }
+  };
+
+  const handleOAuthSignOut = async (server: McpServerInfo) => {
+    if (!hasHostBridge()) return;
+    setMcpAuthId(server.id);
+    setError(null);
+    try {
+      await getHostBridge()!.localBackend.request({
+        method: 'DELETE',
+        path: `/api/v2/mcp/servers/${encodeURIComponent(server.id)}/oauth`,
+      });
+      await fetchMcpServers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMcpAuthId(null);
+    }
   };
 
   const handleToggleMcpServer = async (server: McpServerInfo) => {
@@ -281,8 +354,59 @@ export function McpSettingsPanel() {
     }
   };
 
+  const renderOAuthBadge = (oauth: McpOAuthStatusInfo | undefined) => {
+    if (!oauth || (!oauth.enabled && oauth.state === 'none')) return null;
+    if (oauth.state === 'connected') {
+      return (
+        <span
+          data-testid="mcp-oauth-status-connected"
+          className="px-1.5 py-0.2 rounded bg-emerald-500/10 text-[0.5625rem] font-medium text-emerald-600 dark:text-emerald-400"
+        >
+          {t('OAuth: Connected')}
+        </span>
+      );
+    }
+    if (oauth.state === 'expired') {
+      return (
+        <span
+          data-testid="mcp-oauth-status-expired"
+          className="px-1.5 py-0.2 rounded bg-amber-500/15 text-[0.5625rem] font-medium text-amber-700 dark:text-amber-300"
+        >
+          {t('OAuth: Expired')}
+        </span>
+      );
+    }
+    if (oauth.state === 'pending') {
+      return (
+        <span
+          data-testid="mcp-oauth-status-pending"
+          className="px-1.5 py-0.2 rounded bg-sky-500/15 text-[0.5625rem] font-medium text-sky-700 dark:text-sky-300"
+        >
+          {t('OAuth: Authorizing…')}
+        </span>
+      );
+    }
+    return (
+      <span
+        data-testid="mcp-oauth-status-none"
+        className="px-1.5 py-0.2 rounded bg-agent-muted text-[0.5625rem] font-medium text-agent-muted-foreground"
+      >
+        {t('OAuth: Not signed in')}
+      </span>
+    );
+  };
+
   return (
     <div className="space-y-5">
+      {error && (
+        <div
+          role="alert"
+          className="rounded-agent-md border border-agent-destructive/30 bg-agent-destructive/10 px-3 py-2 text-xs text-agent-destructive"
+        >
+          {error}
+        </div>
+      )}
+
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="text-sm font-semibold text-agent-foreground">{t('Your connectors')}</h3>
@@ -423,6 +547,26 @@ export function McpSettingsPanel() {
             </>
           ) : (
             <>
+              <label className="flex items-center gap-2 text-xs text-agent-foreground">
+                <input
+                  type="checkbox"
+                  data-testid="mcp-form-oauth-checkbox"
+                  checked={mcpFormOAuthEnabled}
+                  onChange={(e) => setMcpFormOAuthEnabled(e.target.checked)}
+                  className="rounded border-agent-border"
+                />
+                <span>{t('Enable OAuth 2.1 (PKCE browser sign-in)')}</span>
+              </label>
+              {mcpFormOAuthEnabled && (
+                <input
+                  type="text"
+                  data-testid="mcp-form-oauth-scope"
+                  value={mcpFormOAuthScope}
+                  onChange={(e) => setMcpFormOAuthScope(e.target.value)}
+                  placeholder={t('OAuth scopes (optional, space-separated)')}
+                  className="h-8 w-full rounded-agent-md border border-agent-border bg-agent-canvas px-3 text-xs text-agent-foreground focus:outline-none focus:ring-2 focus:ring-agent-foreground/30"
+                />
+              )}
               <textarea
                 value={mcpFormHeaders}
                 onChange={(e) => setMcpFormHeaders(e.target.value)}
@@ -522,6 +666,17 @@ export function McpSettingsPanel() {
                         {t('{count} tools', { count: server.toolCount })}
                       </span>
                     )}
+                    {server.enabled && (server.resourceCount ?? 0) > 0 && (
+                      <span className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left">
+                        {t('{count} resources', { count: server.resourceCount ?? 0 })}
+                      </span>
+                    )}
+                    {server.enabled && (server.promptCount ?? 0) > 0 && (
+                      <span className="px-1 py-0.2 rounded bg-agent-muted text-[0.5625rem] text-agent-muted-foreground font-medium flex-shrink-0 scale-95 origin-left">
+                        {t('{count} prompts', { count: server.promptCount ?? 0 })}
+                      </span>
+                    )}
+                    {server.transport === 'streamable-http' && renderOAuthBadge(server.oauth)}
                   </div>
                   <p className="text-[0.6875rem] text-agent-muted-foreground font-mono truncate">
                     {server.transport === 'streamable-http'
@@ -541,6 +696,46 @@ export function McpSettingsPanel() {
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
+                  {server.transport === 'streamable-http' && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid={`mcp-oauth-signin-${server.id}`}
+                        onClick={() => void handleOAuthSignIn(server)}
+                        disabled={mcpAuthId === server.id}
+                        className="inline-flex items-center gap-1 rounded-full border border-agent-border px-2 py-0.5 text-[0.625rem] font-medium text-agent-foreground hover:bg-agent-muted transition-colors disabled:opacity-50"
+                        title={
+                          server.oauth?.state === 'expired' || server.oauth?.state === 'connected'
+                            ? t('Re-authenticate')
+                            : t('Sign in')
+                        }
+                      >
+                        {mcpAuthId === server.id ? (
+                          <LuLoaderCircle className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <LuKeyRound className="h-3 w-3" />
+                        )}
+                        <span>
+                          {server.oauth?.state === 'expired' || server.oauth?.state === 'connected'
+                            ? t('Re-authenticate')
+                            : t('Sign in')}
+                        </span>
+                      </button>
+                      {(server.oauth?.state === 'connected' ||
+                        server.oauth?.state === 'expired') && (
+                        <button
+                          type="button"
+                          data-testid={`mcp-oauth-signout-${server.id}`}
+                          onClick={() => void handleOAuthSignOut(server)}
+                          disabled={mcpAuthId === server.id}
+                          className="text-agent-muted-foreground hover:text-agent-destructive p-1 rounded-full hover:bg-agent-muted transition-colors"
+                          title={t('Sign out')}
+                        >
+                          <LuLogOut className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleTestMcpServer(server)}
@@ -598,12 +793,6 @@ export function McpSettingsPanel() {
           'Supports stdio and Streamable HTTP. Enter secrets as environment variable names, not in plain headers. Tools from enabled servers reach the assistant through tool_search.',
         )}
       </p>
-
-      {error && (
-        <div className="rounded-agent-md border border-agent-destructive/20 bg-agent-destructive/10 p-2.5 text-xs text-agent-destructive">
-          {error}
-        </div>
-      )}
     </div>
   );
 }

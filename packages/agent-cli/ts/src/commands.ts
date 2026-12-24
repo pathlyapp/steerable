@@ -18,6 +18,21 @@ export interface CommandIO {
   scope?: string;
   /** `memory edit --text <markdown>`. */
   text?: string;
+  /** `schedule add`: cron expression, delay, prompt, target, chat, timezone. */
+  cron?: string;
+  delay?: string;
+  prompt?: string;
+  target?: string;
+  chat?: string;
+  timezone?: string;
+  /** `hooks add`: shell command, matcher, mcpServer, mcpTool. */
+  command?: string;
+  matcher?: string;
+  mcpServer?: string;
+  mcpTool?: string;
+  /** `mcp add --url`: Streamable HTTP endpoint and `--oauth` flag. */
+  url?: string;
+  oauth?: boolean;
 }
 
 type OpenClient = (body: (client: AgentClient) => Promise<number>) => Promise<number>;
@@ -281,14 +296,39 @@ export async function mcpCommand(
         return 0;
       }
       for (const server of servers) {
-        const command = [server.command, ...(server.args ?? [])].filter(Boolean).join(' ');
-        stdout.write(`${server.name}\t${command}\n`);
+        const target =
+          server.url ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ');
+        const authSuffix =
+          server.oauth?.state && server.oauth.state !== 'none'
+            ? `\toauth=${server.oauth.state}`
+            : '';
+        stdout.write(`${server.name}\t${target}${authSuffix}\n`);
       }
       return 0;
     });
   }
   if (sub === 'add') {
     const name = io.positionals[2];
+    if (io.url) {
+      if (!name) {
+        stderr.write(`missing mcp name\n${help}\n`);
+        return 2;
+      }
+      return open(async (client) => {
+        const created = await client.request('POST', '/api/v2/mcp/servers', {
+          name,
+          transport: 'streamable-http',
+          url: io.url,
+          ...(io.oauth ? { oauth: { enabled: true } } : {}),
+        });
+        if (created.status !== 200) {
+          stderr.write(`${messageOf(created.data, `mcp add failed (${created.status})`)}\n`);
+          return 1;
+        }
+        stdout.write(`added ${name}\n`);
+        return 0;
+      });
+    }
     const command = io.positionals[3];
     const args = io.positionals.slice(4);
     if (!name || !command) {
@@ -304,6 +344,57 @@ export async function mcpCommand(
       });
       if (created.status !== 200) return fail(stderr, 'mcp add', created.status);
       stdout.write(`added ${name}\n`);
+      return 0;
+    });
+  }
+  if (sub === 'login' || sub === 'logout') {
+    const name = io.positionals[2];
+    if (!name) {
+      stderr.write(`missing mcp name\n${help}\n`);
+      return 2;
+    }
+    return open(async (client) => {
+      const listed = await client.request('GET', '/api/v2/mcp/servers', undefined);
+      if (listed.status !== 200) return fail(stderr, 'mcp list', listed.status);
+      const servers = (listed.data as { servers?: McpRow[] }).servers ?? [];
+      const match = servers.find(
+        (s) => s.name === name || s.name.toLowerCase() === name.toLowerCase() || s.id === name,
+      );
+      if (!match?.id) {
+        stderr.write(`mcp server not found: ${name}\n`);
+        return 1;
+      }
+      if (sub === 'logout') {
+        const res = await client.request(
+          'DELETE',
+          `/api/v2/mcp/servers/${encodeURIComponent(match.id)}/oauth`,
+          undefined,
+        );
+        if (res.status !== 200) {
+          stderr.write(`${messageOf(res.data, `mcp logout failed (${res.status})`)}\n`);
+          return 1;
+        }
+        if (io.json) {
+          stdout.write(`${JSON.stringify(res.data)}\n`);
+          return 0;
+        }
+        stdout.write(`logged out ${match.name}\n`);
+        return 0;
+      }
+      const res = await client.request(
+        'POST',
+        `/api/v2/mcp/servers/${encodeURIComponent(match.id)}/oauth/start`,
+        { wait: true, openBrowser: true },
+      );
+      if (res.status !== 200) {
+        stderr.write(`${messageOf(res.data, `mcp login failed (${res.status})`)}\n`);
+        return 1;
+      }
+      if (io.json) {
+        stdout.write(`${JSON.stringify(res.data)}\n`);
+        return 0;
+      }
+      stdout.write(`authorized ${match.name}\n`);
       return 0;
     });
   }
@@ -591,6 +682,11 @@ interface McpRow {
   name: string;
   command?: string;
   args?: string[];
+  url?: string;
+  oauth?: {
+    enabled?: boolean;
+    state?: string;
+  };
 }
 
 export async function appCommand(
@@ -791,5 +887,404 @@ export async function memoryCommand(
   }
 
   stderr.write(`unknown memory command: ${sub}\n${help}\n`);
+  return 2;
+}
+
+function parseDelaySeconds(raw: string): number | null {
+  const m = /^(\d+)(s|m|h|d)?$/i.exec(raw.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const unit = (m[2] ?? 's').toLowerCase();
+  if (unit === 'm') return n * 60;
+  if (unit === 'h') return n * 3600;
+  if (unit === 'd') return n * 86400;
+  return n;
+}
+
+interface CliScheduledJob {
+  id: string;
+  name: string;
+  scheduleKind: 'cron' | 'once';
+  cronExpr: string | null;
+  runAt: string | null;
+  enabled: boolean;
+  nextRunAt: string | null;
+  lastStatus: string | null;
+  lastError?: string | null;
+}
+
+interface CliScheduledRun {
+  id: string;
+  jobId: string;
+  chatId: string | null;
+  triggerKind: string;
+  status: string;
+  error: string | null;
+  startedAt: string;
+  durationMs: number | null;
+}
+
+export async function scheduleCommand(
+  io: CommandIO,
+  stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream,
+  open: OpenClient,
+  help: string,
+): Promise<number> {
+  const sub = io.positionals[1] ?? 'list';
+  if (io.help) {
+    stdout.write(`${help}\n`);
+    return 0;
+  }
+
+  if (sub === 'list') {
+    return open(async (client) => {
+      const res = await client.request('GET', '/api/v2/schedules', undefined);
+      if (res.status !== 200) return fail(stderr, 'schedule list', res.status);
+      const jobs = (res.data as { jobs?: CliScheduledJob[] }).jobs ?? [];
+      if (io.json) {
+        stdout.write(`${JSON.stringify(jobs)}\n`);
+        return 0;
+      }
+      if (jobs.length === 0) {
+        stdout.write('no scheduled tasks\n');
+        return 0;
+      }
+      for (const j of jobs) {
+        const spec = j.scheduleKind === 'cron' ? (j.cronExpr ?? '-') : `once@${j.runAt ?? '-'}`;
+        const state = j.enabled ? 'enabled' : 'paused';
+        stdout.write(
+          `${j.id}\t${j.name}\t${spec}\t${state}\t${j.lastStatus ?? 'never'}\t${j.nextRunAt ?? '-'}\n`,
+        );
+      }
+      return 0;
+    });
+  }
+
+  if (sub === 'add') {
+    const name = io.positionals[2]?.trim() ?? '';
+    const prompt = io.prompt?.trim() ?? '';
+    const cron = io.cron?.trim() ?? '';
+    const delayRaw = io.delay?.trim() ?? '';
+    if (!name || !prompt || (!cron && !delayRaw) || (cron && delayRaw)) {
+      stderr.write(`schedule add requires <name>, --prompt, and either --cron or --delay\n${help}\n`);
+      return 2;
+    }
+    let delaySeconds: number | undefined;
+    if (delayRaw) {
+      const parsedDelay = parseDelaySeconds(delayRaw);
+      if (parsedDelay === null) {
+        stderr.write(`invalid --delay "${delayRaw}" (use e.g. 60s, 30m, 2h)\n`);
+        return 2;
+      }
+      delaySeconds = parsedDelay;
+    }
+    const targetMode =
+      io.target === 'new_each_run' || io.target === 'chat' || io.target === 'dedicated'
+        ? io.target
+        : 'dedicated';
+    return open(async (client) => {
+      const res = await client.request('POST', '/api/v2/schedules', {
+        name,
+        scheduleKind: cron ? 'cron' : 'once',
+        ...(cron ? { cronExpr: cron } : { delaySeconds }),
+        ...(io.timezone ? { timezone: io.timezone } : {}),
+        prompt,
+        targetMode,
+        ...(io.chat ? { targetChatId: io.chat } : {}),
+        enabled: true,
+      });
+      if (res.status !== 200) {
+        stderr.write(`${messageOf(res.data, `schedule add failed (${res.status})`)}\n`);
+        return 1;
+      }
+      if (io.json) {
+        stdout.write(`${JSON.stringify(res.data)}\n`);
+        return 0;
+      }
+      const job = (res.data as { job?: CliScheduledJob }).job;
+      stdout.write(`created schedule ${job?.id ?? name}\n`);
+      return 0;
+    });
+  }
+
+  if (sub === 'run') {
+    const id = io.positionals[2];
+    if (!id) {
+      stderr.write(`missing <id>\n${help}\n`);
+      return 2;
+    }
+    return open(async (client) => {
+      const res = await client.request(
+        'POST',
+        `/api/v2/schedules/${encodeURIComponent(id)}/run`,
+        {},
+      );
+      if (res.status !== 200) {
+        stderr.write(`${messageOf(res.data, `schedule run failed (${res.status})`)}\n`);
+        return res.status === 409 ? 6 : 1;
+      }
+      if (io.json) {
+        stdout.write(`${JSON.stringify(res.data)}\n`);
+        return 0;
+      }
+      const run = (res.data as { run?: CliScheduledRun }).run;
+      stdout.write(
+        `run ${run?.id ?? '-'}\tstatus=${run?.status ?? 'unknown'}\tchat=${run?.chatId ?? '-'}\n`,
+      );
+      return run?.status === 'failed' ? 1 : 0;
+    });
+  }
+
+  if (sub === 'enable' || sub === 'disable') {
+    const id = io.positionals[2];
+    if (!id) {
+      stderr.write(`missing <id>\n${help}\n`);
+      return 2;
+    }
+    const enabled = sub === 'enable';
+    return open(async (client) => {
+      const res = await client.request(
+        'PATCH',
+        `/api/v2/schedules/${encodeURIComponent(id)}`,
+        { enabled },
+      );
+      if (res.status !== 200) {
+        stderr.write(`${messageOf(res.data, `schedule ${sub} failed (${res.status})`)}\n`);
+        return 1;
+      }
+      if (io.json) {
+        stdout.write(`${JSON.stringify(res.data)}\n`);
+        return 0;
+      }
+      stdout.write(`${enabled ? 'enabled' : 'disabled'} ${id}\n`);
+      return 0;
+    });
+  }
+
+  if (sub === 'rm') {
+    const id = io.positionals[2];
+    if (!id) {
+      stderr.write(`missing <id>\n${help}\n`);
+      return 2;
+    }
+    return open(async (client) => {
+      const res = await client.request(
+        'DELETE',
+        `/api/v2/schedules/${encodeURIComponent(id)}`,
+        undefined,
+      );
+      if (res.status !== 200) {
+        stderr.write(`${messageOf(res.data, `schedule rm failed (${res.status})`)}\n`);
+        return 1;
+      }
+      if (io.json) {
+        stdout.write(`${JSON.stringify(res.data)}\n`);
+        return 0;
+      }
+      stdout.write(`removed ${id}\n`);
+      return 0;
+    });
+  }
+
+  if (sub === 'runs') {
+    const id = io.positionals[2];
+    if (!id) {
+      stderr.write(`missing <id>\n${help}\n`);
+      return 2;
+    }
+    return open(async (client) => {
+      const res = await client.request(
+        'GET',
+        `/api/v2/schedules/${encodeURIComponent(id)}/runs`,
+        undefined,
+      );
+      if (res.status !== 200) {
+        stderr.write(`${messageOf(res.data, `schedule runs failed (${res.status})`)}\n`);
+        return 1;
+      }
+      const runs = (res.data as { runs?: CliScheduledRun[] }).runs ?? [];
+      if (io.json) {
+        stdout.write(`${JSON.stringify(runs)}\n`);
+        return 0;
+      }
+      if (runs.length === 0) {
+        stdout.write('no runs\n');
+        return 0;
+      }
+      for (const r of runs) {
+        stdout.write(
+          `${r.id}\t${r.status}\t${r.triggerKind}\t${r.startedAt}\tchat=${r.chatId ?? '-'}\n`,
+        );
+      }
+      return 0;
+    });
+  }
+
+  stderr.write(`unknown schedule command: ${sub}\n${help}\n`);
+  return 2;
+}
+
+const VALID_HOOK_EVENTS = new Set([
+  'SessionStart',
+  'PreToolUse',
+  'PostToolUse',
+  'Stop',
+  'Notification',
+]);
+
+interface CliHookAction {
+  id?: string;
+  type: 'command' | 'mcp';
+  command?: string;
+  server?: string;
+  tool?: string;
+  matcher?: string;
+  enabled?: boolean;
+}
+
+interface CliHooksConfig {
+  version: 1;
+  maxConsecutiveBlocks?: number;
+  hooks: Record<string, CliHookAction[] | undefined>;
+}
+
+export async function hooksCommand(
+  io: CommandIO,
+  stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream,
+  open: OpenClient,
+  help: string,
+): Promise<number> {
+  const sub = io.positionals[1] ?? 'list';
+  if (io.help) {
+    stdout.write(`${help}\n`);
+    return 0;
+  }
+
+  if (sub === 'list') {
+    return open(async (client) => {
+      const res = await client.request('GET', '/api/v2/hooks', undefined);
+      if (res.status !== 200) return fail(stderr, 'hooks list', res.status);
+      if (io.json) {
+        stdout.write(`${JSON.stringify(res.data)}\n`);
+        return 0;
+      }
+      const cfg = (res.data as { config?: CliHooksConfig }).config;
+      const hooks = cfg?.hooks ?? {};
+      let count = 0;
+      for (const [ev, list] of Object.entries(hooks)) {
+        if (!Array.isArray(list)) continue;
+        list.forEach((item, idx) => {
+          count += 1;
+          const target =
+            item.type === 'mcp'
+              ? `mcp:${item.server ? `${item.server}/` : ''}${item.tool ?? ''}`
+              : (item.command ?? '');
+          stdout.write(`${ev}\t${idx}\t${item.matcher ?? '*'}\t${target}\n`);
+        });
+      }
+      if (count === 0) stdout.write('no lifecycle hooks\n');
+      return 0;
+    });
+  }
+
+  if (sub === 'add') {
+    const event = io.positionals[2];
+    if (!event || !VALID_HOOK_EVENTS.has(event)) {
+      stderr.write(
+        `missing or invalid hook event (expected SessionStart|PreToolUse|PostToolUse|Stop|Notification)\n${help}\n`,
+      );
+      return 2;
+    }
+    const cmd = io.command?.trim() ?? '';
+    const mcpTool = io.mcpTool?.trim() ?? '';
+    if ((!cmd && !mcpTool) || (cmd && mcpTool)) {
+      stderr.write(`hooks add requires either --command or --mcp-tool\n${help}\n`);
+      return 2;
+    }
+    return open(async (client) => {
+      const cur = await client.request('GET', '/api/v2/hooks', undefined);
+      if (cur.status !== 200) return fail(stderr, 'hooks list', cur.status);
+      const doc = ((cur.data as { config?: CliHooksConfig }).config ?? {
+        version: 1 as const,
+        hooks: {},
+      });
+      const action: CliHookAction = cmd
+        ? {
+            type: 'command',
+            command: cmd,
+            ...(io.matcher?.trim() ? { matcher: io.matcher.trim() } : {}),
+            enabled: true,
+          }
+        : {
+            type: 'mcp',
+            ...(io.mcpServer?.trim() ? { server: io.mcpServer.trim() } : {}),
+            tool: mcpTool,
+            ...(io.matcher?.trim() ? { matcher: io.matcher.trim() } : {}),
+            enabled: true,
+          };
+      const nextHooks = {
+        ...doc.hooks,
+        [event]: [...(doc.hooks[event] ?? []), action],
+      };
+      const saved = await client.request('PUT', '/api/v2/hooks', {
+        config: { ...doc, version: 1, hooks: nextHooks },
+      });
+      if (saved.status !== 200) {
+        stderr.write(`${messageOf(saved.data, `hooks add failed (${saved.status})`)}\n`);
+        return 1;
+      }
+      if (io.json) {
+        stdout.write(`${JSON.stringify(saved.data)}\n`);
+        return 0;
+      }
+      stdout.write(`added ${event} hook\n`);
+      return 0;
+    });
+  }
+
+  if (sub === 'rm') {
+    const event = io.positionals[2];
+    const indexRaw = io.positionals[3];
+    const index = indexRaw !== undefined ? Number(indexRaw) : Number.NaN;
+    if (!event || !VALID_HOOK_EVENTS.has(event) || !Number.isInteger(index) || index < 0) {
+      stderr.write(`hooks rm requires <event> <index>\n${help}\n`);
+      return 2;
+    }
+    return open(async (client) => {
+      const cur = await client.request('GET', '/api/v2/hooks', undefined);
+      if (cur.status !== 200) return fail(stderr, 'hooks list', cur.status);
+      const doc = ((cur.data as { config?: CliHooksConfig }).config ?? {
+        version: 1 as const,
+        hooks: {},
+      });
+      const existing = doc.hooks[event] ?? [];
+      if (index >= existing.length) {
+        stderr.write(`hook index out of range: ${event}[${index}]\n`);
+        return 1;
+      }
+      const remaining = existing.filter((_, i) => i !== index);
+      const nextHooks = { ...doc.hooks };
+      if (remaining.length > 0) nextHooks[event] = remaining;
+      else delete nextHooks[event];
+      const saved = await client.request('PUT', '/api/v2/hooks', {
+        config: { ...doc, version: 1, hooks: nextHooks },
+      });
+      if (saved.status !== 200) {
+        stderr.write(`${messageOf(saved.data, `hooks rm failed (${saved.status})`)}\n`);
+        return 1;
+      }
+      if (io.json) {
+        stdout.write(`${JSON.stringify(saved.data)}\n`);
+        return 0;
+      }
+      stdout.write(`removed ${event}[${index}]\n`);
+      return 0;
+    });
+  }
+
+  stderr.write(`unknown hooks command: ${sub}\n${help}\n`);
   return 2;
 }

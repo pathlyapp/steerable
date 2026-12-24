@@ -352,9 +352,14 @@ export function createHttpBridge(): HostBridge {
     approval: {
       onRequest: (callback) =>
         subscribeChannel<ApprovalPromptRequest>('approval:request', callback),
-      decide: async (decision) => {
-        await http('POST', '/host/approval/decide', decision);
-      },
+      onResolved: (callback) =>
+        subscribeChannel<{ requestIds: string[] }>('approval:resolved', callback),
+      decide: (decision) =>
+        http<{ ok?: boolean; resolvedIds?: string[] }>(
+          'POST',
+          '/host/approval/decide',
+          decision,
+        ),
       pending: () => http<ApprovalPromptRequest[]>('GET', '/host/approval/pending'),
     },
 

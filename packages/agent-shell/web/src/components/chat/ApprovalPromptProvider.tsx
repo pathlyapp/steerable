@@ -29,6 +29,63 @@ interface ApprovalPromptView {
 
 const ApprovalPromptContext = createContext<ApprovalPromptContextValue | null>(null);
 
+function normalizeFolderForCompare(raw: string): string {
+  const unified = raw.trim().replace(/\\/g, '/');
+  if (unified === '/' || /^[a-zA-Z]:\/$/.test(unified)) return unified;
+  return unified.replace(/\/+$/, '');
+}
+
+function lexicalFolderInside(granted: string, candidate: string): boolean {
+  const parent = normalizeFolderForCompare(granted);
+  const child = normalizeFolderForCompare(candidate);
+  if (!parent || !child) return false;
+  if (child === parent) return true;
+  const prefix = parent.endsWith('/') ? parent : `${parent}/`;
+  return child.startsWith(prefix);
+}
+
+function sameCommandPrefix(a?: string[], b?: string[]): boolean {
+  if (!a || !b || a.length === 0 || a.length !== b.length) return false;
+  return a.every((token, index) => token === b[index]);
+}
+
+function siblingCoveredByDecision(
+  primary: ApprovalPromptRequest,
+  sibling: ApprovalPromptRequest,
+  kind: ApprovalDecisionKind,
+  extras?: ApprovalDecisionExtras,
+): boolean {
+  if (sibling.requestId === primary.requestId) return true;
+  if (!primary.chatId || sibling.chatId !== primary.chatId) return false;
+  if (kind === 'abort') return true;
+  if (sibling.checkpoint === 'outward' || sibling.dangerousReason) return false;
+
+  const grantDir = extras?.grantDirectory?.trim();
+  if (grantDir) {
+    return Boolean(
+      sibling.suggestedDirectoryGrant &&
+        lexicalFolderInside(grantDir, sibling.suggestedDirectoryGrant),
+    );
+  }
+  if (
+    kind === 'allow_for_session' ||
+    kind === 'allow_always' ||
+    kind === 'deny_for_session' ||
+    kind === 'deny_always'
+  ) {
+    return sibling.category === primary.category;
+  }
+  if (
+    extras?.amendment?.decision === 'allow' &&
+    extras.amendment.commandPrefix &&
+    sibling.toolName === primary.toolName &&
+    sameCommandPrefix(extras.amendment.commandPrefix, sibling.suggestedCommandPrefix)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Keeps approval prompts alive across chat navigation. Each composer
  * presents only the prompt that belongs to its chat.
@@ -36,6 +93,19 @@ const ApprovalPromptContext = createContext<ApprovalPromptContextValue | null>(n
 export function ApprovalPromptProvider({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<ApprovalPromptRequest[]>([]);
   const decidedRequestIds = useRef(new Set<string>());
+
+  const removeResolvedIds = useCallback((ids: readonly string[]) => {
+    const valid = ids.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (valid.length === 0) return;
+    for (const id of valid) {
+      decidedRequestIds.current.add(id);
+    }
+    const idSet = new Set(valid);
+    setQueue((previous) => {
+      const next = previous.filter((item) => !idSet.has(item.requestId));
+      return next.length === previous.length ? previous : next;
+    });
+  }, []);
 
   useEffect(() => {
     const bridge = getHostBridge();
@@ -62,6 +132,11 @@ export function ApprovalPromptProvider({ children }: { children: ReactNode }) {
     const unsubscribe = bridge.approval.onRequest((request) => {
       addRequests([request]);
     });
+    const unsubscribeResolved = bridge.approval.onResolved?.((payload) => {
+      if (Array.isArray(payload?.requestIds)) {
+        removeResolvedIds(payload.requestIds);
+      }
+    });
     void bridge.approval
       .pending()
       .then((requests) => {
@@ -73,8 +148,9 @@ export function ApprovalPromptProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
       unsubscribe();
+      unsubscribeResolved?.();
     };
-  }, []);
+  }, [removeResolvedIds]);
 
   const decide = useCallback((
     requestId: string,
@@ -83,14 +159,30 @@ export function ApprovalPromptProvider({ children }: { children: ReactNode }) {
   ) => {
     const bridge = getHostBridge();
     decidedRequestIds.current.add(requestId);
-    setQueue((previous) => previous.filter((request) => request.requestId !== requestId));
-    void bridge?.approval?.decide({
-      requestId,
-      kind,
-      ...(extras?.grantDirectory ? { grantDirectory: extras.grantDirectory } : {}),
-      ...(extras?.amendment ? { amendment: extras.amendment } : {}),
+    setQueue((previous) => {
+      const primary = previous.find((item) => item.requestId === requestId);
+      if (!primary) return previous;
+      return previous.filter((item) => {
+        if (siblingCoveredByDecision(primary, item, kind, extras)) {
+          decidedRequestIds.current.add(item.requestId);
+          return false;
+        }
+        return true;
+      });
     });
-  }, []);
+    void Promise.resolve(
+      bridge?.approval?.decide({
+        requestId,
+        kind,
+        ...(extras?.grantDirectory ? { grantDirectory: extras.grantDirectory } : {}),
+        ...(extras?.amendment ? { amendment: extras.amendment } : {}),
+      }),
+    ).then((ack) => {
+      if (ack && Array.isArray(ack.resolvedIds) && ack.resolvedIds.length > 0) {
+        removeResolvedIds(ack.resolvedIds);
+      }
+    });
+  }, [removeResolvedIds]);
 
   const value = useMemo(
     () => ({

@@ -17,6 +17,7 @@ import { LocalScriptRegistry } from './local-script-registry.js';
 import { mcpExecutor, type McpServerConfig } from './mcp-executor.js';
 import type { McpServerRegistry } from './mcp-server-registry.js';
 import type { ProjectRegistry } from './project-registry.js';
+import type { HookRunner } from './hooks/runner.js';
 import type { TaskService } from './local-backend/task-service.js';
 import type { WorktreeService } from './local-backend/worktree-service.js';
 import type {
@@ -473,6 +474,15 @@ export class ToolRouter {
   /** 会话目标的持久化。缺省写到用户数据目录；测试注入临时文件。 */
   private goalStore: GoalStore | null = null;
   private phase9Store: ScopedStore | null = null;
+  private hookRunnerRef: HookRunner | null = null;
+
+  setHookRunner(runner: HookRunner | null): void {
+    this.hookRunnerRef = runner;
+  }
+
+  get hookRunner(): HookRunner | null {
+    return this.hookRunnerRef;
+  }
 
   setGoalStore(store: GoalStore | null): void {
     this.goalStore = store;
@@ -843,6 +853,55 @@ export class ToolRouter {
             toolArgs: { type: 'object' },
           },
           required: ['toolName'],
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'mcp_list_resources',
+        description:
+          'List read-only MCP resources from registered enabled MCP servers (optionally filtered by server name/key) or an explicit command/url.',
+        mode: 'read',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            server: {
+              type: 'string',
+              description: 'Optional registered MCP server name or serverKey; omit to list across all enabled servers.',
+            },
+            command: { type: 'string' },
+            url: { type: 'string' },
+            args: { type: 'array', items: { type: 'string' } },
+            cwd: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'mcp_read_resource',
+        description:
+          'Read an MCP resource by URI with automatic 128 KiB UTF-8 truncation and secret redaction. Pass server (registered name/serverKey) or command/url.',
+        mode: 'read',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            server: {
+              type: 'string',
+              description: 'Registered MCP server name or serverKey.',
+            },
+            uri: {
+              type: 'string',
+              description: 'Exact resource URI returned by mcp_list_resources.',
+            },
+            maxBytes: {
+              type: 'integer',
+              description: 'Optional byte cap (max 131072).',
+            },
+            command: { type: 'string' },
+            url: { type: 'string' },
+            args: { type: 'array', items: { type: 'string' } },
+            cwd: { type: 'string' },
+          },
+          required: ['uri'],
           additionalProperties: false,
         },
       },
@@ -1771,6 +1830,80 @@ export class ToolRouter {
         const toolName = String(args.toolName || '');
         const toolArgs = (args.toolArgs || {}) as Record<string, unknown>;
         return await mcpExecutor.executeTool(cfg, toolName, toolArgs);
+      }
+      case 'mcp_list_resources': {
+        if (typeof args.command === 'string' || typeof args.url === 'string') {
+          const cfg = this.resolveMcpConfig(args);
+          return await mcpExecutor.listResources(cfg);
+        }
+        if (!this.mcpRegistry) {
+          return { success: true, resources: [] };
+        }
+        const targetServer = typeof args.server === 'string' ? args.server.trim() : '';
+        if (targetServer) {
+          const srv = this.mcpRegistry.findEnabledServer(targetServer);
+          if (!srv) {
+            return {
+              success: false,
+              error: `MCP server "${targetServer}" not found or disabled`,
+            };
+          }
+          const refreshed = await this.mcpRegistry.refreshResources(srv.id);
+          if (refreshed.error) {
+            return { success: false, error: refreshed.error };
+          }
+          const srvKey = this.mcpRegistry.serverKey(srv);
+          return {
+            success: true,
+            resources: refreshed.resources.map((r) => ({
+              ...r,
+              server: srvKey,
+              serverName: srv.name,
+            })),
+          };
+        }
+        await Promise.allSettled(
+          this.mcpRegistry
+            .list()
+            .filter((s) => s.enabled && !this.mcpRegistry!.getCachedResources(s.id))
+            .map((s) => this.mcpRegistry!.refreshResources(s.id)),
+        );
+        return {
+          success: true,
+          resources: this.mcpRegistry.listEnabledResourceEntries(),
+        };
+      }
+      case 'mcp_read_resource': {
+        const uri = typeof args.uri === 'string' ? args.uri.trim() : '';
+        if (!uri) {
+          return { success: false, error: 'uri is required', needsFollowup: true };
+        }
+        const maxBytes =
+          typeof args.maxBytes === 'number' && Number.isFinite(args.maxBytes)
+            ? args.maxBytes
+            : undefined;
+        if (typeof args.command === 'string' || typeof args.url === 'string') {
+          const cfg = this.resolveMcpConfig(args);
+          return await mcpExecutor.readResource(cfg, uri, { maxBytes });
+        }
+        if (!this.mcpRegistry) {
+          return { success: false, error: 'MCP server registry unavailable' };
+        }
+        let targetServer = typeof args.server === 'string' ? args.server.trim() : '';
+        if (!targetServer) {
+          const matched = this.mcpRegistry
+            .listEnabledResourceEntries()
+            .find((r) => r.uri === uri);
+          if (matched) targetServer = matched.serverKey;
+        }
+        if (!targetServer) {
+          return {
+            success: false,
+            error: 'server is required when reading an uncached MCP resource URI',
+            needsFollowup: true,
+          };
+        }
+        return await this.mcpRegistry.readEnabledResource(targetServer, uri, { maxBytes });
       }
       case 'plugin_list':
       case 'plugin_enable':

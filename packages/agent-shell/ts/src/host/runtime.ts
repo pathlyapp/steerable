@@ -33,6 +33,8 @@ import { getLiveStream, recordGrantedEgress } from '../local-backend/live-stream
 import { WorktreeService } from '../local-backend/worktree-service.js';
 import { TaskService } from '../local-backend/task-service.js';
 import { LoopPtyMonitor } from '../local-backend/loop-pty-monitor.js';
+import { HookRunner } from '../hooks/index.js';
+import { SchedulerService } from '../scheduler/index.js';
 import {
   LOCAL_SCOPE,
   closeStorage,
@@ -466,6 +468,45 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
     broadcast,
   });
   toolRouter.setTaskServices({ taskService, worktreeService });
+  const hookRunner = new HookRunner({
+    userDataDir: getUserDataDir(),
+    resolveProjectForChat: async (chatId) => {
+      const chat = await (localBackendRouter?.activeStore ?? defaultStore).getChat(chatId);
+      if (!chat?.projectId) return null;
+      const proj = projectRegistry.get(chat.projectId);
+      if (!proj) return null;
+      return {
+        id: proj.id,
+        folderPath: proj.folderPath,
+        trusted: projectRegistry.isTrusted(proj.id),
+      };
+    },
+    invokeMcpTool: async ({ server, tool, arguments: toolArgs }) => {
+      if (tool.startsWith('mcp__')) {
+        const entry = mcpServerRegistry.findToolByToken(tool);
+        if (!entry) return { success: false, error: `MCP tool not found or disabled: ${tool}` };
+        const srv = mcpServerRegistry.get(entry.serverId);
+        if (!srv || !srv.enabled) return { success: false, error: `MCP server disabled: ${entry.serverName}` };
+        return mcpExecutor.executeTool(mcpServerRegistry.toExecutorConfig(srv), entry.toolName, toolArgs);
+      }
+      const targetServer = server
+        ? mcpServerRegistry.get(server) ??
+          mcpServerRegistry.list().find((s) => mcpServerRegistry.serverKey(s) === server) ??
+          null
+        : null;
+      if (!targetServer || !targetServer.enabled) {
+        return { success: false, error: `MCP server not found or disabled: ${server ?? '(unspecified)'}` };
+      }
+      return mcpExecutor.executeTool(
+        mcpServerRegistry.toExecutorConfig(targetServer),
+        tool,
+        toolArgs,
+      );
+    },
+    onLog: (line) => onLog(line),
+  });
+  toolRouter.setHookRunner(hookRunner);
+
   localBackendRouter = new LocalBackendRouter(toolRouter, {
     store: defaultStore,
     resolveStore: (principal) =>
@@ -475,6 +516,22 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
     taskService,
     broadcast: broadcastMain,
   });
+  const schedulerService = new SchedulerService({
+    store: () => localBackendRouter?.activeStore ?? defaultStore,
+    lockDir: getUserDataDir(),
+    wakeChat: async (chatId, input) => {
+      const res = await localBackendRouter!.wakeChat(chatId, input);
+      return {
+        started: res.started,
+        reason: res.reason,
+        status: res.status ?? (res.started ? 200 : 500),
+      };
+    },
+    broadcast: broadcastMain,
+    hookRunner,
+    onLog: (line) => onLog(line),
+  });
+  localBackendRouter.setScheduler(schedulerService);
   const loopMonitor = new LoopPtyMonitor(
     terminalManager,
     (chatId, input) => localBackendRouter!.wakeChat(chatId, input),
@@ -485,6 +542,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
   // W4-1 / W8：sidecar 反向通道的审批桥与提问桥。
   const approvalBridge = createApprovalBridge({
     broadcast,
+    broadcastResolved: (payload) => broadcastMain('approval:resolved', payload),
     hasWindow,
     onLog: (line) => onLog(line),
     categoryLabel: (toolName, category) => {
@@ -655,6 +713,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
       });
       // 后台刷新已启用 MCP 服务的工具列表（连接慢的 server 不阻塞启动）。
       void mcpServerRegistry.refreshAllEnabled();
+      await schedulerService.start();
       // 预热共享可见 PTY：首条 agent 命令不必付 shell 启动成本。
       // 短命进程在这两秒内退出时必须取消，否则定时器会在关停之后再拉起一个 shell。
       warmTimer = setTimeout(() => {
@@ -683,6 +742,7 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
         catalogSyncTimer = null;
       }
       loopMonitor.dispose();
+      await schedulerService.stop();
       terminalManager.killAll();
       await lspManager.dispose();
       // 包装配逆序关停（后装配的先停）。

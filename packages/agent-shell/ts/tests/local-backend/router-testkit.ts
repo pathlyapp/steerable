@@ -925,12 +925,18 @@ export function makeMcpRegistry(options: {
     list: vi.fn(() => servers),
     toPublicEntry: vi.fn((server: Record<string, unknown>) => ({ ...server })),
     getCachedTools: vi.fn((id: string) => toolCache.get(id) ?? null),
+    getCachedResources: vi.fn(() => null),
+    getCachedPrompts: vi.fn(() => null),
     serverKey: vi.fn((s: { id: string }) => `key-${s.id}`),
     refreshTools: vi.fn(async (id: string) => {
       const cached = toolCache.get(id);
       return cached ?? { tools: [], error: null, fetchedAt: new Date().toISOString() };
     }),
+    refreshResources: vi.fn(async () => ({ resources: [], error: null, fetchedAt: new Date().toISOString() })),
+    refreshPrompts: vi.fn(async () => ({ prompts: [], error: null, fetchedAt: new Date().toISOString() })),
     listEnabledToolEntries: vi.fn(() => options.toolEntries ?? []),
+    listEnabledResourceEntries: vi.fn(() => []),
+    listEnabledPromptEntries: vi.fn(() => []),
     findToolByToken: vi.fn((token: string) => options.toolsByToken?.get(token) ?? null),
     create: vi.fn((input: Record<string, unknown>) => ({
       id: 'srv-1',

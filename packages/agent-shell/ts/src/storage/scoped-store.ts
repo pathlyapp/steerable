@@ -19,6 +19,7 @@ import type { AppearanceSettings, AppearanceSettingsPatch } from './appearance-s
 import type { WebSearchSettings } from './web-search-settings.js';
 import type { TenantScope } from './driver.js';
 import type { Phase9ScopedStore } from './fde-types.js';
+import type { SchedulerScopedStore } from '../scheduler/types.js';
 
 export type {
   ChatDeliverableRecord,
@@ -35,7 +36,7 @@ export type {
 } from './fde-types.js';
 
 /** Explicit asynchronous storage API bound to one tenant and user. */
-export interface ScopedStore extends Partial<Phase9ScopedStore> {
+export interface ScopedStore extends Partial<Phase9ScopedStore>, Partial<SchedulerScopedStore> {
   readonly scope: TenantScope;
   listChats(page?: number, limit?: number): Promise<{ chats: ChatSessionRecord[]; total: number }>;
   createChat(title?: string, agentId?: string | null, projectId?: string | null): Promise<ChatSessionRecord>;

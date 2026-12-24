@@ -164,4 +164,43 @@ describe('ApprovalPromptProvider', () => {
     });
     expect(screen.getByTestId('chat-composer')).toBeTruthy();
   });
+
+  it('clears concurrent folder-grant sibling prompts in one decision without flashing a second card', () => {
+    const bridge = installBridge();
+    render(
+      <ApprovalPromptProvider>
+        <ChatInput chatId="chat-a" value="" onChange={vi.fn()} onSubmit={vi.fn()} />
+      </ApprovalPromptProvider>,
+    );
+    act(() => {
+      bridge.emit({
+        ...REQUEST,
+        chatId: 'chat-a',
+        requestId: 'approval-dir-1',
+        toolName: 'local_write_file',
+        arguments: { path: '/tmp/outside/_review/a.md', content: 'a' },
+        suggestedDirectoryGrant: '/tmp/outside/_review',
+      });
+      bridge.emit({
+        ...REQUEST,
+        chatId: 'chat-a',
+        requestId: 'approval-dir-2',
+        toolName: 'local_write_file',
+        arguments: { path: '/tmp/outside/_review/sub/b.md', content: 'b' },
+        suggestedDirectoryGrant: '/tmp/outside/_review/sub',
+      });
+    });
+
+    expect(screen.getByTestId('approval-composer')).toBeTruthy();
+    expect(screen.getByText('1 more awaiting approval')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('approval-grant-directory'));
+    expect(bridge.decide).toHaveBeenCalledWith({
+      requestId: 'approval-dir-1',
+      kind: 'allow_once',
+      grantDirectory: '/tmp/outside/_review',
+    });
+    expect(screen.queryByTestId('approval-composer')).toBeNull();
+    expect(screen.getByTestId('chat-composer')).toBeTruthy();
+  });
 });
