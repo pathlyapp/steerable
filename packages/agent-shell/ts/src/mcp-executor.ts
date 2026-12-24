@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { createRequire } from 'module';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -258,6 +258,8 @@ export function resolveHttpHeaders(
   return headers;
 }
 
+const MCP_CACHE_KEY_SECRET = randomBytes(32);
+
 export function mcpConfigKey(
   rawConfig: McpServerConfig | LegacyMcpServerConfig,
   env: Record<string, string | undefined> = process.env,
@@ -276,10 +278,16 @@ export function mcpConfigKey(
         url: config.url,
         headers: resolveHttpHeaders(config, env),
         reconnect: config.reconnect ?? {},
-        ...(config.oauthServerId ? { oauthServerId: config.oauthServerId } : {}),
-        ...(config.oauth ? { oauth: config.oauth } : {}),
       };
-  return createHash('sha256').update(JSON.stringify(material)).digest('hex');
+  const digest = createHmac('sha256', MCP_CACHE_KEY_SECRET)
+    .update(JSON.stringify(material))
+    .digest('hex');
+  if (config.transport === 'stdio') return digest;
+  const modeSlot = config.oauth?.enabled ? 'pkce' : 'none';
+  const idSlot = config.oauthServerId ?? '';
+  const clientSlot = config.oauth?.clientId ?? '';
+  const scopeSlot = config.oauth?.scope ?? '';
+  return `${digest}:${modeSlot}:${idSlot}:${clientSlot}:${scopeSlot}`;
 }
 
 function normalizeExecutorConfig(
