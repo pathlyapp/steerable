@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.38](https://github.com/pathlyapp/steerable/compare/v0.14.37...v0.14.38) - 2026-12-24
+
+### Changed
+
+- Lockstep package and runtime alignment for `0.14.38`.
+
 ## [0.14.37](https://github.com/pathlyapp/steerable/compare/v0.14.36...v0.14.37) - 2026-12-23
 
 ### Added
