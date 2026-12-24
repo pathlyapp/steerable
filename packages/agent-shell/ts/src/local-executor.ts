@@ -1772,7 +1772,7 @@ export class LocalExecutor {
           })()
         : resolvedFilePath === denied || isPathWithinRoot(resolvedFilePath, denied);
       if (matched) {
-        return `Access denied: ${resolvedFilePath} is inside host-isolated private storage (${denied}). Use memory_read / memory_propose instead.`;
+        return 'Access denied: this path is inside host-isolated private storage. Use memory_read / memory_propose for memory access.';
       }
     }
     return null;
@@ -1788,7 +1788,7 @@ export class LocalExecutor {
           )
         : command.includes(denied);
       if (matched) {
-        return `Blocked by sandbox private-deny policy: direct shell access to host private path "${denied}" is forbidden.`;
+        return 'Blocked by sandbox private-deny policy: direct shell access to host private storage is forbidden.';
       }
     }
     return null;
