@@ -22,7 +22,11 @@ import { promisify } from 'node:util';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-import { resolveWinSpawnHelperPath } from './reverse-spawn.js';
+import {
+  collectWindowsPrivateDenyReadRoots,
+  resolveWinSpawnHelperPath,
+} from './reverse-spawn.js';
+import { getActiveEgressProxyEndpoint } from './egress-state.js';
 import { resolvePlatformRuntime } from '@steerable/agent-runtime';
 import { bundledRuntimeTag } from '@steerable/agent-protocol';
 import {
@@ -958,6 +962,11 @@ export class SidecarSupervisor extends EventEmitter {
     }
     const steerableDir = writableRoots[0];
     const extraRoots = writableRoots.slice(1);
+    const denyReadRoots = collectWindowsPrivateDenyReadRoots({ existingOnly: true });
+    const activeProxyEndpoint = getActiveEgressProxyEndpoint();
+    const activeProxyUrl = activeProxyEndpoint ? `http://${activeProxyEndpoint}` : null;
+    const egressViaProxy =
+      this.options.env?.STEERABLE_EGRESS_CONFINED === '1' || Boolean(activeProxyUrl);
     // 受限令牌下系统临时目录不可写，Python tempfile.gettempdir() 探测不到
     // 可用目录会直接 FileNotFoundError。把子进程的 TEMP/TMP 指到 writable
     // root 内，保证 sidecar 的 spill/临时文件始终有处可写。
@@ -966,13 +975,26 @@ export class SidecarSupervisor extends EventEmitter {
     this.options.onLogLine?.(
       'sandbox: windows-restricted-token active (writes: ~/.steerable' +
         (extraRoots.length ? ` + ${extraRoots.join(', ')}` : '') +
-        '; network not enforced → partial)',
+        (denyReadRoots.length ? `; deny-read: ${denyReadRoots.length} private path(s)` : '') +
+        (egressViaProxy
+          ? '; egress: per-host via egress proxy env, no kernel WFP → partial)'
+          : '; network not enforced → partial)'),
     );
     this.sandboxPosture = {
       backend: 'windows-restricted-token',
       enforcement: 'partial',
       reason: 'active',
     };
+    const proxyEnv: NodeJS.ProcessEnv =
+      activeProxyUrl && !this.options.env?.HTTPS_PROXY
+        ? {
+            HTTPS_PROXY: activeProxyUrl,
+            https_proxy: activeProxyUrl,
+            HTTP_PROXY: activeProxyUrl,
+            http_proxy: activeProxyUrl,
+            STEERABLE_EGRESS_CONFINED: '1',
+          }
+        : {};
     return {
       command: helper,
       args: [
@@ -980,11 +1002,13 @@ export class SidecarSupervisor extends EventEmitter {
         '--writable-root',
         steerableDir,
         ...extraRoots.flatMap((root) => ['--writable-root', root]),
+        ...denyReadRoots.flatMap((root) => ['--deny-read-root', root]),
         '--',
         command,
         ...args,
       ],
       env: {
+        ...proxyEnv,
         PYTHONDONTWRITEBYTECODE: '1',
         TEMP: confinedTmp,
         TMP: confinedTmp,

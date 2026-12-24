@@ -57,6 +57,7 @@ import {
   SidecarSandboxUnavailableError,
   SidecarSupervisor,
 } from '../../src/sidecar';
+import { setActiveEgressProxyEndpoint } from '../../src/sidecar/egress-state';
 import { rotateLogIfNeeded } from '../../src/log';
 
 const READY_LINE =
@@ -398,6 +399,44 @@ describe('SidecarSupervisor sandbox spawn plan', () => {
     expect(args).toContain('--writable-root');
     expect(args).toContain('--');
     expect(args.slice(-2)).toEqual(['-m', 'steerable_sidecar']);
+  });
+
+  it('passes --deny-read-root for existing private paths and pins active egress proxy env on Windows', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    winHelper.exists = true;
+    const fsActual = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const osActual = await vi.importActual<typeof import('node:os')>('node:os');
+    const fakeUserData = fsActual.mkdtempSync(join(osActual.tmpdir(), 'steerable-win-deny-'));
+    fsActual.mkdirSync(join(fakeUserData, 'memory'), { recursive: true });
+    fsActual.writeFileSync(join(fakeUserData, 'credential-master-key.bin'), 'secret');
+    fsActual.writeFileSync(join(fakeUserData, 'mcp-oauth-vault.json'), '{}');
+    process.env.DEEPPATH_USER_DATA_DIR = fakeUserData;
+    setActiveEgressProxyEndpoint('127.0.0.1:49900');
+
+    try {
+      const lines: string[] = [];
+      await startAndStop({ sandbox: true, onLogLine: (line) => lines.push(line) });
+      const [, args, spawnOptions] = spawnMock.mock.calls[0];
+      expect(args).toEqual(
+        expect.arrayContaining([
+          '--deny-read-root',
+          join(fakeUserData, 'memory'),
+          '--deny-read-root',
+          join(fakeUserData, 'credential-master-key.bin'),
+          '--deny-read-root',
+          join(fakeUserData, 'mcp-oauth-vault.json'),
+        ]),
+      );
+      expect(args).not.toContain(join(fakeUserData, 'authoring-candidates'));
+      expect(spawnOptions.env.HTTPS_PROXY).toBe('http://127.0.0.1:49900');
+      expect(spawnOptions.env.STEERABLE_EGRESS_CONFINED).toBe('1');
+      expect(lines.some((l) => l.includes('deny-read:') && l.includes('egress proxy env'))).toBe(
+        true,
+      );
+    } finally {
+      setActiveEgressProxyEndpoint(null);
+      fsActual.rmSync(fakeUserData, { recursive: true, force: true });
+    }
   });
 
   it('refuses start off macOS when linux-wrap fails', async () => {

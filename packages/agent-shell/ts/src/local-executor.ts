@@ -1747,14 +1747,31 @@ export class LocalExecutor {
         path.join(userDir, 'memory'),
         path.join(userDir, 'authoring-candidates'),
         path.join(userDir, 'credential-master-key.bin'),
+        path.join(userDir, 'mcp-oauth-vault.json'),
       );
     }
     return out;
   }
 
   private checkPrivateHostFilePath(resolvedFilePath: string): string | null {
+    const isWin = process.platform === 'win32';
+    const normalizedTarget = isWin
+      ? resolvedFilePath.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase()
+      : resolvedFilePath;
     for (const denied of this.getPrivateDeniedPaths()) {
-      if (resolvedFilePath === denied || isPathWithinRoot(resolvedFilePath, denied)) {
+      const matched = isWin
+        ? (() => {
+            const normalizedDenied = denied
+              .replace(/[\\/]+/g, '/')
+              .replace(/\/+$/, '')
+              .toLowerCase();
+            return (
+              normalizedTarget === normalizedDenied ||
+              normalizedTarget.startsWith(`${normalizedDenied}/`)
+            );
+          })()
+        : resolvedFilePath === denied || isPathWithinRoot(resolvedFilePath, denied);
+      if (matched) {
         return `Access denied: ${resolvedFilePath} is inside host-isolated private storage (${denied}). Use memory_read / memory_propose instead.`;
       }
     }
@@ -1762,8 +1779,15 @@ export class LocalExecutor {
   }
 
   private detectPrivateHostDataAccess(command: string): string | null {
+    const isWin = process.platform === 'win32';
+    const normalizedCommand = isWin ? command.replace(/[\\/]+/g, '/').toLowerCase() : command;
     for (const denied of this.getPrivateDeniedPaths()) {
-      if (command.includes(denied)) {
+      const matched = isWin
+        ? normalizedCommand.includes(
+            denied.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase(),
+          )
+        : command.includes(denied);
+      if (matched) {
         return `Blocked by sandbox private-deny policy: direct shell access to host private path "${denied}" is forbidden.`;
       }
     }

@@ -112,17 +112,13 @@ jobs:
           path: artifacts
 
       - name: Download egress proxies and the Windows spawn helper
-        # Both come from the private Rust release, verified against the
-        # artifact lock. A target the release does not carry is a warning, not
-        # a failure: the assembler records the gap and the CLI reports it at
-        # run time. Since rust-v1.0.8 every target is present.
+        # Windows requires the verified helper to start its sidecar.
         run: |
           python scripts/fetch_verified_artifacts.py egress \
             --artifact-lock --target all --out artifacts || \
             echo "::warning::some egress proxy targets are unavailable; those runtime packages ship without the proxy"
           python scripts/fetch_verified_artifacts.py helper \
-            --artifact-lock --out artifacts || \
-            echo "::warning::the Windows spawn helper is unavailable; win32-x64 cannot start a sidecar"
+            --artifact-lock --out artifacts
 
       - name: Assemble platform runtime packages
         run: |
@@ -148,6 +144,10 @@ jobs:
                   problems.append(f"{target}: interpreter {descriptor['sidecarPython']} is not in the package")
               if not descriptor["files"]:
                   problems.append(f"{target}: runtime.json declares no files to verify")
+              if target == "win32-x64" and (
+                  not descriptor.get("winSpawnHelper") or not (path / descriptor["winSpawnHelper"]).is_file()
+              ):
+                  problems.append(f"{target}: the Windows spawn helper is missing from the package")
               if descriptor["egressProxy"] is None:
                   print(f"::warning::{target} ships without the egress proxy; network rules there are port-only")
           for target in missing_targets:

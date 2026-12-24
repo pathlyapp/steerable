@@ -1,27 +1,34 @@
 /**
- * W4.1.1 reverse channel: serve the sidecar's `host.process.spawn` by
+ * W4.1.1 / R8.2 reverse channel: serve the sidecar's `host.process.spawn` by
  * spawning the command confined on Windows via the win-spawn-helper Rust
- * binary (restricted token + Job Object; contract: Steerable
- * docs/spec/safety.md "Host capability surface").
+ * binary (Sub-Medium restricted token + Mandatory Integrity `NO_READ_UP`
+ * private-storage carveouts + egress-proxy env lockdown + Job Object;
+ * contract: Steerable docs/spec/safety.md "Host capability surface").
  *
  * Fail closed by construction: on non-Windows platforms (which have local
  * rewriter backends and never legitimately route here) or when the helper
  * binary is absent, the handler throws — the sidecar surfaces a tool error
  * and the command never runs unconfined.
  *
- * Enforcement honesty: the helper confines filesystem writes only. When the
- * sidecar policy also constrains the network (`network: false` or an
- * allow-list), the helper's exit frame lists those fields under
- * `sandbox.notEnforced` and this handler reports `partial`.
+ * Enforcement honesty: the helper kernel-enforces filesystem writes and
+ * `deny_read_roots`, and pins proxy/offline environment variables, while
+ * kernel Winsock filtering (WFP) is not used without elevation. When the
+ * sidecar policy constrains the network (`network: false` or `allowedHosts`),
+ * the helper's exit frame lists those fields under `sandbox.notEnforced` and
+ * this handler reports `partial`.
  */
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { resolvePlatformRuntime } from '@steerable/agent-runtime';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { resolvePlatformRuntime } from '@steerable/agent-runtime';
+import { canonicalFencePath } from '../fence-path.js';
 import { log } from '../log.js';
+import { getUserDataDir } from '../runtime.js';
+import { getActiveEgressProxyEndpoint } from './egress-state.js';
 import type { SidecarReverseHandler } from './types.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -30,16 +37,76 @@ const __dirname = dirname(__filename);
 /** Helper spawn supervision cap; the sidecar's own tool timeout is shorter. */
 const HELPER_TIMEOUT_MS = 30 * 60 * 1000;
 
+export const WINDOWS_PRIVATE_DENY_ENTRIES = [
+  'memory',
+  'authoring-candidates',
+  'credential-master-key.bin',
+  'mcp-oauth-vault.json',
+] as const;
+
 interface SpawnPolicy {
   writableRoots?: string[];
+  denyReadRoots?: string[];
   network?: boolean;
   allowedHosts?: string[];
+  proxyUrl?: string;
 }
 
 interface SpawnParams {
   command?: string;
   cwd?: string;
   policy?: SpawnPolicy;
+}
+
+/**
+ * Collect host private-storage paths (`<userDataDir>` and `~/.steerable`) that
+ * must be kernel-denied (`NO_READ_UP`) to confined Windows child processes.
+ */
+export function collectWindowsPrivateDenyReadRoots(options?: {
+  existingOnly?: boolean;
+  extraDenyRoots?: readonly string[];
+}): string[] {
+  const existingOnly = options?.existingOnly ?? false;
+  const bases: string[] = [];
+  const pushBase = (dir: string | undefined) => {
+    const trimmed = dir?.trim();
+    if (!trimmed) return;
+    const resolved = resolve(trimmed);
+    if (!bases.includes(resolved)) bases.push(resolved);
+    const canonical = canonicalFencePath(resolved);
+    if (!bases.includes(canonical)) bases.push(canonical);
+  };
+
+  pushBase(getUserDataDir());
+  pushBase(join(homedir(), '.steerable'));
+  if (process.env.USERPROFILE?.trim()) {
+    pushBase(join(process.env.USERPROFILE.trim(), '.steerable'));
+  }
+
+  const isWin = process.platform === 'win32';
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const pushCandidate = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (!trimmed) return;
+    if (existingOnly && !existsSync(trimmed)) return;
+    const key = isWin
+      ? trimmed.replace(/[\\/]+/g, '\\').replace(/\\+$/, '').toLowerCase()
+      : trimmed;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(trimmed);
+  };
+
+  for (const base of bases) {
+    for (const rel of WINDOWS_PRIVATE_DENY_ENTRIES) {
+      pushCandidate(join(base, rel));
+    }
+  }
+  for (const extra of options?.extraDenyRoots ?? []) {
+    if (typeof extra === 'string') pushCandidate(extra);
+  }
+  return out;
 }
 
 export function resolveWinSpawnHelperPath(): string | null {
@@ -92,13 +159,27 @@ export function createProcessSpawnHandler(): SidecarReverseHandler {
     }
     const cwd = typeof p.cwd === 'string' && p.cwd ? p.cwd : process.cwd();
     const policy = p.policy ?? {};
+    const network = policy.network ?? false;
+    const activeProxyEndpoint = getActiveEgressProxyEndpoint();
+    const proxyUrl = !network
+      ? undefined
+      : typeof policy.proxyUrl === 'string' && policy.proxyUrl.trim()
+        ? policy.proxyUrl.trim()
+        : activeProxyEndpoint
+          ? `http://${activeProxyEndpoint}`
+          : undefined;
 
     return await runHelper(helper, {
       command,
       cwd,
       writable_roots: policy.writableRoots ?? [],
-      network: policy.network ?? false,
+      deny_read_roots: collectWindowsPrivateDenyReadRoots({
+        existingOnly: false,
+        extraDenyRoots: policy.denyReadRoots,
+      }),
+      network,
       allowed_hosts: policy.allowedHosts ?? [],
+      ...(proxyUrl ? { proxy_url: proxyUrl } : {}),
     });
   };
 }
@@ -107,8 +188,10 @@ interface HelperSpec {
   command: string;
   cwd: string;
   writable_roots: string[];
+  deny_read_roots: string[];
   network: boolean;
   allowed_hosts: string[];
+  proxy_url?: string;
 }
 
 function runHelper(
@@ -121,7 +204,7 @@ function runHelper(
   truncated: boolean;
   sandbox: { backend: string; enforcement: 'full' | 'partial' };
 }> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolvePromise, reject) => {
     const child = spawn(helperPath, [], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -180,7 +263,7 @@ function runHelper(
         clearTimeout(timer);
         truncated = Boolean(frame.stdoutTruncated || frame.stderrTruncated);
         const notEnforced = frame.sandbox?.notEnforced ?? [];
-        resolve({
+        resolvePromise({
           exitCode: typeof frame.code === 'number' ? frame.code : 1,
           stdout,
           stderr: timedOut
