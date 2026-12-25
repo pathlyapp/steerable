@@ -19,7 +19,7 @@
     "release:watcha:login": "node scripts/release/watcha-release.mjs --setup-gh-secret"
   },
   "devDependencies": {
-    "@changesets/cli": "^2.29.7",
+    "@changesets/cli": "^3.0.3",
     "json-schema-to-typescript": "^15.0.4"
   }
 }
