@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from evals.run import (
     EXIT_HARBOR,
     EXIT_OK,
@@ -581,3 +583,79 @@ def test_env_start_error_tasks_detects_environment_start_timeout(
     (trial / "exception.txt").write_text("EnvironmentStartTimeoutError\n")
     assert env_start_error_tasks(tmp_path) == ("fix-git",)
 
+
+def _job(root: Path, trials: dict[str, dict]) -> None:
+    job = root / "2026-12-21__06-09-41"
+    job.mkdir()
+    (job / "result.json").write_text(
+        json.dumps(
+            {
+                "stats": {
+                    "n_completed_trials": len(trials),
+                    "n_errored_trials": len(trials),
+                    "evals": {
+                        "steerable": {
+                            "metrics": [{"mean": 0.0}],
+                            "reward_stats": {"reward": {"0.0": list(trials)}},
+                            "exception_stats": {
+                                "NonZeroAgentExitCodeError": list(trials)
+                            },
+                        }
+                    },
+                }
+            }
+        )
+    )
+    for name, payload in trials.items():
+        (job / name).mkdir()
+        (job / name / "result.json").write_text(json.dumps(payload))
+
+
+def _trial(exception: str | None, tokens: int | None) -> dict:
+    return {
+        "exception_info": {"exception_type": exception} if exception else None,
+        "agent_result": {"n_input_tokens": tokens},
+    }
+
+
+def test_print_summary_fails_when_no_agent_ever_ran(tmp_path: Path, capsys) -> None:
+    crashed = _trial("NonZeroAgentExitCodeError", None)
+    _job(tmp_path, {"fix-git__a": crashed, "dna-insert__b": crashed})
+    assert _print_summary(tmp_path) == EXIT_HARBOR
+    assert "crashed before calling the model" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "ran",
+    [
+        _trial("NonZeroAgentExitCodeError", 1200),
+        _trial("AgentTimeoutError", None),
+        _trial(None, None),
+    ],
+)
+def test_print_summary_scores_a_job_where_one_agent_ran(
+    tmp_path: Path, ran: dict
+) -> None:
+    crashed = _trial("NonZeroAgentExitCodeError", None)
+    _job(tmp_path, {"fix-git__a": crashed, "dna-insert__b": ran})
+    assert _print_summary(tmp_path) == EXIT_OK
+
+
+def test_hosted_environment_does_not_forward_the_host_proxy() -> None:
+    env = {"HTTPS_PROXY": "http://127.0.0.1:7890", "STEERABLE_HOST_PROXY": "x"}
+    out = _harbor_child_env(env, environment="modal")
+    assert out["HTTPS_PROXY"] == "http://127.0.0.1:7890"
+    assert "STEERABLE_HOST_PROXY" not in out
+    assert out["STEERABLE_TRIAL_PROXY"] == "0"
+    assert _harbor_child_env(env, environment="docker") == _harbor_child_env(env)
+
+
+def test_dry_run_tb_41_on_modal(capsys) -> None:
+    code = main(
+        ["--suite", "tb-4.1", "--agent", "oracle", "--split", "smoke"]
+        + ["--env", "modal", "--dry-run"]
+    )
+    out = capsys.readouterr().out
+    assert code == EXIT_OK
+    assert "--dataset terminal-bench/terminal-bench@4.1.0" in out
+    assert "--env modal" in out

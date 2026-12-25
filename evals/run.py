@@ -14,7 +14,9 @@ import threading
 from pathlib import Path
 
 from evals.suite import (
+    DEFAULT_SUITE,
     LIVE_AGENTS,
+    SUITE_PATHS,
     SuiteError,
     agent_ready,
     harbor_argv,
@@ -78,7 +80,7 @@ _CREDIT_SCAN_NAMES = (
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
-        suite = load_suite()
+        suite = load_suite(SUITE_PATHS[args.suite])
         spec = suite.agents.get(args.agent)
         if spec is None:
             known = ", ".join(sorted(suite.agents))
@@ -131,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             agent_timeout_multiplier=args.agent_timeout_multiplier,
             harness=args.harness,
             verifier_timeout_multiplier=args.verifier_timeout_multiplier,
+            environment=args.env,
             harbor_bin=args.harbor,
         )
     except SuiteError as exc:
@@ -157,10 +160,13 @@ def main(argv: list[str] | None = None) -> int:
 
     jobs_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    for key, value in suite.env.items():
+        env.setdefault(key, value)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONPATH"] = os.pathsep.join(
         [str(REPO_ROOT), *(p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p)]
     )
+    child_env = _harbor_child_env(env, environment=args.env)
     stop = threading.Event()
     threading.Thread(
         target=_watch_harbor_progress,
@@ -170,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     ).start()
     try:
         completed = subprocess.run(
-            argv_harbor, cwd=REPO_ROOT, env=_harbor_child_env(env)
+            argv_harbor, cwd=REPO_ROOT, env=child_env
         )
         starved = credit_exhausted_tasks(jobs_dir)
         retry_ids = () if starved else env_start_error_tasks(jobs_dir)
@@ -190,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 harness=args.harness,
                 verifier_timeout_multiplier=args.verifier_timeout_multiplier,
+                environment=args.env,
                 harbor_bin=args.harbor,
             )
             print(
@@ -198,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(shlex.join(argv_retry), flush=True)
             completed = subprocess.run(
-                argv_retry, cwd=REPO_ROOT, env=_harbor_child_env(env)
+                argv_retry, cwd=REPO_ROOT, env=child_env
             )
         elif (
             not starved
@@ -209,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             print("harbor pre-trial retry", flush=True)
             print(shlex.join(argv_harbor), flush=True)
             completed = subprocess.run(
-                argv_harbor, cwd=REPO_ROOT, env=_harbor_child_env(env)
+                argv_harbor, cwd=REPO_ROOT, env=child_env
             )
     finally:
         stop.set()
@@ -228,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Run pinned Terminal-Bench 2.1 tasks through Harbor. "
+            "Run pinned Terminal-Bench tasks through Harbor. "
             f"Live agents: {', '.join(LIVE_AGENTS)}. "
             "Gateway comparison agents: claude-code-glm, pi-glm, terminus-2, "
             "codex-glm, dsh."
@@ -240,7 +247,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="oracle, steerable, claude-code, claude-code-glm, codex, "
         "codex-glm, pi, pi-glm, terminus-2, or dsh",
     )
-    parser.add_argument("--split", default="cheap-12", help="split name from suite.yaml")
+    parser.add_argument(
+        "--suite",
+        choices=sorted(SUITE_PATHS),
+        default=DEFAULT_SUITE,
+        help=f"pinned task set (default {DEFAULT_SUITE}); scores do not compare across suites",
+    )
+    parser.add_argument("--split", default="cheap-12", help="split name from the suite file")
+    parser.add_argument(
+        "--env",
+        help="Harbor --env, e.g. modal (default: local Docker)",
+    )
     parser.add_argument(
         "--tasks",
         nargs="+",
@@ -302,9 +319,19 @@ _DOCKER_PROXY_KEYS = (
 )
 
 
-def _harbor_child_env(env: dict[str, str]) -> dict[str, str]:
-    """Keep Clash off Docker Hub pulls; trial containers still get STEERABLE_HOST_PROXY."""
+def _harbor_child_env(
+    env: dict[str, str], *, environment: str | None = None
+) -> dict[str, str]:
+    """Keep Clash off Docker Hub pulls; trial containers still get STEERABLE_HOST_PROXY.
+
+    A hosted sandbox cannot reach this machine's proxy. Harbor keeps it for
+    the provider's API, and the adapter is told not to forward it.
+    """
     out = dict(env)
+    if environment not in (None, "docker"):
+        out.pop("STEERABLE_HOST_PROXY", None)
+        out["STEERABLE_TRIAL_PROXY"] = "0"
+        return out
     host_proxy = (
         out.get("STEERABLE_HOST_PROXY")
         or out.get("HTTPS_PROXY")
@@ -479,6 +506,28 @@ def _trial_outcomes(jobs_dir: Path) -> dict[str, str]:
     return out
 
 
+def agent_never_ran(job_dir: Path) -> bool:
+    """True when every trial of a job crashed before any model usage.
+
+    Harbor still runs the verifier after the agent process exits non-zero, so
+    a broken install scores 0.0 on every task and reads as a completed run.
+    A timed-out agent did run, whether or not its usage was recorded.
+    """
+    trials = 0
+    for result in job_dir.glob("*/result.json"):
+        try:
+            payload = json.loads(result.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        info = payload.get("exception_info")
+        if not info or info.get("exception_type") == "AgentTimeoutError":
+            return False
+        if (payload.get("agent_result") or {}).get("n_input_tokens"):
+            return False
+        trials += 1
+    return trials > 0
+
+
 def harbor_progress_line(jobs_dir: Path) -> str:
     """One-line Harbor trial count for GHA logs while the CLI is still running."""
     finished: list[str] = []
@@ -546,6 +595,13 @@ def _print_summary(jobs_dir: Path, *, require_mean: float | None = None) -> int:
     _append_github_step_summary(latest, mean=mean, n_errored=int(errored))
     if errored:
         print(f"harbor reported {errored} errored trial(s)", file=sys.stderr)
+        return EXIT_HARBOR
+    if agent_never_ran(latest.parent):
+        print(
+            f"every trial in {latest.parent} crashed before calling the model; "
+            "the zero mean is not a score (see each trial's exception.txt)",
+            file=sys.stderr,
+        )
         return EXIT_HARBOR
     incomplete = sum(
         int(stats.get(key) or 0)

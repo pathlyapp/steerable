@@ -17,6 +17,7 @@ from evals.harbor_helpers import (
     rewrite_forwarded_env_value,
     rewrite_loopback_host,
     spec_as_json,
+    trial_env_keys,
     trial_python_ok,
     trial_python_tag,
     trial_python_venv,
@@ -343,7 +344,8 @@ def test_harbor_run_matches_claude_code_tb_knobs() -> None:
     assert 'STEERABLE_OPENROUTER_PROVIDER", "z-ai"' in text
     assert 'STEERABLE_OPENROUTER_ALLOW_FALLBACKS", "0"' in text
     assert 'STEERABLE_OPENROUTER_REQUIRE_PARAMETERS", "0"' in text
-    assert "--max-rounds 250" in text
+    assert 'os.environ.get("STEERABLE_MAX_ROUNDS") or 250' in text
+    assert "--max-rounds {max_rounds}" in text
     # TB 2.1 is an offline contract and the container has egress for the LLM
     # gateway, so a reachable web_fetch would let a trial answer from outside
     # the environment under test.
@@ -409,3 +411,12 @@ def test_harbor_run_matches_claude_code_tb_knobs() -> None:
     assert "--without-pip" in venv_cmd
     assert "rm -rf /installed-agent/steerable/venv" in venv_cmd
     assert "/installed-agent/steerable/venv" in venv_cmd
+
+
+def test_trial_proxy_opt_out_drops_only_proxy_keys() -> None:
+    keys = ("HTTPS_PROXY", "STEERABLE_MODEL")
+    proxy = {"HTTPS_PROXY"}
+    assert trial_env_keys(keys, proxy, {}) == keys
+    assert trial_env_keys(keys, proxy, {"STEERABLE_TRIAL_PROXY": "0"}) == (
+        "STEERABLE_MODEL",
+    )

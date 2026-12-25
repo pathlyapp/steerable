@@ -37,6 +37,34 @@ task set and is intended for explicit release evidence rather than every pull
 request. `flaky` and `loss-34` are diagnostic splits; they are not release
 scores.
 
+## Terminal-Bench 4.1
+
+[`suite-tb-4.1.yaml`](suite-tb-4.1.yaml) pins the 66 tasks of
+`terminal-bench/terminal-bench@4.1.0`. It is a different task set from 2.1;
+scores from the two suites do not compare.
+
+```bash
+uv tool install 'harbor[modal]==0.22.0'
+modal token new
+
+python -m evals.run --suite tb-4.1 --agent oracle --split smoke --env modal
+python -m evals.run --suite tb-4.1 --agent steerable --split smoke --env modal
+python -m evals.run --suite tb-4.1 --agent steerable --split catalog --env modal \
+  --n-concurrent 8
+```
+
+`smoke` is three small tasks that check installation, model access and
+grading. `cpu` is the catalog without its three GPU tasks. The public
+leaderboard runs all 66 tasks with 5 attempts and no timeout multipliers
+(`--n-attempts 5`). The default concurrency is 1, which runs the catalog
+serially.
+
+Each task allows the agent 8 hours, so the suite moves the wrap-up to 7.5
+hours, the process exit to 7 hours 50 minutes, and lifts the 250-round cap.
+`STEERABLE_SOFT_TIMEOUT_MS`, `STEERABLE_HARD_TIMEOUT_SEC` and
+`STEERABLE_MAX_ROUNDS` in the caller's environment override those values.
+GitHub-hosted jobs stop after 6 hours, so no workflow runs this suite.
+
 ## Native wheel setup
 
 Harbor tasks may use glibc or musl containers. Download both verified native
@@ -60,6 +88,9 @@ The adapter fails before a paid model run when the required wheel is missing
 or its digest does not match the public artifact manifest.
 
 ## Result handling
+
+A job in which every trial crashed before calling the model exits non-zero.
+Harbor still grades those trials, so their zero mean is not a score.
 
 Local job output is written under `evals/jobs/`, which is gitignored. Do not
 commit raw model transcripts, request recordings, credentials, customer data,

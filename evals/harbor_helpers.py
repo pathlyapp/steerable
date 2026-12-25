@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 
@@ -338,6 +339,19 @@ def rewrite_loopback_host(value: str) -> str:
     return value.replace("127.0.0.1", "host.docker.internal").replace(
         "localhost", "host.docker.internal"
     )
+
+
+def trial_env_keys(
+    keys: tuple[str, ...], proxy_keys: set[str], host_env: Mapping[str, str]
+) -> tuple[str, ...]:
+    """Host variables a trial receives.
+
+    ``STEERABLE_TRIAL_PROXY=0`` withholds the proxy: a hosted sandbox cannot
+    reach one that listens on the machine running Harbor.
+    """
+    if host_env.get("STEERABLE_TRIAL_PROXY") != "0":
+        return keys
+    return tuple(key for key in keys if key not in proxy_keys)
 
 
 def rewrite_forwarded_env_value(key: str, value: str) -> str:

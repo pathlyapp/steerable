@@ -14,6 +14,7 @@ from evals.suite import (
     PI_GLM_IMPORT_PATH,
     STEERABLE_IMPORT_PATH,
     SUITE_PATH,
+    SUITE_PATHS,
     SuiteError,
     agent_ready,
     dataset_org,
@@ -767,3 +768,57 @@ def test_harbor_argv_dsh_uses_import_path() -> None:
     )
     assert argv[argv.index("--agent") + 1] == DSH_IMPORT_PATH
     assert argv[argv.index("--model") + 1] == "openai/z-ai/glm-5.3-flash"
+
+
+def test_tb_41_is_pinned_and_shares_the_agent_side() -> None:
+    base = load_suite()
+    suite = load_suite(SUITE_PATHS["tb-4.1"])
+    assert suite.dataset_ref == "terminal-bench/terminal-bench@4.1.0"
+    assert suite.harbor_version == PINNED_HARBOR_VERSION
+    assert suite.agents == base.agents
+    assert suite.harnesses == base.harnesses
+    assert len(suite.catalog) == 66
+    assert set(suite.catalog) - set(suite.splits["cpu"]) == {
+        "fp8-rmsnorm-gemm",
+        "jax-speedrun-gpu",
+        "math-eval-grader",
+    }
+    assert set(suite.splits["smoke"]) <= set(suite.splits["cpu"])
+
+
+def test_tb_41_wraps_up_before_the_eight_hour_kill() -> None:
+    env = load_suite(SUITE_PATHS["tb-4.1"]).env
+    soft = int(env["STEERABLE_SOFT_TIMEOUT_MS"]) / 1000
+    hard = int(env["STEERABLE_HARD_TIMEOUT_SEC"])
+    assert soft < hard < 8 * 3600
+    assert env["STEERABLE_MAX_ROUNDS"] == "0"
+    # 2.1 keeps the adapter defaults its recorded scores were measured with.
+    assert load_suite().env == {}
+
+
+def test_tb_41_argv_carries_version_and_environment() -> None:
+    suite = load_suite(SUITE_PATHS["tb-4.1"])
+    argv = harbor_argv(
+        suite,
+        agent="oracle",
+        tasks=("risk-scorer-replay",),
+        jobs_dir=Path("evals/jobs/oracle"),
+        environment="modal",
+    )
+    assert argv[argv.index("--dataset") + 1] == "terminal-bench/terminal-bench@4.1.0"
+    assert argv[argv.index("--env") + 1] == "modal"
+    assert "terminal-bench/risk-scorer-replay" in argv
+
+
+def test_tb_41_shards_without_recorded_minutes() -> None:
+    suite = load_suite(SUITE_PATHS["tb-4.1"])
+    shards = [shard_tasks(suite.catalog, shard=i, shards=4) for i in range(4)]
+    assert sorted(t for shard in shards for t in shard) == sorted(suite.catalog)
+
+
+def test_extending_suite_cannot_redefine_agents(tmp_path: Path) -> None:
+    (tmp_path / "suite.yaml").write_text(SUITE_PATH.read_text())
+    child = tmp_path / "child.yaml"
+    child.write_text("extends: suite.yaml\nagents: {}\n")
+    with pytest.raises(SuiteError, match="agents come from suite.yaml"):
+        load_suite(child)
