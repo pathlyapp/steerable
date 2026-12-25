@@ -4,6 +4,24 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.40](https://github.com/pathlyapp/steerable/compare/v0.14.39...v0.14.40) - 2026-12-25
+
+### Added
+
+- **engine:** Adopt Keel 1.0.21 sidecar artifacts.
+- **evals:** Add Terminal-Bench 4.1 suite and fail all-crashed jobs.
+
+### Changed
+
+- **shell-web:** Extract AgentPage hooks, hydration helpers, and banner stack.
+- **shell:** Decompose local-backend router into domain route modules.
+- **sidecar:** Decompose delivery and sidecar monoliths into domain modules.
+- **zh:** Switch community QR entry to Steerable WeChat Official Account.
+
+### Fixed
+
+- **sidecar:** Cap agent-client-protocol below 1.0.
+
 ## [0.14.39](https://github.com/pathlyapp/steerable/compare/v0.14.38...v0.14.39) - 2026-12-24
 
 ### Fixed
