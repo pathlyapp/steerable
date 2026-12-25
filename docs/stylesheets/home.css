@@ -2045,8 +2045,36 @@ body[data-md-color-scheme="slate"]:has(.sf-hero) .md-button.sf-btn-star:hover {
   text-align: center;
 }
 
+.sf-qr-copy-btn {
+  margin-top: 0.5rem;
+  padding: 0.28rem 0.6rem;
+  border: 1.5px solid var(--px-ink);
+  background: #eef2ff;
+  color: #1e1b4b;
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.08s ease;
+}
+
+.sf-qr-copy-btn:hover {
+  background: #c7d2fe;
+  transform: translateY(-1px);
+}
+
+[data-md-color-scheme="slate"] .sf-qr-copy-btn {
+  background: #1e1b4b;
+  color: #e0e7ff;
+}
+
+[data-md-color-scheme="slate"] .sf-qr-copy-btn:hover {
+  background: #3730a3;
+  color: #ffffff;
+}
+
 .sf-qr-fallback-btn {
-  margin-top: 0.55rem;
+  margin-top: 0.42rem;
   padding: 0.25rem 0.5rem;
   border: 1.5px dashed var(--px-ink);
   background: var(--px-surface);
