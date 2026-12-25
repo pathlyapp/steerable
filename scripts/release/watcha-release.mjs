@@ -626,6 +626,19 @@ export function markdownToWatchaDoc(markdown) {
   return doc;
 }
 
+export const WATCHA_COMMUNITY_FOOTER = [
+  '---',
+  '',
+  '> 关注微信公众号 **Steerable**（微信号：`steerable_ai`），获取深度实战教程与架构评测，后台回复 **「加群」** 加入中文技术交流群；或直接打开 [免密钥在线演示](https://steerableframework.com/demo/) 即点即试。',
+].join('\n');
+
+export function appendWatchaCommunityFooter(markdown) {
+  const trimmed = String(markdown ?? '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('steerable_ai')) return trimmed;
+  return `${trimmed}\n\n${WATCHA_COMMUNITY_FOOTER}`;
+}
+
 export async function loadSteerableWatchaNotes({
   cwd = process.cwd(),
   version,
@@ -676,7 +689,7 @@ export async function loadSteerableWatchaNotes({
   }
   return {
     version: normalizedVersion,
-    notes: localized.markdown,
+    notes: appendWatchaCommunityFooter(localized.markdown),
     source: localized.translatedByLlm ? `${source}+llm-zh` : source,
     translatedByLlm: localized.translatedByLlm,
   };

@@ -124,4 +124,7 @@ test('buildWatchaTitle, findExistingVersionLaunch, and publishWatchaRelease work
   assert.equal(preview.title, 'Steerable v0.14.31');
   assert.equal(preview.productId, 4394);
   assert.ok(!preview.markdown.includes('Feishu lead'));
+  assert.ok(preview.markdown.includes('steerable_ai'));
+  assert.equal(preview.markdown.split('steerable_ai').length - 1, 1);
+  assert.match(extractDocPlainText(preview.descriptionDoc), /steerable_ai/);
 });
