@@ -25,7 +25,10 @@ dependencies = [
   "steerable-agent-harness>=0.1.0,<1.0.0",
   "steerable-agent-runtime>=0.1.0,<1.0.0",
   "ag-ui-protocol>=0.1.21",
-  "agent-client-protocol>=0.12.1",
+  # 1.0 removed schema names acp_adapter.py imports at module load
+  # (`AuthEnvVar`), and headless.py imports acp_adapter.py: without the upper
+  # bound a fresh install cannot start either entrypoint.
+  "agent-client-protocol>=0.12.1,<1.0",
 ]
 
 [project.scripts]
