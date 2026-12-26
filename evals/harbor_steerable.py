@@ -40,6 +40,7 @@ from evals.harbor_helpers import (
     rewrite_loopback_host as _rewrite_loopback_host,
     spec_as_json as _spec_as_json,
     usage_from_headless_log as _usage_from_headless_log,
+    trial_env_keys,
     trial_python_ok as _trial_python_ok,
     trial_python_tag as _trial_python_tag,
     trial_python_venv as _trial_python_venv,
@@ -606,6 +607,8 @@ class SteerableHarborAgent(BaseInstalledAgent):
             "https://github.com/pathlyapp/steerable",
         )
         env.setdefault("STEERABLE_HTTP_TITLE", "Steerable Harbor TB")
+        # 0 lifts the cap: 8-hour TB 4.1 tasks can outlast 250 rounds.
+        max_rounds = int(os.environ.get("STEERABLE_MAX_ROUNDS") or 250)
         log = f"{self.environment_logs_dir.as_posix()}/headless.log"
         try:
             await self.exec_as_agent(
@@ -613,8 +616,8 @@ class SteerableHarborAgent(BaseInstalledAgent):
                 command=(
                     f"{shlex.quote(_VENV_PYTHON)} -u -m steerable_sidecar.headless "
                     f"--instruction-file {shlex.quote(_INSTRUCTION_REMOTE)} --cwd . "
-                    f"--max-rounds 250 "
-                    # TB 2.1 is an offline contract: a trial is solved from the
+                    f"--max-rounds {max_rounds} "
+                    # Terminal-Bench is an offline contract: a trial is solved from the
                     # container. The container has egress for the LLM gateway,
                     # so web_fetch would be reachable — it must not be offered,
                     # or a task can be answered from outside the environment
@@ -657,7 +660,7 @@ class SteerableHarborAgent(BaseInstalledAgent):
     def _forwarded_env(self, keys: tuple[str, ...]) -> dict[str, str]:
         env: dict[str, str] = {}
         proxy_keys = set(_PROXY_KEYS)
-        for key in keys:
+        for key in trial_env_keys(keys, proxy_keys, os.environ):
             value = self._get_env(key) or os.environ.get(key)
             if not value:
                 continue

@@ -37,15 +37,14 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlparse
-
-import httpx
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 
 from .errors import RuntimeError as SteerableRuntimeError
 from .tools import RegisteredTool, ToolExposure, ToolRouter
+
+if TYPE_CHECKING:
+    from mcp import ClientSession
 
 logger = logging.getLogger(__name__)
 
@@ -353,6 +352,11 @@ class McpStreamableHttpClient:
         stack = AsyncExitStack()
         self._stack = stack
         try:
+            # The SDK also loads its server stack. Only HTTP sessions need it.
+            import httpx
+            from mcp import ClientSession
+            from mcp.client.streamable_http import streamable_http_client
+
             http_client = await stack.enter_async_context(
                 httpx.AsyncClient(headers=self._headers)
             )

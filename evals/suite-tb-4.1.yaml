@@ -1,0 +1,166 @@
+# Pinned Terminal-Bench 4.1 suite (`--suite tb-4.1`). Agents, harnesses and
+# the Harbor pin come from suite.yaml. A different task set from 2.1: do not
+# compare or merge means across the two.
+#
+# Every task allows the agent 8 hours, past the 6-hour limit of a GitHub-hosted
+# job, so this suite is not wired into a workflow. Run it with `--env modal`.
+extends: suite.yaml
+
+dataset:
+  name: terminal-bench/terminal-bench
+  version: "4.1.0"
+  git: https://github.com/harbor-framework/terminal-bench
+  git_rev: 4070d6cef56a7d20cb5dc98d5e10ada88a6b9440
+
+run:
+  # The public leaderboard uses 5 attempts per task and no timeout multipliers.
+  n_attempts: 1
+  n_concurrent: 1
+  jobs_dir: evals/jobs/tb-4.1
+  env:
+    # Same margins before Harbor's kill as the 180-minute 2.1 runs: wrap up
+    # 30 minutes early, exit 10 minutes early.
+    STEERABLE_SOFT_TIMEOUT_MS: "27000000"
+    STEERABLE_HARD_TIMEOUT_SEC: "28200"
+    STEERABLE_MAX_ROUNDS: "0"
+
+splits:
+  # Small CPU images with short verifiers: checks install, model access and
+  # grading before a full run. Not a score.
+  smoke:
+    - risk-scorer-replay
+    - session-window-debug
+    - sound-change-cascade
+  # The catalog without its three GPU tasks. Not comparable with the public
+  # leaderboard, which covers all 66.
+  cpu:
+    - atrx-vep-crispr
+    - batched-eval-parity
+    - biped-contact-dynamics
+    - bun-sourcemap-leak
+    - cad-model
+    - cargo-flight-dispatch
+    - coq-block-bound
+    - ctr-optimization
+    - cumulative-layout-shift
+    - data-anonymization
+    - distributed-dedup
+    - embedding-drift-monitor
+    - fin-saccr-rwa
+    - foodstuff-beta-activity
+    - formal-crypto
+    - freecad-impeller
+    - freecad-platform-drawing
+    - freecad-spring-clip
+    - freight-dispatch-shift
+    - glycan-ms2-elucidation
+    - gsea-proteomics
+    - heat-pump-warranty
+    - hof-topology-interpenetration
+    - html-js-filter
+    - interleaved-vigenere
+    - intrastat-meldung
+    - ks-solver-cpp
+    - kv-live-surgery
+    - lake-temp-glm
+    - layout-config-recreation
+    - layout-config-recreation2
+    - legacy-utility-triage
+    - live-database-cutover
+    - medical-claims-processing
+    - mp-checkpoint-consolidation
+    - music-harmony
+    - mvcc-lsm-compaction
+    - nextjs-performance
+    - ontology-kg-querying
+    - payments-pipeline-fix
+    - photonic-waveguide-routing
+    - pretrain-shard-corruption
+    - production-planning
+    - protein-autointerp-disulfide
+    - react-lead-form
+    - retro-console-soc
+    - risk-scorer-replay
+    - roy-polymorph-cn
+    - rs-archive-clone
+    - satb-audio-transcription
+    - session-window-debug
+    - sglang-qwen-burst
+    - shadow-relay
+    - sound-change-cascade
+    - takens-embedding-lean
+    - telecom-entity-resolution
+    - uefi-bootkit
+    - vba-userform-port
+    - vf2-speedup-networkx
+    - vllm-deepseek-streaming
+    - vpp-loss-divergence
+    - wal-recovery-ordering
+    - wdm-design
+  catalog:
+    - atrx-vep-crispr
+    - batched-eval-parity
+    - biped-contact-dynamics
+    - bun-sourcemap-leak
+    - cad-model
+    - cargo-flight-dispatch
+    - coq-block-bound
+    - ctr-optimization
+    - cumulative-layout-shift
+    - data-anonymization
+    - distributed-dedup
+    - embedding-drift-monitor
+    - fin-saccr-rwa
+    - foodstuff-beta-activity
+    - formal-crypto
+    - fp8-rmsnorm-gemm
+    - freecad-impeller
+    - freecad-platform-drawing
+    - freecad-spring-clip
+    - freight-dispatch-shift
+    - glycan-ms2-elucidation
+    - gsea-proteomics
+    - heat-pump-warranty
+    - hof-topology-interpenetration
+    - html-js-filter
+    - interleaved-vigenere
+    - intrastat-meldung
+    - jax-speedrun-gpu
+    - ks-solver-cpp
+    - kv-live-surgery
+    - lake-temp-glm
+    - layout-config-recreation
+    - layout-config-recreation2
+    - legacy-utility-triage
+    - live-database-cutover
+    - math-eval-grader
+    - medical-claims-processing
+    - mp-checkpoint-consolidation
+    - music-harmony
+    - mvcc-lsm-compaction
+    - nextjs-performance
+    - ontology-kg-querying
+    - payments-pipeline-fix
+    - photonic-waveguide-routing
+    - pretrain-shard-corruption
+    - production-planning
+    - protein-autointerp-disulfide
+    - react-lead-form
+    - retro-console-soc
+    - risk-scorer-replay
+    - roy-polymorph-cn
+    - rs-archive-clone
+    - satb-audio-transcription
+    - session-window-debug
+    - sglang-qwen-burst
+    - shadow-relay
+    - sound-change-cascade
+    - takens-embedding-lean
+    - telecom-entity-resolution
+    - uefi-bootkit
+    - vba-userform-port
+    - vf2-speedup-networkx
+    - vllm-deepseek-streaming
+    - vpp-loss-divergence
+    - wal-recovery-ordering
+    - wdm-design

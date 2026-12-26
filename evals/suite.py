@@ -1,4 +1,4 @@
-"""Load and validate `evals/suite.yaml`."""
+"""Load and validate the pinned suites (`evals/suite*.yaml`)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,12 @@ from typing import Mapping, Sequence
 import yaml
 
 SUITE_PATH = Path(__file__).resolve().parent / "suite.yaml"
+DEFAULT_SUITE = "tb-2.1"
+#: `--suite` labels. Scores from different suites are not comparable.
+SUITE_PATHS = {
+    DEFAULT_SUITE: SUITE_PATH,
+    "tb-4.1": SUITE_PATH.with_name("suite-tb-4.1.yaml"),
+}
 BASELINE_AGENTS = ("claude-code", "codex", "pi", "pi-glm")
 PRODUCT_AGENT = "steerable"
 LIVE_AGENTS = (*BASELINE_AGENTS, PRODUCT_AGENT)
@@ -75,6 +81,8 @@ class HarnessSpec:
 @dataclass(frozen=True)
 class Suite:
     dataset_name: str
+    #: Harbor registry version; ``None`` resolves to the latest published one.
+    dataset_version: str | None
     git: str
     git_rev: str
     catalog: tuple[str, ...]
@@ -87,6 +95,15 @@ class Suite:
     pack_floor_minutes: int
     agents: dict[str, AgentSpec]
     harnesses: dict[str, HarnessSpec]
+    #: Defaults for the Harbor child environment; the caller's env wins.
+    env: dict[str, str]
+
+    @property
+    def dataset_ref(self) -> str:
+        """Harbor `--dataset` value."""
+        if self.dataset_version is None:
+            return self.dataset_name
+        return f"{self.dataset_name}@{self.dataset_version}"
 
     @property
     def catalog_set(self) -> frozenset[str]:
@@ -102,7 +119,33 @@ def load_suite(path: Path | None = None) -> Suite:
     raw = yaml.safe_load(source.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise SuiteError(f"{source} must be a mapping")
-    return _parse_suite(raw, source)
+    return _parse_suite(_with_base(raw, source), source)
+
+
+def _with_base(raw: dict, source: Path) -> dict:
+    """Fill the agent side of a suite that ``extends`` another one.
+
+    Agents, harnesses and the Harbor pin are shared: a second copy could
+    drift, and the same agent label would then mean two configurations.
+    """
+    base_name = raw.get("extends")
+    if base_name is None:
+        return raw
+    base_path = source.parent / _require_str(base_name, "extends", source)
+    if not base_path.is_file():
+        raise SuiteError(f"{source}: extends not found: {base_name}")
+    owned = [key for key in ("agents", "harnesses") if key in raw]
+    if owned:
+        raise SuiteError(f"{source}: {', '.join(owned)} come from {base_name}")
+    base = yaml.safe_load(base_path.read_text(encoding="utf-8"))
+    run = dict(raw.get("run") or {})
+    run["harbor_version"] = base["run"]["harbor_version"]
+    return {
+        **raw,
+        "run": run,
+        "agents": base["agents"],
+        "harnesses": base["harnesses"],
+    }
 
 
 def agent_ready(spec: AgentSpec, environ: Mapping[str, str] | None = None) -> bool:
@@ -267,6 +310,7 @@ def harbor_argv(
     agent_timeout_multiplier: float | None = None,
     harness: str | None = None,
     verifier_timeout_multiplier: float | None = None,
+    environment: str | None = None,
     harbor_bin: str = "harbor",
 ) -> list[str]:
     spec = suite.agents.get(agent)
@@ -294,7 +338,7 @@ def harbor_argv(
         harbor_bin,
         "run",
         "--dataset",
-        suite.dataset_name,
+        suite.dataset_ref,
         "--agent",
         spec.harbor,
     ]
@@ -314,6 +358,8 @@ def harbor_argv(
             str(jobs_dir),
         ]
     )
+    if environment is not None:
+        argv.extend(["--env", environment])
     if agent_setup_timeout_multiplier is not None:
         argv.extend(
             [
@@ -390,7 +436,11 @@ def _parse_suite(raw: dict, source: Path) -> Suite:
     agents_raw = raw.get("agents") or {}
     harnesses_raw = raw.get("harnesses") or {}
 
+    extended = raw.get("extends") is not None
     dataset_name = _require_str(dataset.get("name"), "dataset.name", source)
+    dataset_version = dataset.get("version")
+    if dataset_version is not None:
+        dataset_version = _require_str(dataset_version, "dataset.version", source)
     git = _require_str(dataset.get("git"), "dataset.git", source)
     git_rev = _require_str(dataset.get("git_rev"), "dataset.git_rev", source)
     if len(git_rev) != _SHA1_HEX_LEN or any(c not in "0123456789abcdef" for c in git_rev):
@@ -409,12 +459,14 @@ def _parse_suite(raw: dict, source: Path) -> Suite:
             raise SuiteError(f"{source}: splits.{name} not in catalog: {', '.join(extra)}")
         splits[name] = ids
 
-    if "cheap-12" not in splits:
-        raise SuiteError(f"{source}: splits.cheap-12 is required")
-    if len(splits["cheap-12"]) != 12:
-        raise SuiteError(f"{source}: splits.cheap-12 must contain exactly 12 ids")
-    if "oracle-canary" not in splits:
-        raise SuiteError(f"{source}: splits.oracle-canary is required")
+    # The scheduled workflows select these by name; only the base suite runs there.
+    if not extended:
+        if "cheap-12" not in splits:
+            raise SuiteError(f"{source}: splits.cheap-12 is required")
+        if len(splits["cheap-12"]) != 12:
+            raise SuiteError(f"{source}: splits.cheap-12 must contain exactly 12 ids")
+        if "oracle-canary" not in splits:
+            raise SuiteError(f"{source}: splits.oracle-canary is required")
 
     agents = {}
     for name, body in agents_raw.items():
@@ -502,15 +554,21 @@ def _parse_suite(raw: dict, source: Path) -> Suite:
         raise SuiteError(
             f"{source}: run.harbor_version must be {PINNED_HARBOR_VERSION!r}"
         )
-    catalog_minutes = _catalog_minutes(run.get("catalog_minutes"), catalog, source)
-    pack_floor_minutes = _require_int(
-        run.get("pack_floor_minutes"), "run.pack_floor_minutes", source
-    )
+    # Shard packing inputs. A suite without recorded timings shards round-robin.
+    if extended and "catalog_minutes" not in run:
+        catalog_minutes: dict[str, int] = {}
+        pack_floor_minutes = 1
+    else:
+        catalog_minutes = _catalog_minutes(run.get("catalog_minutes"), catalog, source)
+        pack_floor_minutes = _require_int(
+            run.get("pack_floor_minutes"), "run.pack_floor_minutes", source
+        )
     if pack_floor_minutes < 1:
         raise SuiteError(f"{source}: run.pack_floor_minutes must be >= 1")
 
     return Suite(
         dataset_name=dataset_name,
+        dataset_version=dataset_version,
         git=git,
         git_rev=git_rev,
         catalog=catalog,
@@ -523,6 +581,7 @@ def _parse_suite(raw: dict, source: Path) -> Suite:
         pack_floor_minutes=pack_floor_minutes,
         agents=agents,
         harnesses=harnesses,
+        env=_env_map(run.get("env"), source),
     )
 
 
@@ -543,6 +602,19 @@ def _catalog_minutes(value: object, catalog: tuple[str, ...], source: Path) -> d
             f"{source}: run.catalog_minutes missing {', '.join(missing)}"
         )
     return minutes
+
+
+def _env_map(value: object, source: Path) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise SuiteError(f"{source}: run.env must be a mapping")
+    return {
+        _require_str(key, "run.env key", source): _require_str(
+            item, f"run.env.{key}", source
+        )
+        for key, item in value.items()
+    }
 
 
 def _require_str(value: object, field: str, source: Path) -> str:
