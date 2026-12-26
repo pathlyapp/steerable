@@ -2,6 +2,14 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.41](https://github.com/pathlyapp/steerable/compare/v0.14.40...v0.14.41) - 2026-12-26
+
+### Added
+
+- **engine:** Adopt Keel 1.0.22 sidecar artifacts.
+- **cli:** Lower minimum Node floor to 22.19.0 LTS with plain TUI fallback.
+- **shell:** Add STEERABLE_SIDECAR_ENGINE python/rust toggle in SidecarSupervisor.
+
 ## [0.14.40](https://github.com/pathlyapp/steerable/compare/v0.14.39...v0.14.40) - 2026-12-25
 
 ### Added
