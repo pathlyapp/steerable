@@ -46,7 +46,7 @@ describe('node version', () => {
     expect(nodeDoctorLine('22.12.0')).toContain('✗');
   });
 
-  it('declares @opentui/core as optional while aligning engines.node to 22.19.0', () => {
+  it('keeps @opentui/core in dependencies for TypeScript declarations while aligning engines.node to 22.19.0', () => {
     const pkg = JSON.parse(readFileSync(path.join(root, 'packages/agent-cli/ts/package.json'), 'utf8')) as {
       engines: { node: string };
       dependencies?: Record<string, string>;
@@ -56,8 +56,7 @@ describe('node version', () => {
     expect(REQUIRED_NODE).toBe('22.19.0');
     expect(REQUIRED_NODE_TUI).toBe('22.19.0');
     expect(RECOMMENDED_NODE_OPENTUI).toBe('26.4.0');
-    expect(pkg.dependencies?.['@opentui/core']).toBeUndefined();
-    expect(pkg.optionalDependencies?.['@opentui/core']).toBe('0.5.12');
+    expect(pkg.dependencies?.['@opentui/core']).toBe('0.5.12');
     const opentui = JSON.parse(
       readFileSync(path.join(root, 'packages/agent-cli/ts/node_modules/@opentui/core/package.json'), 'utf8'),
     ) as { engines?: { node?: string } };

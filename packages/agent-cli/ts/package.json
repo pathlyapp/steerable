@@ -50,14 +50,12 @@
   },
   "dependencies": {
     "@earendil-works/pi-tui": "0.87.1",
+    "@opentui/core": "0.5.12",
     "@steerable/agent-client": "workspace:*",
     "@steerable/agent-protocol": "workspace:*",
     "@steerable/agent-runtime": "workspace:*",
     "@steerable/agent-shell": "workspace:*",
     "@steerable/pack-testkit": "workspace:*"
-  },
-  "optionalDependencies": {
-    "@opentui/core": "0.5.12"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

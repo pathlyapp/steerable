@@ -28,9 +28,12 @@ PACKAGES = (
 )
 
 
+RUNTIME_PREFIX = "@steerable/runtime-"
+
+
 def runtime_deps(version: str) -> dict[str, str]:
     """@returns One optional dependency per published platform, pinned exactly."""
-    return {f"@steerable/runtime-{target}": version for target in TARGETS}
+    return {f"{RUNTIME_PREFIX}{target}": version for target in TARGETS}
 
 
 def write(path: pathlib.Path, deps: dict[str, str] | None) -> None:
@@ -38,23 +41,29 @@ def write(path: pathlib.Path, deps: dict[str, str] | None) -> None:
 
     The manifest is rewritten only when its dependency map actually changes, and
     only the `optionalDependencies` member is spliced in: re-serialising the
-    whole file changes unrelated escapes (`\u2014` becomes a literal em dash)
-    and leaves a diff in a file the release did not mean to edit.
+    whole file changes unrelated escapes (`\\u2014` becomes a literal em dash)
+    and leaves a diff in a file the release did not mean to edit. Non-runtime
+    optional dependencies (if any) are preserved across prepare and restore.
     """
     text = path.read_text(encoding="utf-8")
     data = json.loads(text)
+    existing = data.get("optionalDependencies") or {}
+    preserved = {k: v for k, v in existing.items() if not k.startswith(RUNTIME_PREFIX)}
     if deps is None:
         if "optionalDependencies" not in data:
             return
-        # Drop the member by round-tripping, then restore the original escapes
-        # by re-encoding ASCII-only: this file has no non-ASCII payload, and
-        # `json.dumps` with `ensure_ascii=True` reproduces `\uXXXX` as written.
-        data.pop("optionalDependencies")
+        if preserved:
+            if existing == dict(sorted(preserved.items())):
+                return
+            data["optionalDependencies"] = dict(sorted(preserved.items()))
+        else:
+            data.pop("optionalDependencies")
         path.write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
         return
-    if data.get("optionalDependencies") == dict(sorted(deps.items())):
+    merged = dict(sorted({**preserved, **deps}.items()))
+    if data.get("optionalDependencies") == merged:
         return
-    data["optionalDependencies"] = dict(sorted(deps.items()))
+    data["optionalDependencies"] = merged
     path.write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
 
 
@@ -84,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     failures = 0
     for path in PACKAGES:
         data = json.loads(path.read_text(encoding="utf-8"))
-        actual = data.get("optionalDependencies") or {}
+        actual_all = data.get("optionalDependencies") or {}
+        actual = {k: v for k, v in actual_all.items() if k.startswith(RUNTIME_PREFIX)}
         if actual != expected:
             print(
                 f"::error::{path.relative_to(ROOT)} does not declare the platform runtimes",
