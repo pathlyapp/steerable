@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.43](https://github.com/pathlyapp/steerable/compare/v0.14.42...v0.14.43) - 2026-12-26
+
+### Fixed
+
+- **cli,release:** Keep @opentui/core in dependencies for Node 22 TypeScript builds.
+
 ## [0.14.42](https://github.com/pathlyapp/steerable/compare/v0.14.41...v0.14.42) - 2026-12-26
 
 ### Fixed
