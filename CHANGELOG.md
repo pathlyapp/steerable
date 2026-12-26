@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.42](https://github.com/pathlyapp/steerable/compare/v0.14.41...v0.14.42) - 2026-12-26
+
+### Fixed
+
+- **shell:** Resolve native sidecar binary via bundled runtime and PATH.
+
 ## [0.14.41](https://github.com/pathlyapp/steerable/compare/v0.14.40...v0.14.41) - 2026-12-26
 
 ### Added
