@@ -12,6 +12,8 @@
 export {
   DEFAULT_BOOT_TIMEOUT_MS,
   resolveDefaultBootTimeoutMs,
+  resolveRustSidecarBinary,
+  resolveSidecarEngine,
   SidecarSupervisor,
 } from './supervisor.js';
 export {
@@ -26,6 +28,7 @@ export type {
   SidecarChatStreamRequest,
   SidecarChildEvent,
   SidecarChildUsage,
+  SidecarEngineKind,
   SidecarHealthSnapshot,
   SidecarLicenseState,
   SidecarLicenseStatus,

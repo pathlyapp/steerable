@@ -29,7 +29,20 @@ export interface SidecarSandboxPosture {
     | 'helper_missing';
 }
 
+export type SidecarEngineKind = 'python' | 'rust';
+
 export interface SidecarStartOptions {
+  /**
+   * Sidecar runtime engine (`python` default, or native `rust` binary).
+   * Falls back to `STEERABLE_SIDECAR_ENGINE` when omitted.
+   */
+  engine?: SidecarEngineKind;
+  /**
+   * Explicit path to the native Rust `steerable-sidecar` binary when
+   * `engine === 'rust'`. Falls back to `STEERABLE_SIDECAR_BINARY`, bundled
+   * binaries, or sibling `keel/target/{release,debug}/steerable-sidecar`.
+   */
+  sidecarBinary?: string;
   /** Override the python binary; defaults to the bundled portable runtime. */
   pythonExecutable?: string;
   /** Override the entrypoint module; defaults to ``steerable_sidecar``. */

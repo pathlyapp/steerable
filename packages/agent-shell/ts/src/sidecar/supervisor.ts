@@ -54,6 +54,7 @@ import type {
   SidecarSessionMessages,
   SidecarSessionTree,
   SidecarChildrenList,
+  SidecarEngineKind,
   SidecarSkillModule,
   SidecarStartOptions,
   SidecarChildEvent,
@@ -614,6 +615,14 @@ export class SidecarSupervisor extends EventEmitter {
     return this.readyHealth;
   }
 
+  /** Resolved runtime engine (`python` or `rust`) for this supervisor. */
+  getEngine(): SidecarEngineKind {
+    return resolveSidecarEngine(this.options.engine, {
+      ...process.env,
+      ...this.options.env,
+    });
+  }
+
   /** Query commercial license status from the native engine (`disabled` on public builds). */
   async getLicenseStatus(): Promise<SidecarLicenseStatus> {
     return this.call<SidecarLicenseStatus>('license.status', {});
@@ -715,10 +724,18 @@ export class SidecarSupervisor extends EventEmitter {
   // ------------------------------------------------------------------
 
   private async boot(): Promise<void> {
-    const py = this.resolvePythonBinary();
+    const mergedEnv = { ...process.env, ...this.options.env };
+    const engine = resolveSidecarEngine(this.options.engine, mergedEnv);
+    const command =
+      engine === 'rust'
+        ? resolveRustSidecarBinary(this.options.sidecarBinary, mergedEnv)
+        : this.resolvePythonBinary();
     const entry = this.options.entryModule ?? 'steerable_sidecar';
-    const args = ['-m', entry, ...(this.options.args ?? [])];
-    const spawnPlan = await this.resolveSandboxedSpawn(py, args);
+    const args =
+      engine === 'rust'
+        ? [...(this.options.args ?? [])]
+        : ['-m', entry, ...(this.options.args ?? [])];
+    const spawnPlan = await this.resolveSandboxedSpawn(command, args, engine);
     // Profile generation is asynchronous. A quit can begin while it runs;
     // never spawn a new child after shutdown has claimed the supervisor.
     if (this.shuttingDown) {
@@ -726,7 +743,7 @@ export class SidecarSupervisor extends EventEmitter {
     }
     const child = spawn(spawnPlan.command, spawnPlan.args, {
       cwd: this.options.cwd,
-      env: { ...process.env, ...this.options.env, ...spawnPlan.env },
+      env: { ...mergedEnv, ...spawnPlan.env },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     }) as ChildProcessWithoutNullStreams;
@@ -760,6 +777,7 @@ export class SidecarSupervisor extends EventEmitter {
   private async resolveSandboxedSpawn(
     command: string,
     args: string[],
+    engine: SidecarEngineKind = 'python',
   ): Promise<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> {
     const plain = { command, args };
     const enabled = this.options.sandbox ?? process.env.STEERABLE_SIDECAR_SANDBOX !== '0';
@@ -795,10 +813,18 @@ export class SidecarSupervisor extends EventEmitter {
     const allowResolver = Boolean(this.options.sandboxAllowResolver) && allowedHosts.length > 0 && !webEgress;
 
     if (process.platform === 'darwin') {
-      return this.wrapSeatbelt(command, args, writableRoots, allowedHosts, webEgress, allowResolver);
+      return this.wrapSeatbelt(
+        command,
+        args,
+        writableRoots,
+        allowedHosts,
+        webEgress,
+        allowResolver,
+        engine,
+      );
     }
     if (process.platform === 'linux') {
-      return this.wrapLinux(command, args, writableRoots);
+      return this.wrapLinux(command, args, writableRoots, engine);
     }
     if (process.platform === 'win32') {
       return this.wrapWindows(command, args, writableRoots);
@@ -828,6 +854,7 @@ export class SidecarSupervisor extends EventEmitter {
     allowedHosts: string[],
     webEgress: boolean,
     allowResolver: boolean,
+    engine: SidecarEngineKind = 'python',
   ): Promise<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> {
     if (!existsSync(SEATBELT_EXECUTABLE)) {
       this.refuse(
@@ -842,9 +869,13 @@ export class SidecarSupervisor extends EventEmitter {
         ...(webEgress ? ['--allow-web-egress'] : []),
         ...(allowResolver ? ['--allow-resolver'] : []),
       ];
+      const sandboxArgs =
+        engine === 'rust'
+          ? ['sandbox', 'profile', ...flags]
+          : ['-m', 'steerable_sidecar.sandbox', 'profile', ...flags];
       const { stdout } = await execFileAsync(
         command,
-        ['-m', 'steerable_sidecar.sandbox', 'profile', ...flags],
+        sandboxArgs,
         { timeout: 10_000 },
       );
       const profile = stdout.trim();
@@ -892,6 +923,7 @@ export class SidecarSupervisor extends EventEmitter {
     command: string,
     args: string[],
     writableRoots: string[],
+    engine: SidecarEngineKind = 'python',
   ): Promise<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> {
     // 3.1c：框架的 linux-wrap 只接受 --writable-root / --no-network——
     // bwrap 的 allowed_hosts 仅是接口兼容（不强制），Landlock 根本没有
@@ -900,10 +932,12 @@ export class SidecarSupervisor extends EventEmitter {
     // 都透传环境）+ sidecar 应用层域名名单强制，网络命名空间保持共享。
     // 这里如实记录，不假装接上了实际不强制的参数。
     const egressViaProxy = this.options.env?.STEERABLE_EGRESS_CONFINED === '1';
+    const wrapPrefix =
+      engine === 'rust'
+        ? ['sandbox', 'linux-wrap']
+        : ['-m', 'steerable_sidecar.sandbox', 'linux-wrap'];
     const wrapArgs = [
-      '-m',
-      'steerable_sidecar.sandbox',
-      'linux-wrap',
+      ...wrapPrefix,
       ...writableRoots.flatMap((root) => ['--writable-root', root]),
       '--',
       command,
@@ -1402,4 +1436,90 @@ export function resolveSidecarPython(pythonExecutable?: string): string {
     if (existsSync(candidate)) return candidate;
   }
   throw new SidecarRuntimeMissingError(platform);
+}
+
+/**
+ * Resolve the active sidecar engine (`python` default, or `rust`).
+ *
+ * Explicit option wins over `STEERABLE_SIDECAR_ENGINE`. Fails loud when
+ * `STEERABLE_SIDECAR_ENGINE` is set to an unknown value.
+ */
+export function resolveSidecarEngine(
+  explicitEngine?: SidecarEngineKind,
+  env: NodeJS.ProcessEnv = process.env,
+): SidecarEngineKind {
+  if (explicitEngine === 'python' || explicitEngine === 'rust') {
+    return explicitEngine;
+  }
+  const raw = env.STEERABLE_SIDECAR_ENGINE?.trim().toLowerCase();
+  if (!raw || raw === 'python') return 'python';
+  if (raw === 'rust') return 'rust';
+  throw new SidecarBootError(
+    `unknown STEERABLE_SIDECAR_ENGINE '${env.STEERABLE_SIDECAR_ENGINE?.trim()}'; expected 'python' or 'rust'`,
+  );
+}
+
+/**
+ * Resolve the native Rust `steerable-sidecar` executable:
+ *  1. explicit `sidecarBinary` option
+ *  2. `STEERABLE_SIDECAR_BINARY` environment variable (fails loud if missing)
+ *  3. bundled `rust-runtime/<platform>/steerable-sidecar(.exe)` or `python-runtime/<platform>/`
+ *  4. sibling `keel/target/{release,debug}/steerable-sidecar(.exe)` dev checkout
+ */
+export function resolveRustSidecarBinary(
+  explicitBinary?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (explicitBinary) {
+    if (!existsSync(explicitBinary)) {
+      throw new SidecarBootError(`sidecarBinary does not exist: ${explicitBinary}`);
+    }
+    return explicitBinary;
+  }
+  const fromEnv = env.STEERABLE_SIDECAR_BINARY?.trim();
+  if (fromEnv) {
+    if (!existsSync(fromEnv)) {
+      throw new SidecarBootError(`STEERABLE_SIDECAR_BINARY does not exist: ${fromEnv}`);
+    }
+    return fromEnv;
+  }
+
+  const platformTag = bundledRuntimeTag(process.platform, process.arch);
+  const binaryName =
+    process.platform === 'win32' ? 'steerable-sidecar.exe' : 'steerable-sidecar';
+
+  if (platformTag) {
+    for (const dirName of ['rust-runtime', 'python-runtime']) {
+      const runtimeBase = join(__dirname, '..', '..', dirName, platformTag);
+      for (const candidate of [
+        join(runtimeBase, binaryName),
+        join(runtimeBase, 'bin', binaryName),
+      ]) {
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+
+  for (const up of [
+    join('..', '..', '..', '..'),
+    join('..', '..', '..', '..', '..'),
+  ]) {
+    for (const targetSubdir of [
+      join('packages', 'sidecar', 'rs', 'target'),
+      'target',
+    ]) {
+      const keelTarget = join(__dirname, up, '..', 'keel', targetSubdir);
+      for (const profile of ['release', 'debug']) {
+        const candidate = join(keelTarget, profile, binaryName);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+
+  throw new SidecarRuntimeMissingError({
+    reason: 'not_installed',
+    target: platformTag ?? `${process.platform}-${process.arch}`,
+    detail:
+      'Rust sidecar binary (steerable-sidecar) was not found; set STEERABLE_SIDECAR_BINARY or build keel/packages/sidecar/rs',
+  });
 }
