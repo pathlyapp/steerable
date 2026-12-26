@@ -87,6 +87,49 @@ describe('deterministic TUI test framework', () => {
     }
   });
 
+  it('routes Node 22.19.0 directly to runPlainTui without importing @opentui/core, and handles missing optional package', async () => {
+    let importedOpenTui = false;
+    vi.doMock('@opentui/core', () => {
+      importedOpenTui = true;
+      const missing = new Error("Cannot find package '@opentui/core' imported from /dist/tui/run.js") as Error & { code: string };
+      missing.code = 'ERR_MODULE_NOT_FOUND';
+      throw missing;
+    });
+    try {
+      const harness = new TuiHarness({
+        caseId: 'TUI-NODE22-DIRECT',
+        chats: [{ id: 'chat-1', title: 'Notes' }],
+      });
+      harnesses.push(harness);
+      const node22Terminal = new TestTerminal(100, 32);
+      const runningNode22 = runTui({
+        client: harness.client,
+        product: 'Demo',
+        nodeVersion: '22.19.0',
+        fallbackTerminal: node22Terminal,
+      });
+      await waitForTerminal(node22Terminal, (screen) => screen.includes('Demo'));
+      expect(importedOpenTui).toBe(false);
+      node22Terminal.input('\x03');
+      await expect(runningNode22).resolves.toBe(0);
+
+      // On Node 26.4.0 when optionalDependency @opentui/core was omitted at install time:
+      const missingPkgTerminal = new TestTerminal(100, 32);
+      const runningMissingPkg = runTui({
+        client: harness.client,
+        product: 'Demo',
+        nodeVersion: '26.4.0',
+        fallbackTerminal: missingPkgTerminal,
+      });
+      await waitForTerminal(missingPkgTerminal, (screen) => screen.includes('Demo'));
+      expect(importedOpenTui).toBe(true);
+      missingPkgTerminal.input('\x03');
+      await expect(runningMissingPkg).resolves.toBe(0);
+    } finally {
+      vi.doUnmock('@opentui/core');
+    }
+  });
+
   it('TUI-006 restores the terminal and rejects with the initialization error', async () => {
     const harness = new TuiHarness({
       caseId: 'TUI-006',

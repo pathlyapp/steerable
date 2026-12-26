@@ -220,7 +220,7 @@ GLM-5.3-Flash で Terminal-Bench 2.1 **79.0%**。1 コマンドで起動、ま�
 <pre><code><span class="sf-cmd">npm install -g @steerable/agent-cli</span>
 <span class="sf-cmd"><b>steerable-cli login</b></span>
 <span class="sf-cmd">steerable-cli run "summarize this repo"</span></code></pre>
-<div class="sf-out">→ 1 回のインストールでランタイム同梱。login でキー検証（Node 22.19+、TUI は 26.4 必須）</div>
+<div class="sf-out">→ 1 回のインストールでランタイム同梱。login でキー検証（TUI を含む全コマンドが Node 22.19+ 対応）</div>
 </div>
 </div>
 </div>

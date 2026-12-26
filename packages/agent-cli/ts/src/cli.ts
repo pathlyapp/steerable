@@ -14,7 +14,6 @@ import {
   type LocalClientOptions,
 } from '@steerable/agent-client';
 
-import { REQUIRED_NODE_TUI, supportsTui } from './node-version.js';
 import { supportedTargetsLine } from '@steerable/agent-runtime';
 import { doctorExitCode, logFilePath, renderDoctor, runDoctorChecks, type DoctorContext } from './doctor.js';
 import { parseApprovePolicy, resolveApprovalRequest } from './approve.js';
@@ -569,19 +568,6 @@ async function tuiCommand(
   if (parsed.values.help) {
     stdout.write(`${present(options, tuiHelp())}\n`);
     return EXIT_OK;
-  }
-  // Only the TUI needs the renderer's Node floor; everything else stays
-  // importable on the older runtime the rest of the CLI supports.
-  if (!supportsTui(process.versions.node)) {
-    stderr.write(
-      `${cliText('tui.nodeTooOld', {
-        required: REQUIRED_NODE_TUI,
-        current: process.versions.node.replace(/^v/, ''),
-      })}\n`,
-    );
-    stderr.write(`  ${cliText('tui.nodeTooOldUpgrade')}\n`);
-    stderr.write(`  ${cliText('tui.nodeTooOldWorkaround')}\n`);
-    return EXIT_CONFIG;
   }
   const approval = resolveApprovalRequest(
     typeof parsed.values.approve === 'string' ? parsed.values.approve : undefined,

@@ -6,6 +6,7 @@ import { installAgentKeybindings } from './keys.js';
 import { transcriptPage } from './scroll.js';
 import { AgentTui } from './session.js';
 import type { ApprovalSpec } from '../approve.js';
+import { supportsOpenTui } from '../node-version.js';
 
 export interface RunTuiOptions {
   client: AgentClient;
@@ -22,11 +23,19 @@ export interface RunTuiOptions {
   terminal?: Terminal;
   fallbackTerminal?: Terminal;
   openRenderer?: CliRenderer;
+  /** Overridable Node runtime version for deterministic renderer routing tests. */
+  nodeVersion?: string;
 }
 
 export async function runTui(options: RunTuiOptions): Promise<number> {
   installAgentKeybindings();
   if (options.terminal) return runPlainTui(options);
+  if (!options.openRenderer && !supportsOpenTui(options.nodeVersion ?? process.versions.node)) {
+    return runPlainTui({
+      ...options,
+      ...(options.fallbackTerminal ? { terminal: options.fallbackTerminal } : {}),
+    });
+  }
   try {
     return await runOpenTui(options);
   } catch (error) {
@@ -164,9 +173,18 @@ export function yieldsToRenderer(sequence: string): boolean {
 }
 
 function openTuiUnavailable(error: unknown): boolean {
+  const code =
+    error !== null && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
   const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : '';
   const message = `${error instanceof Error ? error.message : String(error)} ${cause}`;
+  if ((code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') && message.includes('@opentui/core')) {
+    return true;
+  }
   return message.includes('OpenTUI native FFI')
     || message.includes('--experimental-ffi')
-    || message.includes('node:ffi');
+    || message.includes('node:ffi')
+    || message.includes("Cannot find package '@opentui/core'")
+    || message.includes("Cannot find module '@opentui/core'");
 }

@@ -1,17 +1,20 @@
 /**
- * Minimum Node for the command line.
+ * Minimum Node for every command-line subcommand, including `tui`.
  *
- * Only the TUI forces the highest floor: `@opentui/core` 0.5.12 declares
- * `engines.node` `>=26.4.0`, and every other module must stay importable
- * without it. `run`, `chat`, `config`, `mcp`, `skills`, `doctor` and `login`
- * load the TUI lazily; see `REQUIRED_NODE_TUI`.
+ * `tui` runs the built-in `TuiAltScreen` terminal UI on Node 22.19+ and
+ * automatically upgrades to `@opentui/core` (`RECOMMENDED_NODE_OPENTUI`) on
+ * Node 26.4+ when available. Every non-TUI module stays free of renderer
+ * imports.
  *
  * `better-sqlite3` and `node-pty` ship prebuilt binaries for this line.
  */
 export const REQUIRED_NODE = '22.19.0';
 
-/** Minimum Node for `tui`, set by `@opentui/core`. */
-export const REQUIRED_NODE_TUI = '26.4.0';
+/** Minimum Node for the optional `@opentui/core` native FFI renderer. */
+export const RECOMMENDED_NODE_OPENTUI = '26.4.0';
+
+/** Minimum Node for `tui` (unified with {@link REQUIRED_NODE}). */
+export const REQUIRED_NODE_TUI = REQUIRED_NODE;
 
 export interface NodeVersionWriter {
   write(chunk: string): unknown;
@@ -47,15 +50,22 @@ export function ensureSupportedNode(
  * @returns Whether the terminal interface can run on it.
  */
 export function supportsTui(current: string): boolean {
-  return satisfies(current, REQUIRED_NODE_TUI);
+  return satisfies(current, REQUIRED_NODE);
+}
+
+/**
+ * @param current Installed version.
+ * @returns Whether the optional `@opentui/core` native FFI renderer can load on it.
+ */
+export function supportsOpenTui(current: string): boolean {
+  return satisfies(current, RECOMMENDED_NODE_OPENTUI);
 }
 
 /** @param current Installed version. @returns One doctor row, including whether it meets {@link REQUIRED_NODE}. */
 export function nodeDoctorLine(current: string): string {
   const shown = current.replace(/^v/, '');
   const mark = satisfies(current, REQUIRED_NODE) ? '✓' : '✗';
-  const tui = supportsTui(current) ? '' : `；tui 需要 ≥ ${REQUIRED_NODE_TUI}`;
-  return `Node.js: ${shown}（需要 ≥ ${REQUIRED_NODE}${tui}） ${mark}\n`;
+  return `Node.js: ${shown}（需要 ≥ ${REQUIRED_NODE}） ${mark}\n`;
 }
 
 function readVersion(value: string): [number, number, number] | null {

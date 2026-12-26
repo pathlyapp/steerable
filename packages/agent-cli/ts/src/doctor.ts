@@ -20,7 +20,7 @@ import { detectLanguageServers } from '@steerable/agent-shell/lsp';
 
 import { cliText } from './copy.js';
 import { EXIT_CONFIG, EXIT_OK } from './exit-codes.js';
-import { REQUIRED_NODE, REQUIRED_NODE_TUI, satisfies } from './node-version.js';
+import { REQUIRED_NODE, satisfies } from './node-version.js';
 
 /** One check's outcome. */
 export type DoctorStatus = 'ok' | 'warn' | 'fail' | 'skip';
@@ -113,10 +113,7 @@ export function renderDoctor(checks: readonly DoctorCheck[], context: { logPath:
 
 function nodeCheck(version: string): DoctorCheck {
   const runs = satisfies(version, REQUIRED_NODE);
-  const tui = satisfies(version, REQUIRED_NODE_TUI);
-  const detail = tui
-    ? `${version}（需要 ≥ ${REQUIRED_NODE}）`
-    : `${version}（需要 ≥ ${REQUIRED_NODE}；tui 需要 ≥ ${REQUIRED_NODE_TUI}）`;
+  const detail = `${version}（需要 ≥ ${REQUIRED_NODE}）`;
   if (!runs) {
     return {
       id: 'node',

@@ -14,8 +14,9 @@
 | uv        | latest  | Fast Python dependency manager (replaces pip/virtualenv flow)    |
 
 Installing the command line as a user does not need this repository's Node
-floor: `@steerable/agent-cli` runs on Node 22.19 or newer, and only
-`steerable-cli tui` needs 26.4 for the renderer.
+floor: every `@steerable/agent-cli` subcommand — including `steerable-cli tui` —
+runs on Node 22.19 or newer (Node 26.4+ enables the optional OpenTUI native
+renderer).
 
 ## 1 · Install the packages
 

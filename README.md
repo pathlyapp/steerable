@@ -19,7 +19,7 @@ Plus the plumbing you'd otherwise rewrite: typed wire protocol · pluggable LLM 
 [![PyPI: sidecar](https://img.shields.io/pypi/v/steerable-sidecar?label=steerable-sidecar&color=3776ab)](https://pypi.org/project/steerable-sidecar/)
 
 [![Python](https://img.shields.io/badge/python-%E2%89%A53.10-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Node](https://img.shields.io/badge/node-%E2%89%A526.4.0-green?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node](https://img.shields.io/badge/node-%E2%89%A522.19.0-green?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Sigstore](https://img.shields.io/badge/npm%20provenance-sigstore-orange)](https://docs.npmjs.com/generating-provenance-statements)
 
 [Docs](https://steerableframework.com/) · [Storybook](https://steerableframework.com/storybook/) · [Live demo](https://steerableframework.com/demo/) · [Examples](./examples) · [Releases](https://github.com/pathlyapp/steerable/releases) · [Discussions](https://github.com/pathlyapp/steerable/discussions)
@@ -178,7 +178,7 @@ export DEEPSEEK_API_KEY=sk-...
 steerable-cli run "summarize this repo"
 ```
 
-`steerable-cli doctor` lists every runtime and configuration check with the command that fixes a failure; `steerable-cli tui` opens the terminal interface (it needs Node 26.4.0 because of the renderer, while the other commands run on Node 22.19.0 and newer).
+`steerable-cli doctor` lists every runtime and configuration check with the command that fixes a failure; `steerable-cli tui` opens the terminal interface (every subcommand, including `tui`, runs on Node 22.19.0 and newer; Node 26.4+ automatically enables the optional OpenTUI native renderer).
 <!-- /quickstart:cli -->
 
 A product ships the desktop window through `@steerable/agent-shell-tauri` and its own thin `src-tauri` crate; the framework repo itself boots the same shell in the browser.

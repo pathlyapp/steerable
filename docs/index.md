@@ -250,7 +250,7 @@ hide:
 <pre><code><span class="sf-cmd">npm install -g @steerable/agent-cli</span>
 <span class="sf-cmd"><b>steerable-cli login</b></span>
 <span class="sf-cmd">steerable-cli run "summarize this repo"</span></code></pre>
-<div class="sf-out">→ one install brings the runtime; login verifies the key; Node 22.19 or newer (the terminal session needs 26.4)</div>
+<div class="sf-out">→ one install brings the runtime; login verifies the key; runs on Node 22.19 or newer (including tui)</div>
 </div>
 </div>
 </div>

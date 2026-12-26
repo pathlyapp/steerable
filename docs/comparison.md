@@ -206,8 +206,8 @@ default.
   platform package. The published `runtime-win32-x64` tarball was checked
   directly and contains `bin/win-spawn-helper.exe`.
 
-  What remains behind: the CLI needs Node 22.19 (Pi 22.19, Claude Code 22) and
-  `tui` still needs 26.4 for its renderer. pnpm needs `better-sqlite3` and
+  What remains behind: the CLI (including `tui`) needs Node 22.19 (Pi 22.19,
+  Claude Code 22; Node 26.4+ enables the optional OpenTUI native renderer). pnpm needs `better-sqlite3` and
   `node-pty` in `onlyBuiltDependencies`, or the CLI imports and then throws —
   npm runs those scripts and only warns. Every platform target now ships its
   full runtime: `rust-v1.0.8` added the Windows spawn helper (Windows cannot

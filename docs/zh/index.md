@@ -232,7 +232,7 @@ GLM-5.3-Flash 在 Terminal-Bench 2.1 达到 **79.0%**。一条命令拉起完整
 <pre><code><span class="sf-cmd">npm install -g @steerable/agent-cli</span>
 <span class="sf-cmd"><b>steerable-cli login</b></span>
 <span class="sf-cmd">steerable-cli run "summarize this repo"</span></code></pre>
-<div class="sf-out">→ 一次安装自带运行时；login 自动校验密钥；需 Node 22.19+（终端交互界面需 26.4）</div>
+<div class="sf-out">→ 一次安装自带运行时；login 自动校验密钥；全子命令（含 tui）支持 Node 22.19+</div>
 </div>
 </div>
 </div>

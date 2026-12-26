@@ -82,9 +82,11 @@ runtime file against its published digest.
 
 ## Node versions
 
-`run`, `login`, `chat`, `config`, `mcp`, `skills` and `doctor` need Node 22.19
-or newer. `tui` needs Node 26.4 because `@opentui/core` does; it checks the
-version itself and explains the alternative instead of failing to import.
+Every command — including `tui`, `run`, `login`, `chat`, `config`, `mcp`,
+`skills` and `doctor` — runs on Node 22.19 or newer. On Node 26.4+ with
+`@opentui/core` installed, `tui` uses the native FFI cell renderer; on Node 22
+LTS (or when the optional renderer package is omitted), `tui` runs directly on
+the built-in alternate-screen terminal UI without experimental runtime warnings.
 
 ## Tests
 
