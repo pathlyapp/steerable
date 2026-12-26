@@ -1464,7 +1464,7 @@ export function resolveSidecarEngine(
  *  1. explicit `sidecarBinary` option
  *  2. `STEERABLE_SIDECAR_BINARY` environment variable (fails loud if missing)
  *  3. bundled `rust-runtime/<platform>/steerable-sidecar(.exe)` or `python-runtime/<platform>/`
- *  4. sibling `keel/target/{release,debug}/steerable-sidecar(.exe)` dev checkout
+ *  4. `steerable-sidecar(.exe)` on `PATH`
  */
 export function resolveRustSidecarBinary(
   explicitBinary?: string,
@@ -1500,26 +1500,18 @@ export function resolveRustSidecarBinary(
     }
   }
 
-  for (const up of [
-    join('..', '..', '..', '..'),
-    join('..', '..', '..', '..', '..'),
-  ]) {
-    for (const targetSubdir of [
-      join('packages', 'sidecar', 'rs', 'target'),
-      'target',
-    ]) {
-      const keelTarget = join(__dirname, up, '..', 'keel', targetSubdir);
-      for (const profile of ['release', 'debug']) {
-        const candidate = join(keelTarget, profile, binaryName);
-        if (existsSync(candidate)) return candidate;
-      }
-    }
+  const rawPath = env.PATH ?? '';
+  for (const dir of rawPath.split(process.platform === 'win32' ? ';' : ':')) {
+    const trimmed = dir.trim();
+    if (!trimmed) continue;
+    const candidate = join(trimmed, binaryName);
+    if (existsSync(candidate)) return candidate;
   }
 
   throw new SidecarRuntimeMissingError({
     reason: 'not_installed',
     target: platformTag ?? `${process.platform}-${process.arch}`,
     detail:
-      'Rust sidecar binary (steerable-sidecar) was not found; set STEERABLE_SIDECAR_BINARY or build keel/packages/sidecar/rs',
+      'Rust sidecar binary (steerable-sidecar) was not found; set STEERABLE_SIDECAR_BINARY or install the bundled native sidecar runtime',
   });
 }
