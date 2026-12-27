@@ -288,6 +288,7 @@ class OpenAICompatProvider:
                     await response.aread()
                     raise self._http_error(exc, body_text=response.text) from exc
                 assembler = _OpenAIToolCallAssembler()
+                reasoning_assembler = _OpenAIReasoningDetailsAssembler()
                 async for line in response.aiter_lines():
                     if not line:
                         continue
@@ -296,6 +297,9 @@ class OpenAICompatProvider:
                     if line.startswith("data:"):
                         line = line[5:].strip()
                     if line == "[DONE]":
+                        merged_details = reasoning_assembler.flush()
+                        if merged_details:
+                            yield LLMStreamChunk(reasoning_details=merged_details)
                         for call in assembler.flush():
                             yield LLMStreamChunk(tool_call_delta=call)
                         return
@@ -304,15 +308,15 @@ class OpenAICompatProvider:
                     except json.JSONDecodeError:
                         continue
                     assembler.observe(chunk)
+                    reasoning_assembler.observe(chunk)
                     parsed = _parse_stream_chunk(chunk, compat=self.compat)
                     if parsed is None:
                         continue
-                    # Fragments are assembled below; do not dispatch per chunk.
-                    if parsed.tool_call_delta is not None:
+                    # Fragments are assembled above; do not dispatch per chunk.
+                    if parsed.tool_call_delta is not None or parsed.reasoning_details is not None:
                         parsed = LLMStreamChunk(
                             content_delta=parsed.content_delta,
                             reasoning_delta=parsed.reasoning_delta,
-                            reasoning_details=parsed.reasoning_details,
                             finish_reason=parsed.finish_reason,
                             usage=parsed.usage,
                             raw=parsed.raw,
@@ -320,11 +324,13 @@ class OpenAICompatProvider:
                     if (
                         parsed.content_delta
                         or parsed.reasoning_delta
-                        or parsed.reasoning_details
                         or parsed.finish_reason
                         or parsed.usage is not None
                     ):
                         yield parsed
+                merged_details = reasoning_assembler.flush()
+                if merged_details:
+                    yield LLMStreamChunk(reasoning_details=merged_details)
                 for call in assembler.flush():
                     yield LLMStreamChunk(tool_call_delta=call)
         except httpx.TransportError as exc:
@@ -556,6 +562,71 @@ class _OpenAIToolCallAssembler:
         return calls
 
 
+class _OpenAIReasoningDetailsAssembler:
+    """Merge streamed OpenRouter ``reasoning_details`` deltas into logical entries.
+
+    OpenRouter streams ``reasoning.text`` and ``reasoning.summary`` token-by-token
+    as one-element ``reasoning_details`` arrays per SSE chunk. Extending them
+    unmerged into the assistant message causes OpenRouter to join every token
+    entry with ``\\n`` on replay (degenerating GLM into newline loops) and
+    inflates serialized wire bytes / token estimates ~18x.
+    """
+
+    def __init__(self) -> None:
+        self._entries: list[Any] = []
+
+    def observe(self, chunk: dict[str, Any]) -> None:
+        choices = chunk.get("choices") or []
+        if not choices:
+            return
+        first_choice = choices[0] if isinstance(choices[0], dict) else {}
+        delta = first_choice.get("delta") or {}
+        items = delta.get("reasoning_details")
+        if not isinstance(items, list):
+            return
+        for item in items:
+            self._append(item)
+
+    def _append(self, item: Any) -> None:
+        if not isinstance(item, dict):
+            self._entries.append(item)
+            return
+        item_type = item.get("type")
+        if self._entries and isinstance(self._entries[-1], dict):
+            last = self._entries[-1]
+            last_idx = last.get("index")
+            cur_idx = item.get("index")
+            same_index = last_idx is None or cur_idx is None or last_idx == cur_idx
+            if same_index and item_type == "reasoning.text" and last.get("type") == "reasoning.text":
+                last["text"] = f"{last.get('text') or ''}{item.get('text') or ''}"
+                if item.get("signature") and not last.get("signature"):
+                    last["signature"] = item["signature"]
+                self._fill_common(last, item)
+                return
+            if same_index and item_type == "reasoning.summary" and last.get("type") == "reasoning.summary":
+                last["summary"] = f"{last.get('summary') or ''}{item.get('summary') or ''}"
+                self._fill_common(last, item)
+                return
+        entry = dict(item)
+        if item_type == "reasoning.text" and entry.get("text") is None and entry.get("signature"):
+            entry["text"] = ""
+        self._entries.append(entry)
+
+    @staticmethod
+    def _fill_common(target: dict[str, Any], source: dict[str, Any]) -> None:
+        if target.get("id") is None and source.get("id") is not None:
+            target["id"] = source["id"]
+        if not target.get("format") and source.get("format"):
+            target["format"] = source["format"]
+        if target.get("index") is None and source.get("index") is not None:
+            target["index"] = source["index"]
+
+    def flush(self) -> list[Any]:
+        out = list(self._entries)
+        self._entries.clear()
+        return out
+
+
 
 
 # Harmony-format special tokens (gpt-oss family) leak into the tool name
@@ -721,7 +792,8 @@ def _parse_stream_chunk(
     choice = choices[0]
     delta = choice.get("delta") or {}
     finish_reason = choice.get("finish_reason")
-    content = delta.get("content")
+    raw_content = delta.get("content")
+    content = raw_content if raw_content else None
     reasoning = _reasoning_text(delta, flags.reasoning_delta_fields)
     tool_call_delta: ToolCall | None = None
     raw_tool_calls = delta.get("tool_calls")

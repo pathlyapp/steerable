@@ -36,9 +36,11 @@ _MAX_OUTPUT = 100_000
 # Catalog-89 bn-fit-modify: a no_artifact retry overwrote a 10k-row sample
 # with two write_file rows. Refuse shrinking an already-large file that far.
 _MIN_KEEP_BYTES = 8192
-# TB compiles, QEMU, and training exceed the old 5 min cap; Claude Code
-# does not kill a single bash at 300s. Harbor's long-task kill is ~180 min.
-_BASH_TIMEOUT_SEC = 3600
+# Default bash timeout is 300s so deadlocked/hung commands fail fast instead
+# of burning an hour; long compiles, QEMU boots, and training can pass
+# `timeout` up to _BASH_MAX_TIMEOUT_SEC (3600s).
+_BASH_TIMEOUT_SEC = 300
+_BASH_MAX_TIMEOUT_SEC = 3600
 # Native pixels for PNG/JPEG ``read_file``. Off by default; flaky arm B
 # sets ``STEERABLE_READ_IMAGES=1``. ``capture_display`` always attaches
 # (same size cap). ASCII preview stays either way. BMP stays ASCII:
@@ -59,13 +61,24 @@ _BASH_SCHEMA = {
         "command": {
             "type": "string",
             "description": (
-                "Shell command to run in the workspace. Timeout is 3600s; do "
-                "not poll with `sleep 290`. Do not wrap compile, VM, or train "
-                "in `timeout N` with N under 300 — bash already caps at 3600s. "
-                "Do not wait with `while pgrep -f ...` (pgrep matches the "
-                "wait loop). Do not `tail -f` a log until a string appears. "
-                "Background long jobs and `wait $!`, or poll a "
-                "pidfile."
+                "Shell command to run in the workspace. Default timeout is "
+                "300s; pass `timeout` (up to 3600s) for long compiles, VM "
+                "boots, or training. Do not poll with `sleep 290`. Do not "
+                "wrap compile, VM, or train in `timeout N` with N under 300 "
+                "— pass `timeout` up to 3600s instead. Do not wait with "
+                "`while pgrep -f ...` (pgrep matches the wait loop). Do not "
+                "`tail -f` a log until a string appears. Background long "
+                "jobs and `wait $!`, or poll a pidfile."
+            ),
+        },
+        "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": _BASH_MAX_TIMEOUT_SEC,
+            "description": (
+                "Optional timeout in seconds (default 300, max 3600). "
+                "Pass a larger value (e.g. 1800 or 3600) for long compiles, "
+                "QEMU boots, or training runs."
             ),
         },
     },
@@ -525,9 +538,22 @@ def workspace_tools_for_cwd(
             return expected_version
         return read_state.get(str(target))
 
+    def _coerce_chunk(chunk: str | bytes | None) -> str:
+        if chunk is None:
+            return ""
+        if isinstance(chunk, bytes):
+            return chunk.decode("utf-8", errors="replace")
+        return chunk
+
     def _run_bash(
-        command: str, cwd: Path, live_pids: list[int] | None = None
+        command: str,
+        cwd: Path,
+        live_pids: list[int] | None = None,
+        timeout_sec: float | None = None,
     ) -> ToolResult:
+        effective_timeout = (
+            _BASH_TIMEOUT_SEC if timeout_sec is None else timeout_sec
+        )
         # Shells reset SIGHUP on exec; trap so background qemu-system
         # survives this tool returning (session-leader HUP).
         proc = subprocess.Popen(
@@ -544,16 +570,33 @@ def workspace_tools_for_cwd(
         if live_pids is not None:
             live_pids.append(proc.pid)
         try:
-            stdout, stderr = proc.communicate(timeout=_BASH_TIMEOUT_SEC)
-        except subprocess.TimeoutExpired:
+            stdout, stderr = proc.communicate(timeout=effective_timeout)
+        except subprocess.TimeoutExpired as exc:
+            partial_out = _coerce_chunk(exc.output)
+            partial_err = _coerce_chunk(exc.stderr)
             _kill_process_group(proc.pid)
             try:
-                proc.communicate(timeout=5)
+                more_out, more_err = proc.communicate(timeout=5)
+                partial_out += _coerce_chunk(more_out)
+                partial_err += _coerce_chunk(more_err)
             except (subprocess.TimeoutExpired, OSError):
                 pass
+            hint = (
+                f" (pass `timeout` up to {_BASH_MAX_TIMEOUT_SEC} if this "
+                "command legitimately needs longer)"
+                if effective_timeout < _BASH_MAX_TIMEOUT_SEC
+                else ""
+            )
             return ToolResult(
                 success=False,
-                error=f"bash timed out after {_BASH_TIMEOUT_SEC}s",
+                data={
+                    "exitCode": -1,
+                    "stdout": _clip(partial_out),
+                    "stderr": _clip(partial_err),
+                    "timedOut": True,
+                    "timeoutSec": effective_timeout,
+                },
+                error=f"bash timed out after {effective_timeout:g}s{hint}",
                 needsFollowup=True,
             )
         return ToolResult(
@@ -567,22 +610,29 @@ def workspace_tools_for_cwd(
             needsFollowup=proc.returncode != 0,
         )
 
-    async def _run_local(command: str, cwd: Path) -> ToolResult:
+    async def _run_local(
+        command: str, cwd: Path, timeout_sec: float | None = None
+    ) -> ToolResult:
         # Off the event loop so CoreLoop parallel_tools can overlap bash.
         # Cancelling this await (tool timeout / hard timeout) must kill the
-        # session; otherwise communicate(timeout=3600) pins the default
-        # executor and Harbor never sees EOF.
+        # session; otherwise communicate(...) pins the default executor and
+        # Harbor never sees EOF.
         live_pids: list[int] = []
         try:
-            return await asyncio.to_thread(_run_bash, command, cwd, live_pids)
+            return await asyncio.to_thread(
+                _run_bash, command, cwd, live_pids, timeout_sec
+            )
         except asyncio.CancelledError:
             if live_pids:
                 _kill_process_group(live_pids[0])
             raise
 
-    run = run_command or _run_local
-
-    async def bash(command: str = "", cmd: str = "", script: str = "") -> ToolResult:
+    async def bash(
+        command: str = "",
+        cmd: str = "",
+        script: str = "",
+        timeout: int | float | None = None,
+    ) -> ToolResult:
         command = command or cmd or script
         if not command or not command.strip():
             return ToolResult(success=False, error="command is empty", needsFollowup=True)
@@ -602,7 +652,18 @@ def workspace_tools_for_cwd(
             return ToolResult(
                 success=False, error=_FOLLOW_LOG_ERROR, needsFollowup=True
             )
-        return await run(command, root)
+        timeout_sec: float | None = None
+        if timeout is not None:
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+                return ToolResult(
+                    success=False,
+                    error=f"timeout must be a positive number of seconds (max {_BASH_MAX_TIMEOUT_SEC})",
+                    needsFollowup=True,
+                )
+            timeout_sec = min(float(timeout), float(_BASH_MAX_TIMEOUT_SEC))
+        if run_command is not None:
+            return await run_command(command, root)
+        return await _run_local(command, root, timeout_sec)
 
     async def read_file(path: str) -> ToolResult:
         try:

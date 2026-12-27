@@ -675,9 +675,11 @@ async def _run(
                     summary_tool_errors += 1
                     summary_pending_recovery += 1
             elif event.kind == "content_delta":
-                thinking = False
-                sys.stdout.write(str(event.data.get("delta", "")))
-                sys.stdout.flush()
+                delta = str(event.data.get("delta", ""))
+                if delta:
+                    thinking = False
+                    sys.stdout.write(delta)
+                    sys.stdout.flush()
             elif event.kind == "reasoning_delta":
                 if not thinking:
                     sys.stdout.write("[thinking]\n")

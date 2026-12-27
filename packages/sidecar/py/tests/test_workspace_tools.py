@@ -515,6 +515,38 @@ async def test_bash_timeout_kills_pipeline(
 
 
 @pytest.mark.asyncio
+async def test_bash_explicit_timeout_and_partial_output(tmp_path: Path) -> None:
+    router = workspace_tools_for_cwd(tmp_path)
+    started = time.monotonic()
+    timed = await _call(
+        router,
+        "bash",
+        {
+            "command": "printf 'progress-line\\n'; printf 'warn-line\\n' >&2; sleep 30",
+            "timeout": 1,
+        },
+    )
+    elapsed = time.monotonic() - started
+    assert timed.success is False
+    assert "timed out after 1s" in (timed.error or "")
+    assert "3600" in (timed.error or "")
+    assert isinstance(timed.data, dict)
+    assert timed.data["timedOut"] is True
+    assert timed.data["timeoutSec"] == 1.0
+    assert "progress-line" in timed.data["stdout"]
+    assert "warn-line" in timed.data["stderr"]
+    assert elapsed < 10
+
+
+@pytest.mark.asyncio
+async def test_bash_rejects_invalid_timeout(tmp_path: Path) -> None:
+    router = workspace_tools_for_cwd(tmp_path)
+    bad = await _call(router, "bash", {"command": "echo hi", "timeout": 0})
+    assert bad.success is False
+    assert "timeout" in (bad.error or "")
+
+
+@pytest.mark.asyncio
 async def test_bash_cancel_kills_pipeline(tmp_path: Path) -> None:
     router = workspace_tools_for_cwd(tmp_path)
     started = time.monotonic()

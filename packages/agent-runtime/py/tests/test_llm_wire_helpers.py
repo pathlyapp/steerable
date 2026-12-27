@@ -12,6 +12,7 @@ from steerable_agent_runtime.llm.anthropic_native import (
     _split_system_and_messages,
 )
 from steerable_agent_runtime.llm.openai_compat import (
+    _OpenAIReasoningDetailsAssembler,
     _OpenAIToolCallAssembler,
     _decode_tool_calls,
     _encode_message,
@@ -886,3 +887,114 @@ def test_openai_tool_to_anthropic_translates_function_form() -> None:
     assert converted["name"] == "create_event"
     assert converted["description"] == "make event"
     assert converted["input_schema"]["type"] == "object"
+
+
+def test_openai_reasoning_details_assembler_merges_streamed_text_and_summary() -> None:
+    asm = _OpenAIReasoningDetailsAssembler()
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {"type": "reasoning.text", "text": "Let", "index": 0, "format": "unknown"}
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {"type": "reasoning.text", "text": " me", "index": 0}
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {"type": "reasoning.text", "text": " check.", "index": 0, "signature": "sig-1"}
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {"type": "reasoning.summary", "summary": "Part 1", "index": 1}
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {"type": "reasoning.summary", "summary": " + Part 2", "index": 1}
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    asm.observe(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {"type": "reasoning.encrypted", "data": "abc", "index": 2}
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    merged = asm.flush()
+    assert merged == [
+        {
+            "type": "reasoning.text",
+            "text": "Let me check.",
+            "index": 0,
+            "format": "unknown",
+            "signature": "sig-1",
+        },
+        {
+            "type": "reasoning.summary",
+            "summary": "Part 1 + Part 2",
+            "index": 1,
+        },
+        {
+            "type": "reasoning.encrypted",
+            "data": "abc",
+            "index": 2,
+        },
+    ]
+    assert asm.flush() == []
+
+
+def test_openai_parse_stream_chunk_treats_empty_content_as_none() -> None:
+    parsed = _parse_stream_chunk(
+        {"choices": [{"delta": {"content": "", "reasoning": "step 1"}}]}
+    )
+    assert parsed.content_delta is None
+    assert parsed.reasoning_delta == "step 1"
