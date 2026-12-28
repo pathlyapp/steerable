@@ -8,6 +8,7 @@ pytest `FileNotFoundError` on the named output (`eval.scm`, `program.py`,
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -158,6 +159,31 @@ _UNVERIFIED_RETRY = (
     "passes, say so and stop."
 )
 _MAX_UNVERIFIED_RETRIES = 1
+_MAX_DANGLING_INTENT_RETRIES = 2
+_MAX_DANGLING_INTENT_CHARS = 600
+_DANGLING_INTENT_RETRY = (
+    "You stated you are about to take the next action without issuing a tool "
+    "call. Execute that step right now using bash, write_file, or edit_file — "
+    "do not narrate intent without acting."
+)
+_DANGLING_INTENT_RE = re.compile(
+    r"(?:"
+    r"\blet\s+me\s+(?:now\s+)?(?:build|write|create|implement|edit|fix|run|test|start|generate|compile|update|patch|draft)\b[^.\n]{0,120}"
+    r"|\b(?:i['’]ll|i\s+will)\s+(?:now\s+)?(?:build|write|create|implement|edit|fix|run|test|start|generate|compile|update|patch)\b[^.\n]{0,120}\b(?:now|first|next)\b[^.\n]{0,60}"
+    r"|\bnow\s+(?:let\s+me|i['’]ll|i\s+will)\s+(?:build|write|create|implement|edit|fix|run|test|start|generate|compile|update|patch)\b[^.\n]{0,120}"
+    r")[.!…:]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_dangling_intent(text: str) -> bool:
+    """Return True when a short no-tool reply ends with an unexecuted promise to act now."""
+    stripped = (text or "").strip()
+    if not stripped or len(stripped) > _MAX_DANGLING_INTENT_CHARS:
+        return False
+    return bool(_DANGLING_INTENT_RE.search(stripped))
+
+
 _MAX_CLEAN_ENTRY_RETRIES = 2
 _MAX_MISSING_NAMED_RETRIES = 32
 _MAX_NAMED_EXPLORE_NUDGES = 16
@@ -225,6 +251,7 @@ class DeliveryHooks(NoopHooks):
         self.empty_round_retries = 0
         self._total_empty_round_retries = 0
         self.length_truncated_recoveries = 0
+        self._dangling_intent_retries = 0
         self._round_reasoning_tail = ""
         self._size_retries = 0
         self._bytes_retries = 0
@@ -1005,6 +1032,19 @@ class DeliveryHooks(NoopHooks):
                 kind="retry",
                 message=message,
                 reason="empty_round",
+            )
+        if (
+            not empty
+            and not draft.had_tool_calls
+            and self._dangling_intent_retries < _MAX_DANGLING_INTENT_RETRIES
+            and _looks_like_dangling_intent(draft.content or "")
+        ):
+            self._dangling_intent_retries += 1
+            self._force_tool = True
+            return CompletionAction(
+                kind="retry",
+                message=_DANGLING_INTENT_RETRY,
+                reason="dangling_intent",
             )
         unverified = self._unverified_retry()
         if unverified is not None:

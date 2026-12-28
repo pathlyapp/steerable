@@ -841,6 +841,48 @@ async def test_empty_round_resets_consecutive_counter_after_tool_result() -> Non
 
 
 @pytest.mark.asyncio
+async def test_dangling_intent_narration_triggers_force_tool_retry_and_respects_cap() -> None:
+    hooks = DeliveryHooks(min_tools_for_completion_retry=99)
+    ctx = LoopContext()
+    # Exact retro-console-soc round 19 premature narration without tool calls
+    dangling = _draft(
+        tools=22,
+        content=(
+            "/app/src is empty and the reference stub doesn't compile. "
+            "The deliverable is the Verilog — let me build it now, "
+            "starting with the 6502 CPU core."
+        ),
+        had_tool_calls=False,
+    )
+
+    first = await hooks.before_completion(dangling, ctx)
+    assert first.kind == "retry"
+    assert first.reason == "dangling_intent"
+    assert hooks._force_tool is True
+
+    second = await hooks.before_completion(dangling, ctx)
+    assert second.kind == "retry"
+    assert second.reason == "dangling_intent"
+
+    # Third time hits cap -> accepts cleanly instead of looping forever
+    third = await hooks.before_completion(dangling, ctx)
+    assert third.kind == "accept"
+
+
+@pytest.mark.asyncio
+async def test_dangling_intent_ignores_normal_completion_summary() -> None:
+    hooks = DeliveryHooks(min_tools_for_completion_retry=99)
+    ctx = LoopContext()
+    done = _draft(
+        tools=22,
+        content="Built the 6502 CPU core and PPU in /app/src and verified all synthesis tests pass.",
+        had_tool_calls=False,
+    )
+    action = await hooks.before_completion(done, ctx)
+    assert action.kind == "accept"
+
+
+@pytest.mark.asyncio
 async def test_empty_round_forces_tool_choice_on_next_step() -> None:
     hooks = DeliveryHooks()
     ctx = LoopContext()
