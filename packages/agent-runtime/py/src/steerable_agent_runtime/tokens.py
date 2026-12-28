@@ -37,6 +37,55 @@ _MESSAGE_OVERHEAD = 8
 #: set; used when dimensions cannot be inspected). Shared by the recording
 #: layer's per-item cap heuristic.
 IMAGE_PART_TOKEN_ESTIMATE = 1024
+#: Cold-start per-image estimate for online per-`model@host` learning (Phase 32 R2).
+DEFAULT_LEARNED_IMAGE_TOKENS = 1500.0
+_LEARNED_IMAGE_TOKENS: dict[str, float] = {}
+_LEARNED_IMAGE_EMA_ALPHA = 0.3
+_LEARNED_IMAGE_MIN_TOKENS = 256.0
+_LEARNED_IMAGE_MAX_TOKENS = 8192.0
+
+
+def _image_learn_key(model: str, host: str | None = None) -> str:
+    return f"{model.strip().lower()}@{(host or 'default').strip().lower()}"
+
+
+def record_observed_image_tokens(
+    model: str,
+    host: str | None,
+    *,
+    prompt_tokens: int,
+    non_image_tokens: int,
+    image_count: int,
+) -> float | None:
+    """Update online per-``model@host`` per-image token cost from provider usage residual."""
+    if not model or image_count <= 0 or prompt_tokens <= 0:
+        return None
+    residual = (prompt_tokens - max(non_image_tokens, 0)) / image_count
+    clamped = max(_LEARNED_IMAGE_MIN_TOKENS, min(_LEARNED_IMAGE_MAX_TOKENS, float(residual)))
+    key = _image_learn_key(model, host)
+    prev = _LEARNED_IMAGE_TOKENS.get(key)
+    updated = (
+        clamped
+        if prev is None
+        else prev * (1.0 - _LEARNED_IMAGE_EMA_ALPHA) + clamped * _LEARNED_IMAGE_EMA_ALPHA
+    )
+    _LEARNED_IMAGE_TOKENS[key] = updated
+    return updated
+
+
+def learned_image_tokens_for(
+    model: str | None, host: str | None = None
+) -> int | None:
+    """Return learned per-image token cost for ``model@host``, or ``None`` if unseen."""
+    if not model:
+        return None
+    val = _LEARNED_IMAGE_TOKENS.get(_image_learn_key(model, host))
+    return math.ceil(val) if val is not None else None
+
+
+def reset_learned_image_tokens() -> None:
+    """Clear learned per-image token cache (for tests)."""
+    _LEARNED_IMAGE_TOKENS.clear()
 #: Default wire-request byte budget (4 MiB) so reverse proxies (OpenResty /
 #: Nginx / Envoy) do not reject multimodal or tool-heavy requests with 413
 #: before model token thresholds trip.
@@ -242,19 +291,27 @@ def factor_for_model(model: str | None) -> float:
     return factor
 
 
-def estimate_tokens(messages: Sequence[LLMMessage], model: str | None = None) -> int:
+def estimate_tokens(
+    messages: Sequence[LLMMessage],
+    model: str | None = None,
+    *,
+    host: str | None = None,
+) -> int:
     """Estimate total tokens for a transcript, calibrated for ``model``.
 
     Tool-call arguments are serialized compactly (no spaces, no ASCII
-    escaping) to match what actually goes over the wire.
+    escaping) to match what actually goes over the wire. Accounts for
+    provider-reported ``reasoning_tokens`` (Phase 32 R2) and per-``model@host``
+    online learned image token costs when available.
     """
+    learned_img = learned_image_tokens_for(model, host)
     total = 0
     for m in messages:
         total += _MESSAGE_OVERHEAD
         total += estimate_text_tokens(m.content_text)
         for part in m.content:
             if isinstance(part, ImagePart):
-                total += estimate_image_tokens(part)
+                total += learned_img if learned_img is not None else estimate_image_tokens(part)
             elif not isinstance(part, TextPart):
                 total += IMAGE_PART_TOKEN_ESTIMATE
         if m.tool_calls:
@@ -265,12 +322,24 @@ def estimate_tokens(messages: Sequence[LLMMessage], model: str | None = None) ->
                 )
                 total += estimate_text_tokens(args)
         # Match the wire: OpenRouter gets details XOR plaintext, not both.
+        reasoning_est = 0
         if m.reasoning_details:
-            total += estimate_text_tokens(
+            reasoning_est = estimate_text_tokens(
                 json.dumps(m.reasoning_details, ensure_ascii=False, separators=(",", ":"))
             )
         elif m.reasoning:
-            total += estimate_text_tokens(m.reasoning)
+            reasoning_est = estimate_text_tokens(m.reasoning)
+        reported_reasoning = getattr(m, "reasoning_tokens", None)
+        if reported_reasoning is None:
+            meta = getattr(m, "metadata", None)
+            if isinstance(meta, dict):
+                raw_rt = meta.get("reasoning_tokens")
+                if isinstance(raw_rt, int) and raw_rt > 0:
+                    reported_reasoning = raw_rt
+        if isinstance(reported_reasoning, int) and reported_reasoning > 0:
+            total += max(reasoning_est, reported_reasoning)
+        else:
+            total += reasoning_est
     return math.ceil(total * factor_for_model(model))
 
 

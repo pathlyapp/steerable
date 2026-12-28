@@ -3,19 +3,34 @@
  * with hard Subagent / Fork write prohibition (Phase 9 R8-2 & R8-3).
  */
 import { LOCAL_DEFAULT_PRINCIPAL, type Principal } from '../auth/index.js';
+import { RejectedBeforeEffectError } from '../sidecar/rejected-before-effect.js';
 import type { MemoryScopeKind } from '../storage/fde-types.js';
 import type { ScopedStore } from '../storage/scoped-store.js';
-import { recordMidSessionMemoryDelta } from './injector.js';
-import { MemoryStore } from './store.js';
+import { notifyCrossSessionMemoryMutation, recordMidSessionMemoryDelta } from './injector.js';
+import {
+  MemoryPatchAmbiguousError,
+  MemoryPatchNotFoundError,
+  MemoryStore,
+} from './store.js';
 
 export const MEMORY_SEARCH_TOOL_NAME = 'memory_search';
 export const MEMORY_READ_TOOL_NAME = 'memory_read';
 export const MEMORY_PROPOSE_TOOL_NAME = 'memory_propose';
+export const MEMORY_PATCH_TOOL_NAME = 'memory_patch';
+export const MEMORY_REMOVE_TOOL_NAME = 'memory_remove';
+
+export const MEMORY_WRITE_TOOL_NAME_SET = new Set<string>([
+  MEMORY_PROPOSE_TOOL_NAME,
+  MEMORY_PATCH_TOOL_NAME,
+  MEMORY_REMOVE_TOOL_NAME,
+]);
 
 export const MEMORY_TOOL_NAME_SET = new Set<string>([
   MEMORY_SEARCH_TOOL_NAME,
   MEMORY_READ_TOOL_NAME,
   MEMORY_PROPOSE_TOOL_NAME,
+  MEMORY_PATCH_TOOL_NAME,
+  MEMORY_REMOVE_TOOL_NAME,
 ]);
 
 export interface SavedMemoryNoticeItem {
@@ -184,6 +199,45 @@ export const MEMORY_TOOL_SCHEMAS = [
       },
     },
   },
+  {
+    name: MEMORY_PATCH_TOOL_NAME,
+    description:
+      'Edit an existing long-term memory entry in place by replacing a unique substring (`old_text`) in MEMORY.md or topics/<topic>.md.',
+    mode: 'local' as const,
+    approval: {
+      category: 'memory',
+      label: { en: 'Memory', zh: '记忆' },
+    },
+    inputSchema: {
+      type: 'object',
+      required: ['old_text', 'content'],
+      properties: {
+        scope: { type: 'string', enum: ['user', 'workspace', 'tenant'] },
+        old_text: { type: 'string' },
+        content: { type: 'string' },
+        topic: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: MEMORY_REMOVE_TOOL_NAME,
+    description:
+      'Remove an obsolete long-term memory entry by unique substring (`old_text`) and record its hash as revoked so auto-extraction will not revive it.',
+    mode: 'local' as const,
+    approval: {
+      category: 'memory',
+      label: { en: 'Memory', zh: '记忆' },
+    },
+    inputSchema: {
+      type: 'object',
+      required: ['old_text'],
+      properties: {
+        scope: { type: 'string', enum: ['user', 'workspace', 'tenant'] },
+        old_text: { type: 'string' },
+        topic: { type: 'string' },
+      },
+    },
+  },
 ];
 
 export interface MemoryToolExecContext {
@@ -291,6 +345,13 @@ export async function executeMemoryTool(
         ...(res.conflictDraft ? { conflictDraft: res.conflictDraft } : {}),
       };
     }
+    const docAfter = await memoryStore.readDocument({ scope, scopeId, principal });
+    notifyCrossSessionMemoryMutation({
+      scope,
+      scopeId,
+      nextMarkdown: docAfter.contentMarkdown,
+      originChatId: ctx.chatId,
+    });
     recordMidSessionMemoryDelta(
       ctx.chatId,
       `saved ${scope} paragraph ${res.meta.id}`,
@@ -305,6 +366,120 @@ export async function executeMemoryTool(
       event: mode === 'ask' ? 'memory_approval_requested' : 'memory_saved',
       refinement: res.meta,
     };
+  }
+
+  if (toolName === MEMORY_PATCH_TOOL_NAME || toolName === MEMORY_REMOVE_TOOL_NAME) {
+    if (ctx.isSubagent || ctx.isFork) {
+      return {
+        success: false,
+        error: 'subagent_memory_write_forbidden',
+        effect: 'none',
+      };
+    }
+    const mode = await memoryStore.getPermissionMode();
+    if (mode === 'off') {
+      return {
+        success: false,
+        error: 'memory_disabled',
+        effect: 'none',
+      };
+    }
+    const scope: MemoryScopeKind =
+      args.scope === 'tenant' || args.scope === 'workspace' ? args.scope : 'user';
+    const scopeId =
+      scope === 'workspace'
+        ? ctx.workspaceId || 'default'
+        : scope === 'tenant'
+          ? principal.tenantId
+          : principal.id;
+    const oldText = String(args.old_text ?? '');
+    const topic = typeof args.topic === 'string' && args.topic.trim() ? args.topic.trim() : undefined;
+
+    try {
+      if (toolName === MEMORY_PATCH_TOOL_NAME) {
+        const content = String(args.content ?? '');
+        const patched = await memoryStore.patchMemory({
+          scope,
+          scopeId,
+          principal,
+          oldText,
+          content,
+          topic,
+          sourceChatId: ctx.chatId ?? null,
+        });
+        if (!patched.topic) {
+          notifyCrossSessionMemoryMutation({
+            scope,
+            scopeId: patched.scopeId,
+            nextMarkdown: patched.contentMarkdown,
+            originChatId: ctx.chatId,
+          });
+        }
+        return {
+          success: true,
+          event: mode === 'ask' ? 'memory_approval_requested' : 'memory_saved',
+          scope,
+          scopeId: patched.scopeId,
+          topic: patched.topic,
+          bytesUsed: patched.bytesUsed,
+          maxBytes: patched.maxBytes,
+          linesUsed: patched.linesUsed,
+          maxLines: patched.maxLines,
+          contentSha256: patched.contentSha256,
+        };
+      }
+
+      const removed = await memoryStore.removeMemory({
+        scope,
+        scopeId,
+        principal,
+        oldText,
+        topic,
+        sourceChatId: ctx.chatId ?? null,
+      });
+      if (!removed.topic) {
+        notifyCrossSessionMemoryMutation({
+          scope,
+          scopeId: removed.scopeId,
+          nextMarkdown: removed.contentMarkdown,
+          originChatId: ctx.chatId,
+        });
+      }
+      return {
+        success: true,
+        event: mode === 'ask' ? 'memory_approval_requested' : 'memory_saved',
+        scope,
+        scopeId: removed.scopeId,
+        topic: removed.topic,
+        revokedHash: removed.revokedHash,
+        contentSha256: removed.contentSha256,
+      };
+    } catch (err) {
+      if (err instanceof MemoryPatchNotFoundError) {
+        return { success: false, code: err.code, error: err.message, effect: 'none' };
+      }
+      if (err instanceof MemoryPatchAmbiguousError) {
+        return {
+          success: false,
+          code: err.code,
+          error: err.message,
+          matchCount: err.matchCount,
+          effect: 'none',
+        };
+      }
+      if (err instanceof RejectedBeforeEffectError) {
+        const extra = err as unknown as Record<string, unknown>;
+        return {
+          success: false,
+          code: err.code,
+          error: err.message,
+          effect: 'none',
+          ...(typeof extra.overflowBytes === 'number' ? { overflowBytes: extra.overflowBytes } : {}),
+          ...(typeof extra.overflowLines === 'number' ? { overflowLines: extra.overflowLines } : {}),
+        };
+      }
+      throw err;
+    }
   }
 
   return { success: false, error: `Unknown memory tool: ${toolName}` };

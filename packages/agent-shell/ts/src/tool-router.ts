@@ -78,8 +78,10 @@ import {
   renderAndPersistUiSurface,
 } from './local-backend/ui-surface.js';
 import {
+  MEMORY_PATCH_TOOL_NAME,
   MEMORY_PROPOSE_TOOL_NAME,
   MEMORY_READ_TOOL_NAME,
+  MEMORY_REMOVE_TOOL_NAME,
   MEMORY_SEARCH_TOOL_NAME,
   MEMORY_TOOL_SCHEMAS,
   executeMemoryTool,
@@ -1760,7 +1762,9 @@ export class ToolRouter {
       }
       case MEMORY_SEARCH_TOOL_NAME:
       case MEMORY_READ_TOOL_NAME:
-      case MEMORY_PROPOSE_TOOL_NAME: {
+      case MEMORY_PROPOSE_TOOL_NAME:
+      case MEMORY_PATCH_TOOL_NAME:
+      case MEMORY_REMOVE_TOOL_NAME: {
         const activeStore = context?.store ?? this.phase9Store;
         if (!activeStore) {
           return { success: false, error: 'memory tools require an active store.', effect: 'none' };

@@ -89,6 +89,7 @@ import { MemoryStore } from '../memory/store.js';
 import {
   MEMORY_PROPOSE_TOOL_NAME,
   MEMORY_TOOL_NAME_SET,
+  MEMORY_WRITE_TOOL_NAME_SET,
 } from '../memory/tools.js';
 import {
   ModelCatalogSyncService,
@@ -1058,12 +1059,12 @@ export class LocalBackendRouter {
           .listModelSchemas(turnAgents.capability.toolPolicy)
           .filter((schema) => {
             if (memoryMode === 'off' && MEMORY_TOOL_NAME_SET.has(schema.name)) return false;
-            if (isForkChat && schema.name === MEMORY_PROPOSE_TOOL_NAME) return false;
+            if (isForkChat && MEMORY_WRITE_TOOL_NAME_SET.has(schema.name)) return false;
             return chatMode !== 'plan' || schema.mode === 'read';
           })
           .map((schema) => {
             const wire = toTurnTool(schema);
-            if (schema.name === MEMORY_PROPOSE_TOOL_NAME && memoryMode === 'auto') {
+            if (MEMORY_WRITE_TOOL_NAME_SET.has(schema.name) && memoryMode === 'auto') {
               return {
                 ...wire,
                 mode: 'auto_local',

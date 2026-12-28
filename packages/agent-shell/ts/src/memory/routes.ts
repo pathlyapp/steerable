@@ -4,7 +4,7 @@
 import { LOCAL_DEFAULT_PRINCIPAL, type Principal } from '../auth/index.js';
 import type { MemoryScopeKind } from '../storage/fde-types.js';
 import type { ScopedStore } from '../storage/scoped-store.js';
-import { recordMidSessionMemoryDelta } from './injector.js';
+import { notifyCrossSessionMemoryMutation, recordMidSessionMemoryDelta } from './injector.js';
 import {
   MemoryAccessDeniedError,
   MemoryBaseHashConflictError,
@@ -77,6 +77,12 @@ export async function handleMemoryHttpRoute(options: {
         baseHash,
         sourceChatId: chatId ?? null,
         isHumanEdit: true,
+      });
+      notifyCrossSessionMemoryMutation({
+        scope,
+        scopeId: scopeId || (scope === 'tenant' ? principal.tenantId : scope === 'user' ? principal.id : 'default'),
+        nextMarkdown: saved.contentMarkdown,
+        originChatId: chatId,
       });
       if (chatId) {
         recordMidSessionMemoryDelta(chatId, `updated ${scope} MEMORY.md`);

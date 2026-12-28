@@ -86,6 +86,30 @@ export class MemoryBaseHashConflictError extends Error {
   }
 }
 
+export class MemoryPatchNotFoundError extends Error {
+  readonly status = 404;
+  readonly code = 'MEMORY_PATCH_NOT_FOUND';
+  readonly effect = 'none' as const;
+  constructor(message = 'old_text not found in target memory document. Call memory_read first to inspect exact text.') {
+    super(message);
+    this.name = 'MemoryPatchNotFoundError';
+  }
+}
+
+export class MemoryPatchAmbiguousError extends Error {
+  readonly status = 409;
+  readonly code = 'MEMORY_PATCH_AMBIGUOUS';
+  readonly effect = 'none' as const;
+  readonly matchCount: number;
+  constructor(matchCount: number) {
+    super(
+      `old_text matched ${matchCount} locations in target memory document. Provide more surrounding context so the match is unique.`,
+    );
+    this.name = 'MemoryPatchAmbiguousError';
+    this.matchCount = matchCount;
+  }
+}
+
 export function getHostMemoryRootDir(): string {
   return path.join(getUserDataDir(), 'memory');
 }
@@ -166,13 +190,33 @@ function enforceIndexCapacity(markdown: string): { bytes: number; lines: number 
   const bytes = Buffer.byteLength(markdown, 'utf8');
   const lines = markdown.length === 0 ? 0 : markdown.split('\n').length;
   if (bytes > MAX_MEMORY_INDEX_BYTES || lines > MAX_MEMORY_INDEX_LINES) {
-    throw RejectedBeforeEffectError.create(
+    const overflowBytes = Math.max(0, bytes - MAX_MEMORY_INDEX_BYTES);
+    const overflowLines = Math.max(0, lines - MAX_MEMORY_INDEX_LINES);
+    const err = RejectedBeforeEffectError.create(
       'MEMORY_CONSOLIDATION_REQUIRED',
-      `MEMORY.md exceeds capacity (${bytes}/${MAX_MEMORY_INDEX_BYTES} bytes, ${lines}/${MAX_MEMORY_INDEX_LINES} lines). Consolidate or move detailed notes to topics/*.md instead of evicting existing rules.`,
+      `MEMORY.md exceeds capacity (${bytes}/${MAX_MEMORY_INDEX_BYTES} bytes, overflow ${overflowBytes} bytes; ${lines}/${MAX_MEMORY_INDEX_LINES} lines, overflow ${overflowLines} lines). Use memory_patch to compact entries or move detailed notes to topics/*.md instead of evicting existing rules.`,
       true,
     );
+    (err as unknown as Record<string, unknown>).overflowBytes = overflowBytes;
+    (err as unknown as Record<string, unknown>).overflowLines = overflowLines;
+    (err as unknown as Record<string, unknown>).currentBytes = bytes;
+    (err as unknown as Record<string, unknown>).limitBytes = MAX_MEMORY_INDEX_BYTES;
+    throw err;
   }
   return { bytes, lines };
+}
+
+function countSubstringOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let pos = 0;
+  while (true) {
+    const found = haystack.indexOf(needle, pos);
+    if (found < 0) break;
+    count += 1;
+    pos = found + needle.length;
+  }
+  return count;
 }
 
 export class MemoryStore {
@@ -881,4 +925,335 @@ export class MemoryStore {
     }
     return kept.join('\n\n');
   }
+
+  /**
+   * Renders visible markdown together with capacity watermark metrics and
+   * normalized entry lines for snapshot headers and entry-level cross-session diffs.
+   */
+  async renderVisibleScopeSummary(options: {
+    readonly scope: MemoryScopeKind;
+    readonly scopeId: string;
+    readonly principal: Principal;
+    readonly budgetBytes: number;
+    readonly nowMs?: number;
+  }): Promise<{
+    readonly markdown: string;
+    readonly usedBytes: number;
+    readonly limitBytes: number;
+    readonly usedLines: number;
+    readonly limitLines: number;
+    readonly usagePercent: number;
+    readonly entries: string[];
+  }> {
+    const doc = await this.p9.getMemoryDocument(options.scope, options.scopeId);
+    const rawMd = doc?.contentMarkdown ?? '';
+    const usedBytes = Buffer.byteLength(rawMd, 'utf8');
+    const usedLines = rawMd.length === 0 ? 0 : rawMd.split('\n').length;
+    const limitBytes = MAX_MEMORY_INDEX_BYTES;
+    const limitLines = MAX_MEMORY_INDEX_LINES;
+    const usagePercent = Math.min(100, Math.round((usedBytes / limitBytes) * 100));
+    const markdown = await this.renderVisibleMarkdownForScope(options);
+    const entries = extractVisibleMemoryEntries(markdown);
+    return {
+      markdown,
+      usedBytes,
+      limitBytes,
+      usedLines,
+      limitLines,
+      usagePercent,
+      entries,
+    };
+  }
+
+  /**
+   * Unique-substring patch for `MEMORY.md` or `topics/<topic>.md` (Phase 32 R1).
+   */
+  async patchMemory(options: {
+    readonly scope: MemoryScopeKind;
+    readonly scopeId?: string;
+    readonly principal?: Principal;
+    readonly oldText: string;
+    readonly content: string;
+    readonly topic?: string;
+    readonly baseHash?: string;
+    readonly sourceChatId?: string | null;
+  }): Promise<{
+    readonly scope: MemoryScopeKind;
+    readonly scopeId: string;
+    readonly topic: string | null;
+    readonly previousMarkdown: string;
+    readonly contentMarkdown: string;
+    readonly contentSha256: string;
+    readonly bytesUsed: number;
+    readonly maxBytes: number;
+    readonly linesUsed: number;
+    readonly maxLines: number;
+  }> {
+    const principal = options.principal ?? LOCAL_DEFAULT_PRINCIPAL;
+    const scopeId = resolveAuthoritativeScopeId(options.scope, options.scopeId, principal);
+    assertWritePermission(options.scope, principal);
+
+    const oldText = options.oldText;
+    if (!oldText) {
+      throw new MemoryPatchNotFoundError('old_text must be a non-empty string.');
+    }
+
+    const cleanTopic = options.topic?.trim()
+      ? options.topic.trim().replace(/[^a-zA-Z0-9._-]/g, '_')
+      : null;
+
+    if (cleanTopic) {
+      const topics = await this.loadTopicsMap(options.scope, scopeId);
+      const currentMd = topics[cleanTopic];
+      if (currentMd === undefined) {
+        throw new MemoryPatchNotFoundError(`Topic "${cleanTopic}" not found.`);
+      }
+      const count = countSubstringOccurrences(currentMd, oldText);
+      if (count === 0) throw new MemoryPatchNotFoundError();
+      if (count > 1) throw new MemoryPatchAmbiguousError(count);
+
+      const idx = currentMd.indexOf(oldText);
+      const nextMd = `${currentMd.slice(0, idx)}${options.content}${currentMd.slice(idx + oldText.length)}`;
+      await this.writeTopic({
+        scope: options.scope,
+        scopeId,
+        principal,
+        topicName: cleanTopic,
+        contentMarkdown: nextMd,
+      });
+      return {
+        scope: options.scope,
+        scopeId,
+        topic: cleanTopic,
+        previousMarkdown: currentMd,
+        contentMarkdown: nextMd,
+        contentSha256: sha256Text(nextMd),
+        bytesUsed: Buffer.byteLength(nextMd, 'utf8'),
+        maxBytes: MAX_MEMORY_TOPIC_BYTES,
+        linesUsed: nextMd.length === 0 ? 0 : nextMd.split('\n').length,
+        maxLines: MAX_MEMORY_INDEX_LINES,
+      };
+    }
+
+    const current = await this.p9.getMemoryDocument(options.scope, scopeId);
+    const currentMd = current?.contentMarkdown ?? '';
+    const currentHash = current?.contentSha256 ?? sha256Text('');
+    if (
+      options.baseHash !== undefined &&
+      options.baseHash !== currentHash &&
+      !(current === null && options.baseHash === '')
+    ) {
+      throw new MemoryBaseHashConflictError(currentHash);
+    }
+
+    const count = countSubstringOccurrences(currentMd, oldText);
+    if (count === 0) throw new MemoryPatchNotFoundError();
+    if (count > 1) throw new MemoryPatchAmbiguousError(count);
+
+    const idx = currentMd.indexOf(oldText);
+    const nextMd = `${currentMd.slice(0, idx)}${options.content}${currentMd.slice(idx + oldText.length)}`;
+    const { bytes, lines } = enforceIndexCapacity(nextMd);
+
+    // Keep refinement metadata synchronized if patch touched a refinement block
+    const metas = await this.loadMetaList(options.scope, scopeId);
+    if (metas.length > 0) {
+      const blocksAfter = extractRefinementBlocks(nextMd);
+      let metaChanged = false;
+      const nextMetas = metas.map((meta) => {
+        if (meta.status !== 'active') return meta;
+        const updatedText = blocksAfter.get(meta.id);
+        if (updatedText === undefined) return meta;
+        const newNorm = normalizeMemoryParagraphHash(updatedText);
+        if (newNorm !== meta.normalizedHash) {
+          metaChanged = true;
+          return { ...meta, content: updatedText, normalizedHash: newNorm };
+        }
+        return meta;
+      });
+      if (metaChanged) {
+        await this.saveMetaList(options.scope, scopeId, nextMetas);
+      }
+    }
+
+    const contentSha256 = sha256Text(nextMd);
+    await this.p9.putMemoryDocument({
+      scopeKind: options.scope,
+      scopeId,
+      contentMarkdown: nextMd,
+      contentSha256,
+      updatedBy: principal.id,
+      sourceChatId: options.sourceChatId ?? null,
+    });
+    await this.mirrorToHostPrivateDisk(options.scope, scopeId, nextMd);
+
+    return {
+      scope: options.scope,
+      scopeId,
+      topic: null,
+      previousMarkdown: currentMd,
+      contentMarkdown: nextMd,
+      contentSha256,
+      bytesUsed: bytes,
+      maxBytes: MAX_MEMORY_INDEX_BYTES,
+      linesUsed: lines,
+      maxLines: MAX_MEMORY_INDEX_LINES,
+    };
+  }
+
+  /**
+   * Unique-substring removal with revoked-hash tombstone to prevent auto-extractor
+   * revival (Phase 32 R1).
+   */
+  async removeMemory(options: {
+    readonly scope: MemoryScopeKind;
+    readonly scopeId?: string;
+    readonly principal?: Principal;
+    readonly oldText: string;
+    readonly topic?: string;
+    readonly sourceChatId?: string | null;
+  }): Promise<{
+    readonly scope: MemoryScopeKind;
+    readonly scopeId: string;
+    readonly topic: string | null;
+    readonly previousMarkdown: string;
+    readonly contentMarkdown: string;
+    readonly contentSha256: string;
+    readonly revokedHash: string;
+  }> {
+    const principal = options.principal ?? LOCAL_DEFAULT_PRINCIPAL;
+    const scopeId = resolveAuthoritativeScopeId(options.scope, options.scopeId, principal);
+    assertWritePermission(options.scope, principal);
+
+    const oldText = options.oldText;
+    if (!oldText) {
+      throw new MemoryPatchNotFoundError('old_text must be a non-empty string.');
+    }
+
+    const cleanTopic = options.topic?.trim()
+      ? options.topic.trim().replace(/[^a-zA-Z0-9._-]/g, '_')
+      : null;
+    const revokedHash = normalizeMemoryParagraphHash(oldText);
+
+    if (cleanTopic) {
+      const topics = await this.loadTopicsMap(options.scope, scopeId);
+      const currentMd = topics[cleanTopic];
+      if (currentMd === undefined) {
+        throw new MemoryPatchNotFoundError(`Topic "${cleanTopic}" not found.`);
+      }
+      const count = countSubstringOccurrences(currentMd, oldText);
+      if (count === 0) throw new MemoryPatchNotFoundError();
+      if (count > 1) throw new MemoryPatchAmbiguousError(count);
+
+      const idx = currentMd.indexOf(oldText);
+      const rawNext = `${currentMd.slice(0, idx)}${currentMd.slice(idx + oldText.length)}`;
+      const cleaned = rawNext.replace(/\n{3,}/g, '\n\n').trim();
+      const nextMd = cleaned ? `${cleaned}\n` : '';
+      await this.writeTopic({
+        scope: options.scope,
+        scopeId,
+        principal,
+        topicName: cleanTopic,
+        contentMarkdown: nextMd,
+      });
+      const revoked = await this.loadRevokedSet(options.scope, scopeId);
+      revoked.add(revokedHash);
+      await this.saveRevokedSet(options.scope, scopeId, revoked);
+      return {
+        scope: options.scope,
+        scopeId,
+        topic: cleanTopic,
+        previousMarkdown: currentMd,
+        contentMarkdown: nextMd,
+        contentSha256: sha256Text(nextMd),
+        revokedHash,
+      };
+    }
+
+    const current = await this.p9.getMemoryDocument(options.scope, scopeId);
+    const currentMd = current?.contentMarkdown ?? '';
+    const count = countSubstringOccurrences(currentMd, oldText);
+    if (count === 0) throw new MemoryPatchNotFoundError();
+    if (count > 1) throw new MemoryPatchAmbiguousError(count);
+
+    const idx = currentMd.indexOf(oldText);
+    let rawNext = `${currentMd.slice(0, idx)}${currentMd.slice(idx + oldText.length)}`;
+    // Clean up any now-empty <!-- refinement:id --> ... <!-- /refinement:id --> wrapper
+    rawNext = rawNext.replace(
+      /<!--\s*refinement:([a-zA-Z0-9_-]+)\s*-->\s*<!--\s*\/refinement:\1\s*-->/g,
+      '',
+    );
+    const cleaned = rawNext.replace(/\n{3,}/g, '\n\n').trim();
+    const nextMd = cleaned ? `${cleaned}\n` : '';
+
+    const revoked = await this.loadRevokedSet(options.scope, scopeId);
+    revoked.add(revokedHash);
+
+    const metas = await this.loadMetaList(options.scope, scopeId);
+    if (metas.length > 0) {
+      const blocksAfter = extractRefinementBlocks(nextMd);
+      let metaChanged = false;
+      const nextMetas = metas.map((meta) => {
+        if (meta.status !== 'active') return meta;
+        const remaining = blocksAfter.get(meta.id);
+        if (remaining === undefined || remaining.length === 0) {
+          metaChanged = true;
+          revoked.add(meta.normalizedHash);
+          return { ...meta, status: 'withdrawn' as const };
+        }
+        return meta;
+      });
+      if (metaChanged) {
+        await this.saveMetaList(options.scope, scopeId, nextMetas);
+      }
+    }
+
+    await this.saveRevokedSet(options.scope, scopeId, revoked);
+    const entryRes = await this.p9.upsertMemoryEntry({
+      scopeKind: options.scope,
+      scopeId,
+      content: oldText.trim(),
+      contentSha256: revokedHash,
+    });
+    if (!entryRes.skippedRevoked) {
+      await this.p9.revokeMemoryEntry(entryRes.entry.id);
+    }
+
+    const contentSha256 = sha256Text(nextMd);
+    await this.p9.putMemoryDocument({
+      scopeKind: options.scope,
+      scopeId,
+      contentMarkdown: nextMd,
+      contentSha256,
+      updatedBy: principal.id,
+      sourceChatId: options.sourceChatId ?? null,
+    });
+    await this.mirrorToHostPrivateDisk(options.scope, scopeId, nextMd);
+
+    return {
+      scope: options.scope,
+      scopeId,
+      topic: null,
+      previousMarkdown: currentMd,
+      contentMarkdown: nextMd,
+      contentSha256,
+      revokedHash,
+    };
+  }
+}
+
+export function extractVisibleMemoryEntries(markdown: string): string[] {
+  if (!markdown.trim()) return [];
+  const stripped = markdown.replace(
+    /<!--\s*\/?refinement:[a-zA-Z0-9_-]+\s*-->/g,
+    '',
+  );
+  return stripped
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !line.startsWith('[... ') &&
+        !line.startsWith('#'),
+    );
 }

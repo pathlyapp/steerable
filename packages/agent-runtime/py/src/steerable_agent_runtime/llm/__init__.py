@@ -44,6 +44,10 @@ class LLMMessage:
     #: OpenRouter ``reasoning_details`` block, unmodified. Prefer this over
     #: ``reasoning`` when the provider returned it (encrypted / summarized).
     reasoning_details: list[Any] | None = None
+    #: Provider-reported reasoning token count for this message (Phase 32 R2),
+    #: factored into local token-pressure estimation so long-thinking models
+    #: do not silently blow past the context window.
+    reasoning_tokens: int | None = None
 
     @classmethod
     def text_of(
@@ -56,6 +60,7 @@ class LLMMessage:
         tool_calls: list[ToolCall] | None = None,
         reasoning: str | None = None,
         reasoning_details: list[Any] | None = None,
+        reasoning_tokens: int | None = None,
     ) -> LLMMessage:
         """Build a text-only message (single ``TextPart``)."""
         return cls(
@@ -66,6 +71,7 @@ class LLMMessage:
             tool_calls=tool_calls,
             reasoning=reasoning,
             reasoning_details=reasoning_details,
+            reasoning_tokens=reasoning_tokens,
         )
 
     @property

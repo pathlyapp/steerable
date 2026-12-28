@@ -224,6 +224,7 @@ class DeliveryHooks(NoopHooks):
         self.completion_retries = 0
         self.empty_round_retries = 0
         self._total_empty_round_retries = 0
+        self.length_truncated_recoveries = 0
         self._round_reasoning_tail = ""
         self._size_retries = 0
         self._bytes_retries = 0
@@ -989,6 +990,7 @@ class DeliveryHooks(NoopHooks):
                 (draft.evidence.provider_finish_reason or "").strip().lower()
             )
             if finish_reason in _LENGTH_FINISH_REASONS:
+                self.length_truncated_recoveries += 1
                 tail = self._round_reasoning_tail[
                     -_TRUNCATED_REASONING_TAIL_CHARS:
                 ].strip()

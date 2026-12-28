@@ -748,6 +748,7 @@ async def _run(
                     "peak_context_tokens": summary_peak_context or None,
                     "tool_errors": summary_tool_errors,
                     "tool_recoveries": summary_tool_recoveries,
+                    "length_truncated_recoveries": delivery.length_truncated_recoveries,
                     # Absent unless the runner declared the confined posture
                     # (same convention as cost_usd: never zero-filled).
                     **({"eval_confined": True} if eval_confined else {}),

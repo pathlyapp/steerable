@@ -816,6 +816,7 @@ async def test_empty_round_length_truncation_includes_reasoning_tail() -> None:
 
     assert action.kind == "retry"
     assert action.reason == "empty_round"
+    assert hooks.length_truncated_recoveries == 1
     assert "Output token limit hit" in (action.message or "")
     assert "Break remaining work into smaller pieces" in (action.message or "")
     assert "Plan: write /tmp/t.v and run coqc." in (action.message or "")

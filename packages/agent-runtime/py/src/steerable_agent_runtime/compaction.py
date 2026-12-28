@@ -70,7 +70,11 @@ Two safety rails share the machinery:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+import re
+import time
 from typing import Any, Protocol, runtime_checkable
 from uuid import uuid4
 
@@ -108,7 +112,129 @@ _SUMMARY_INSTRUCTION = (
 #: types, key numbers) so the model can still reason about what it saw.
 _FOLD_EXCERPT_CHARS = 160
 
-__all__ = ["CompactionHooks", "CompactionJournal", "estimate_tokens"]
+#: Independent exponential backoff schedule (seconds) when the summarizer LLM
+#: times out, raises, or hits ``finish_reason=length`` (Phase 32 R2).
+_SUMMARY_BACKOFF_SCHEDULE_S: tuple[float, ...] = (60.0, 300.0, 900.0)
+_SUMMARY_LENGTH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
+
+_READ_FILE_TOOLS = frozenset({
+    "read_file",
+    "local_read_file",
+    "view_file",
+    "read",
+    "cat",
+})
+_WRITE_FILE_TOOLS = frozenset({
+    "write_file",
+    "local_write_file",
+    "edit_file",
+    "local_edit_file",
+    "str_replace",
+    "apply_patch",
+    "delete_file",
+    "local_delete_file",
+    "create_file",
+})
+_FILE_PATH_ARG_KEYS = ("path", "file_path", "target_file", "filename", "file")
+_WORKSPACE_FILE_STATE_RE = re.compile(
+    r"<workspace_file_state>\s*(.*?)\s*</workspace_file_state>",
+    re.DOTALL,
+)
+
+
+@dataclass(frozen=True)
+class FileOpsState:
+    """Deterministic file-operation trajectory carried across compactions (Phase 32 R2)."""
+
+    modified_files: tuple[str, ...] = ()
+    read_files: tuple[str, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.modified_files and not self.read_files
+
+    def format_block(self) -> str:
+        if self.is_empty:
+            return ""
+        lines = ["<workspace_file_state>"]
+        if self.modified_files:
+            lines.append("Modified files:")
+            lines.extend(f"- {p}" for p in self.modified_files)
+        if self.read_files:
+            lines.append("Read-only files:")
+            lines.extend(f"- {p}" for p in self.read_files)
+        lines.append("</workspace_file_state>")
+        return "\n".join(lines)
+
+
+def _parse_file_state_block(text: str) -> FileOpsState:
+    match = _WORKSPACE_FILE_STATE_RE.search(text or "")
+    if not match:
+        return FileOpsState()
+    modified: list[str] = []
+    read: list[str] = []
+    section: str | None = None
+    for raw_line in match.group(1).splitlines():
+        line = raw_line.strip()
+        if line.lower().startswith("modified files:"):
+            section = "modified"
+            continue
+        if line.lower().startswith("read-only files:"):
+            section = "read"
+            continue
+        if line.startswith("- ") and section is not None:
+            path_str = line[2:].strip()
+            if path_str:
+                if section == "modified":
+                    modified.append(path_str)
+                else:
+                    read.append(path_str)
+    mod_set = set(modified)
+    read_set = set(read) - mod_set
+    return FileOpsState(
+        modified_files=tuple(sorted(mod_set)),
+        read_files=tuple(sorted(read_set)),
+    )
+
+
+def _extract_file_operations(
+    messages: Sequence[LLMMessage],
+    inherited: FileOpsState | None = None,
+) -> FileOpsState:
+    """Deterministically extract ``modified_files`` and ``read_files`` from
+    ``messages`` and merge with any prior compaction state."""
+    modified: set[str] = set(inherited.modified_files if inherited else ())
+    read: set[str] = set(inherited.read_files if inherited else ())
+
+    for msg in messages:
+        if msg.role == "user" and "<workspace_file_state>" in (msg.content_text or ""):
+            prior = _parse_file_state_block(msg.content_text)
+            modified.update(prior.modified_files)
+            read.update(prior.read_files)
+        for call in msg.tool_calls or ():
+            name = (call.name or "").strip().lower()
+            args = call.arguments if isinstance(call.arguments, dict) else {}
+            target_path = ""
+            for key in _FILE_PATH_ARG_KEYS:
+                val = args.get(key)
+                if isinstance(val, str) and val.strip():
+                    target_path = val.strip()
+                    break
+            if not target_path:
+                continue
+            if name in _WRITE_FILE_TOOLS:
+                modified.add(target_path)
+            elif name in _READ_FILE_TOOLS:
+                read.add(target_path)
+
+    read -= modified
+    return FileOpsState(
+        modified_files=tuple(sorted(modified)),
+        read_files=tuple(sorted(read)),
+    )
+
+
+__all__ = ["CompactionHooks", "CompactionJournal", "FileOpsState", "estimate_tokens"]
 
 
 @runtime_checkable
@@ -216,6 +342,10 @@ class CompactionHooks(NoopHooks):
         max_request_bytes: int | None = _UNSET_BYTES,
         byte_threshold_ratio: float = 0.85,
         journal: CompactionJournal | None = None,
+        on_pre_compress: Callable[[Sequence[LLMMessage], Any], Awaitable[None]] | None = None,
+        pre_compress_timeout_s: float = 12.0,
+        pre_compress_fail_open: bool = True,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not 0 < threshold_ratio <= 1:
             raise ValueError("threshold_ratio must be in (0, 1]")
@@ -238,6 +368,16 @@ class CompactionHooks(NoopHooks):
         self._fold_excerpt_chars = fold_excerpt_chars
         self._summarizer = summarizer
         self._journal = journal
+        self._on_pre_compress = on_pre_compress
+        self._pre_compress_timeout_s = max(pre_compress_timeout_s, 0.05)
+        self._pre_compress_fail_open = pre_compress_fail_open
+        self._clock = clock
+        self._inherited_file_ops: FileOpsState = FileOpsState()
+        self._summary_fail_count: int = 0
+        self._summary_cooldown_until: float = 0.0
+        self.pre_compress_runs: int = 0
+        self.pre_compress_errors: int = 0
+        self.summary_cooldown_skips: int = 0
         if max_request_bytes == _UNSET_BYTES:
             self._max_request_bytes = resolve_max_request_bytes(None)
         elif max_request_bytes is None or max_request_bytes <= 0:
@@ -551,6 +691,9 @@ class CompactionHooks(NoopHooks):
         ``keep_head_turns`` / ``keep_tail_messages`` customize the verbatim
         protected boundaries (Partial Compaction).
         """
+        # Manual /compact explicitly clears summarizer backoff cooldown.
+        self._summary_fail_count = 0
+        self._summary_cooldown_until = 0.0
         pre = self._estimate(transcript)
         has_custom_bounds = (
             keep_head_turns is not None or keep_tail_messages is not None
@@ -994,6 +1137,25 @@ class CompactionHooks(NoopHooks):
             if replay_source is not None and len(replay_source) == len(transcript)
             else transcript
         )
+        middle_replay = replay[head_end:tail_start]
+
+        # Deterministic file-operation trajectory extraction (Phase 32 R2)
+        file_ops = _extract_file_operations(middle_replay, self._inherited_file_ops)
+        self._inherited_file_ops = file_ops
+
+        # Pre-compress memory checkpoint hook (Phase 32 R2)
+        if self._on_pre_compress is not None:
+            self.pre_compress_runs += 1
+            try:
+                await asyncio.wait_for(
+                    self._on_pre_compress(middle_replay, ctx),
+                    timeout=self._pre_compress_timeout_s,
+                )
+            except Exception:
+                self.pre_compress_errors += 1
+                if not self._pre_compress_fail_open:
+                    raise
+
         compaction_id = uuid4().hex
         journal: CompactionJournal | None = self._journal or (
             getattr(ctx, "compaction_journal", None) if ctx is not None else None
@@ -1009,8 +1171,11 @@ class CompactionHooks(NoopHooks):
                 pre_tokens=pre_tokens,
             )
             summary, paid_ok = await self._summarize_with_status(
-                replay[:head_end], replay[head_end:tail_start], focus=focus
+                replay[:head_end], middle_replay, focus=focus
             )
+            file_state_block = file_ops.format_block()
+            if file_state_block and "<workspace_file_state>" not in summary:
+                summary = f"{summary}\n\n{file_state_block}"
             if paid_ok:
                 await journal.record_summary(
                     compaction_id=compaction_id,
@@ -1019,8 +1184,11 @@ class CompactionHooks(NoopHooks):
                 already_journaled = True
         else:
             summary, _ = await self._summarize_with_status(
-                replay[:head_end], replay[head_end:tail_start], focus=focus
+                replay[:head_end], middle_replay, focus=focus
             )
+            file_state_block = file_ops.format_block()
+            if file_state_block and "<workspace_file_state>" not in summary:
+                summary = f"{summary}\n\n{file_state_block}"
         summary_msg = LLMMessage.text_of("user", f"{_SUMMARY_MARKER}\n{summary}")
         bracket = CompactionBracket(
             compaction_id=compaction_id,
@@ -1041,6 +1209,15 @@ class CompactionHooks(NoopHooks):
         summary, _ = await self._summarize_with_status(head, middle, focus=focus)
         return summary
 
+    def _record_summary_failure(self) -> None:
+        self._summary_fail_count += 1
+        idx = min(self._summary_fail_count - 1, len(_SUMMARY_BACKOFF_SCHEDULE_S) - 1)
+        self._summary_cooldown_until = self._clock() + _SUMMARY_BACKOFF_SCHEDULE_S[idx]
+
+    @property
+    def summary_cooldown_remaining_s(self) -> float:
+        return max(0.0, self._summary_cooldown_until - self._clock())
+
     async def _summarize_with_status(
         self,
         head: list[LLMMessage],
@@ -1049,6 +1226,9 @@ class CompactionHooks(NoopHooks):
         focus: str | None = None,
     ) -> tuple[str, bool]:
         if self._summarizer is not None:
+            if self._clock() < self._summary_cooldown_until:
+                self.summary_cooldown_skips += 1
+                return self._excerpt_summary(_text_pointer_span(middle)), False
             instruction = _SUMMARY_INSTRUCTION
             if focus and focus.strip():
                 instruction = (
@@ -1062,14 +1242,26 @@ class CompactionHooks(NoopHooks):
                 LLMMessage.text_of("user", instruction),
             ]
             try:
-                message, _usage = await self._summarizer.complete(
+                message, usage = await self._summarizer.complete(
                     prompt, cache_retention="none"
                 )
             except Exception:
+                self._record_summary_failure()
                 return self._excerpt_summary(_text_pointer_span(middle)), False
+            finish_reason = (
+                (getattr(usage, "finish_reason", None) or getattr(message, "finish_reason", None) or "")
+                .strip()
+                .lower()
+            )
             text = (message.content_text or "").strip()
+            if finish_reason in _SUMMARY_LENGTH_REASONS and not text:
+                self._record_summary_failure()
+                return self._excerpt_summary(_text_pointer_span(middle)), False
             if text:
+                self._summary_fail_count = 0
+                self._summary_cooldown_until = 0.0
                 return text, True
+            self._record_summary_failure()
         return self._excerpt_summary(_text_pointer_span(middle)), False
 
     def _excerpt_summary(self, middle: list[LLMMessage]) -> str:

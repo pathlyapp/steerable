@@ -119,6 +119,8 @@ export function MemorySettingsPanel({
   const [baseHash, setBaseHash] = useState('');
   const [bytesUsed, setBytesUsed] = useState(0);
   const [maxBytes, setMaxBytes] = useState(16384);
+  const [linesUsed, setLinesUsed] = useState(0);
+  const [maxLines, setMaxLines] = useState(200);
   const [refinements, setRefinements] = useState<RefinementItemDto[]>([]);
   const [revokedHashes, setRevokedHashes] = useState<string[]>([]);
   const [conflictBanner, setConflictBanner] = useState(false);
@@ -188,6 +190,8 @@ export function MemorySettingsPanel({
         setBaseHash(d.contentSha256 ?? '');
         setBytesUsed(d.bytesUsed ?? 0);
         setMaxBytes(d.maxBytes || 16384);
+        setLinesUsed(d.linesUsed ?? 0);
+        setMaxLines(d.maxLines || 200);
         setRefinements(Array.isArray(d.refinements) ? d.refinements : []);
         setRevokedHashes(Array.isArray(d.revokedHashes) ? d.revokedHashes : []);
         setConflictBanner(false);
@@ -343,11 +347,19 @@ export function MemorySettingsPanel({
               </select>
             ) : null}
             <span data-testid="memory-quota-label" className="tabular-nums">
-              {(bytesUsed / 1024).toFixed(1)} / {(maxBytes / 1024).toFixed(1)} KB
+              {(bytesUsed / 1024).toFixed(1)} / {(maxBytes / 1024).toFixed(1)} KB ({ratio}% · {linesUsed}/{maxLines})
             </span>
             <div className="h-1.5 w-24 overflow-hidden rounded-full bg-agent-border/80">
               <div
-                className="h-full rounded-full bg-agent-foreground transition-all"
+                data-testid="memory-quota-bar"
+                className={[
+                  'h-full rounded-full transition-all',
+                  ratio >= 90
+                    ? 'bg-rose-500'
+                    : ratio >= 70
+                      ? 'bg-amber-500'
+                      : 'bg-agent-foreground',
+                ].join(' ')}
                 style={{ width: `${ratio}%` }}
               />
             </div>
