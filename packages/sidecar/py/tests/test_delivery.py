@@ -786,6 +786,60 @@ async def test_empty_round_retries_even_with_zero_tools() -> None:
 
 
 @pytest.mark.asyncio
+async def test_empty_round_length_truncation_includes_reasoning_tail() -> None:
+    from steerable_agent_runtime.hooks import CompletionEvidence
+    from steerable_agent_runtime.llm import LLMStreamChunk
+
+    hooks = DeliveryHooks()
+    ctx = LoopContext()
+    await hooks.pre_step([], ctx)
+    hooks.on_stream_chunk(LLMStreamChunk(reasoning_delta="x" * 2000), ctx)
+    hooks.on_stream_chunk(
+        LLMStreamChunk(reasoning_delta="Plan: write /tmp/t.v and run coqc."), ctx
+    )
+    draft = CompletionDraft(
+        status="completed",
+        reason="completed",
+        content="",
+        round_index=1,
+        had_tool_calls=False,
+        tool_calls_used=2,
+        tool_successes=2,
+        evidence=CompletionEvidence(
+            response_received=True,
+            reasoning_present=True,
+            provider_finish_reason="length",
+        ),
+    )
+
+    action = await hooks.before_completion(draft, ctx)
+
+    assert action.kind == "retry"
+    assert action.reason == "empty_round"
+    assert "Output token limit hit" in (action.message or "")
+    assert "Break remaining work into smaller pieces" in (action.message or "")
+    assert "Plan: write /tmp/t.v and run coqc." in (action.message or "")
+    assert len(action.message or "") < 2200
+
+
+@pytest.mark.asyncio
+async def test_empty_round_resets_consecutive_counter_after_tool_result() -> None:
+    hooks = DeliveryHooks(max_empty_round_retries=2)
+    ctx = LoopContext()
+    draft = _draft(tools=2, content="", had_tool_calls=False)
+
+    assert (await hooks.before_completion(draft, ctx)).reason == "empty_round"
+    assert (await hooks.before_completion(draft, ctx)).reason == "empty_round"
+
+    await hooks.post_tool_result(ToolResult(success=True, data={}), _call("bash"), ctx)
+    assert hooks.empty_round_retries == 0
+
+    recovered = await hooks.before_completion(draft, ctx)
+    assert recovered.kind == "retry"
+    assert recovered.reason == "empty_round"
+
+
+@pytest.mark.asyncio
 async def test_empty_round_forces_tool_choice_on_next_step() -> None:
     hooks = DeliveryHooks()
     ctx = LoopContext()

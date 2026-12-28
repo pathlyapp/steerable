@@ -133,6 +133,22 @@ _EMPTY_ROUND_RETRY = (
     "Continue the task now with bash, read_file, write_file, or edit_file. "
     "Do not stop until the required output files exist."
 )
+_LENGTH_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
+_TRUNCATED_REASONING_TAIL_CHARS = 1500
+_MAX_TOTAL_EMPTY_ROUND_RETRIES = 16
+_LENGTH_EMPTY_ROUND_RETRY = (
+    "Output token limit hit during reasoning before emitting a tool call "
+    "or answer; your previous reasoning was truncated and discarded. "
+    "Resume directly — no apology, no recap, and do not re-derive from "
+    "scratch. Break remaining work into smaller pieces: keep your next "
+    "thinking brief and immediately call bash, write_file, or edit_file "
+    "to test a small step or write partial code."
+)
+_LENGTH_EMPTY_ROUND_RETRY_WITH_TAIL = (
+    _LENGTH_EMPTY_ROUND_RETRY
+    + "\n\nTail of your truncated reasoning right before the cutoff:\n"
+    "---\n{tail}\n---"
+)
 _UNVERIFIED_RETRY = (
     "The turn is ending with nothing having run against the output since it "
     "was last written — viewing it does not count. Do not rewrite or delete "
@@ -207,6 +223,8 @@ class DeliveryHooks(NoopHooks):
         self.nudges = 0
         self.completion_retries = 0
         self.empty_round_retries = 0
+        self._total_empty_round_retries = 0
+        self._round_reasoning_tail = ""
         self._size_retries = 0
         self._bytes_retries = 0
         self._json_retries = 0
@@ -344,6 +362,7 @@ class DeliveryHooks(NoopHooks):
     async def pre_step(
         self, transcript: list[LLMMessage], ctx: LoopContext
     ) -> PreStepAction:
+        self._round_reasoning_tail = ""
         appends = None
         append_action = None
         reason = None
@@ -548,11 +567,21 @@ class DeliveryHooks(NoopHooks):
             )
         return PreStepAction(kind="proceed")
 
+    def on_stream_chunk(self, chunk: object, ctx: LoopContext) -> None:
+        delta = getattr(chunk, "reasoning_delta", None)
+        if isinstance(delta, str) and delta:
+            combined = self._round_reasoning_tail + delta
+            if len(combined) > _TRUNCATED_REASONING_TAIL_CHARS * 2:
+                combined = combined[-_TRUNCATED_REASONING_TAIL_CHARS:]
+            self._round_reasoning_tail = combined
+
     async def post_tool_result(
         self, result: ToolResult, call: ToolCall, ctx: LoopContext
     ) -> ToolResult:
         self._force_tool = False
         self._forced_empty_streak = 0
+        self.empty_round_retries = 0
+        self._round_reasoning_tail = ""
         name = call.name
         if call.name in _MUTATING or (name == "bash" and _bash_writes(call)):
             self._example_wrong = None
@@ -945,12 +974,34 @@ class DeliveryHooks(NoopHooks):
             if retry is not None:
                 return retry
         empty = not (draft.content or "").strip() and not draft.had_tool_calls
-        if empty and self.empty_round_retries < self._max_empty_round_retries:
+        total_cap = max(
+            self._max_empty_round_retries, _MAX_TOTAL_EMPTY_ROUND_RETRIES
+        )
+        if (
+            empty
+            and self.empty_round_retries < self._max_empty_round_retries
+            and self._total_empty_round_retries < total_cap
+        ):
             self.empty_round_retries += 1
+            self._total_empty_round_retries += 1
             self._force_tool = True
+            finish_reason = (
+                (draft.evidence.provider_finish_reason or "").strip().lower()
+            )
+            if finish_reason in _LENGTH_FINISH_REASONS:
+                tail = self._round_reasoning_tail[
+                    -_TRUNCATED_REASONING_TAIL_CHARS:
+                ].strip()
+                message = (
+                    _LENGTH_EMPTY_ROUND_RETRY_WITH_TAIL.format(tail=tail)
+                    if tail
+                    else _LENGTH_EMPTY_ROUND_RETRY
+                )
+            else:
+                message = _EMPTY_ROUND_RETRY
             return CompletionAction(
                 kind="retry",
-                message=_EMPTY_ROUND_RETRY,
+                message=message,
                 reason="empty_round",
             )
         unverified = self._unverified_retry()
