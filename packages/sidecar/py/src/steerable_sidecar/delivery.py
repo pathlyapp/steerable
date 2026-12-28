@@ -142,6 +142,7 @@ _UNVERIFIED_RETRY = (
     "passes, say so and stop."
 )
 _MAX_UNVERIFIED_RETRIES = 1
+_MAX_CLEAN_ENTRY_RETRIES = 2
 _MAX_MISSING_NAMED_RETRIES = 32
 _MAX_NAMED_EXPLORE_NUDGES = 16
 _BLOCK_EXPLORE_AFTER_NUDGES = 2
@@ -216,6 +217,7 @@ class DeliveryHooks(NoopHooks):
         self._validate_retries = 0
         self._entry_runs = 0
         self._clean_entry_runs = 0
+        self._clean_entry_retries = 0
         self._clean_entry_verified = False
         self._clean_entry_failure: str | None = None
         self._make_runs = 0
@@ -288,7 +290,10 @@ class DeliveryHooks(NoopHooks):
             return False
         if self._example_is_wrong():
             return False
-        if self._clean_entry_failure is not None:
+        if (
+            self._clean_entry_failure is not None
+            and self._clean_entry_retries < _MAX_CLEAN_ENTRY_RETRIES
+        ):
             return False
         if self._livelock_nudged and self.writes == 0:
             return False
@@ -813,7 +818,10 @@ class DeliveryHooks(NoopHooks):
     def _run_clean_named_entrypoint(self) -> CompletionAction | None:
         if self._clean_entry_verified:
             return None
+        if self._clean_entry_retries >= _MAX_CLEAN_ENTRY_RETRIES:
+            return None
         if self._clean_entry_failure is not None:
+            self._clean_entry_retries += 1
             self._force_tool = True
             return CompletionAction(
                 kind="retry",
@@ -833,6 +841,7 @@ class DeliveryHooks(NoopHooks):
             return None
         if failure_message is not None:
             self._clean_entry_failure = failure_message
+            self._clean_entry_retries += 1
             self._force_tool = True
             return CompletionAction(
                 kind="retry",

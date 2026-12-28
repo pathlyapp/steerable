@@ -17,6 +17,7 @@ from .delivery_paths import (
     _CHECKER_FILENAMES,
     _CHECKER_NAME,
     _IMAGE_SUFFIXES,
+    _NON_SIDE_EFFECT_NAMES,
     _SIDE_EFFECT_SUFFIXES,
     _SOURCE_SUFFIXES,
     _entrypoint_needs_missing_input,
@@ -869,6 +870,7 @@ def execute_clean_named_entrypoint(
                 path
                 for path in required
                 if Path(path).suffix.lower() in _SIDE_EFFECT_SUFFIXES
+                and Path(path).name.lower() not in _NON_SIDE_EFFECT_NAMES
                 and _file_ready(path)
             ]
             + list(named_side_effect_output_paths(instruction, named))

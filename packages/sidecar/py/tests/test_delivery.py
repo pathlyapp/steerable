@@ -2784,6 +2784,112 @@ async def test_named_entrypoint_does_not_recreate_preexisting_input(
 
 
 @pytest.mark.asyncio
+async def test_named_entrypoint_ignores_preexisting_input_in_save_sentence(
+    tmp_path: Path,
+) -> None:
+    drawing = tmp_path / "e0fe7718e6.png"
+    drawing.write_bytes(b"\x89PNG\r\n\x1a\ninput")
+    script = tmp_path / "build_part.py"
+    part = tmp_path / "part.FCStd"
+    hooks = DeliveryHooks(
+        instruction=(
+            f"Write a FreeCAD Python script at {script} that saves the part "
+            f"shown in the engineering drawing at {drawing} to {part} next "
+            "to the script."
+        ),
+        named_outputs=(str(script), str(drawing), str(part)),
+    )
+    script.write_text("raise RuntimeError('must not run')\n", encoding="utf-8")
+    part.write_bytes(b"PK\x03\x04solid")
+
+    action = await hooks.before_completion(_draft(tools=2), LoopContext())
+
+    assert action.kind == "accept"
+    assert drawing.read_bytes() == b"\x89PNG\r\n\x1a\ninput"
+
+
+@pytest.mark.asyncio
+async def test_named_entrypoint_ignores_preexisting_given_engine_script(
+    tmp_path: Path,
+) -> None:
+    engine_dir = tmp_path / "engine"
+    engine_dir.mkdir()
+    apply_py = engine_dir / "apply.py"
+    apply_py.write_text("raise SystemExit(1)\n", encoding="utf-8")
+    rules = tmp_path / "rules.json"
+    ordering = tmp_path / "ordering.txt"
+    hooks = DeliveryHooks(
+        instruction=(
+            f"You are given:\n- `{apply_py}` — the rule engine\n"
+            f"Create:\n- `{rules}` — a JSON array\n- `{ordering}` — rule order\n"
+        ),
+        named_outputs=(str(apply_py), str(rules), str(ordering)),
+    )
+    rules.write_text('[{"name": "r1"}]\n', encoding="utf-8")
+    ordering.write_text("r1\n", encoding="utf-8")
+
+    action = await hooks.before_completion(_draft(tools=2), LoopContext())
+
+    assert action.kind == "accept"
+    assert rules.read_text(encoding="utf-8") == '[{"name": "r1"}]\n'
+    assert ordering.read_text(encoding="utf-8") == "r1\n"
+
+
+@pytest.mark.asyncio
+async def test_named_entrypoint_ignores_manifest_side_effects(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "dispatch.py"
+    reqs = tmp_path / "requirements.txt"
+    hooks = DeliveryHooks(
+        instruction=f"Write {script} and {reqs}.",
+        named_outputs=(str(script), str(reqs)),
+    )
+    script.write_text("raise RuntimeError('must not run')\n", encoding="utf-8")
+    reqs.write_text("pytest==8.0.0\n", encoding="utf-8")
+
+    action = await hooks.before_completion(_draft(tools=2), LoopContext())
+
+    assert action.kind == "accept"
+    assert reqs.read_text(encoding="utf-8") == "pytest==8.0.0\n"
+
+
+@pytest.mark.asyncio
+async def test_named_entrypoint_clean_caps_total_retries_across_edits(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "weights.npy"
+    script = tmp_path / "steal.py"
+    hooks = DeliveryHooks(
+        instruction=(
+            f"Write {script}. When run it must save the matrix to {output}."
+        ),
+        named_outputs=(str(script), str(output)),
+    )
+    script.write_text("raise RuntimeError('broken')\n", encoding="utf-8")
+    output.write_bytes(b"stale")
+
+    for idx in range(2):
+        action = await hooks.before_completion(_draft(tools=2 + idx), LoopContext())
+        assert action.kind == "retry"
+        assert action.reason == "named_entrypoint_clean"
+        await hooks.post_tool_result(
+            ToolResult(success=True),
+            ToolCall(
+                id=f"edit-{idx}",
+                name="edit_file",
+                arguments={"path": str(script), "edits": []},
+            ),
+            LoopContext(),
+        )
+
+    hooks.ran_since_write = True
+    final_action = await hooks.before_completion(_draft(tools=4), LoopContext())
+    assert final_action.kind == "accept"
+    assert output.read_bytes() == b"stale"
+
+
+@pytest.mark.asyncio
 async def test_named_entrypoint_recreates_output_existing_before_hook(
     tmp_path: Path,
 ) -> None:

@@ -185,6 +185,15 @@ _EXAMPLE_ROOTS = ("/app/", "/tmp/", "/workspace/", "/home/agent/")
 _SIDE_EFFECT_SUFFIXES = frozenset(
     {".bmp", ".png", ".ppm", ".txt", ".npy", ".csv", ".json", ".fasta", ".fa"}
 )
+_NON_SIDE_EFFECT_NAMES = frozenset(
+    {
+        "requirements.txt",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "composer.json",
+    }
+)
 _SIDE_EFFECT_OUTPUT_VERB = re.compile(
     r"\b(?:write|save|output|produce|create|generate|emit)\b"
     r"|\bwritten\s+to\b",
@@ -446,14 +455,46 @@ def _entrypoint_needs_missing_input(
     return False
 
 
+def _script_is_written_output(instruction: str, raw: str) -> bool:
+    """True when the instruction asks the agent to write/create this script."""
+    path = Path(raw)
+    labels = tuple(label for label in (raw, path.name) if label)
+    if not labels:
+        return False
+    for sentence in _INSTRUCTION_SENTENCE.split(instruction or ""):
+        for label in labels:
+            if label not in sentence:
+                continue
+            escaped = re.escape(label)
+            if re.search(
+                rf"\b(?:write|create|implement|save|generate|produce)\b"
+                rf"(?:[^.\n;]{{0,60}}?\b(?:called|named|titled|at|to|as)\s+"
+                rf"|\s+(?:a\s+|an\s+|the\s+)?)"
+                rf"[`'\"]?{escaped}(?=$|[\s.,;:!?)'\"`\]])",
+                sentence,
+                re.IGNORECASE,
+            ):
+                return True
+    return False
+
+
 def _named_side_effect_scripts(
-    named: tuple[str, ...], missing: tuple[str, ...]
+    named: tuple[str, ...],
+    missing: tuple[str, ...],
+    *,
+    instruction: str = "",
+    required: tuple[str, ...] = (),
 ) -> list[tuple[str, Path]]:
     """Named ``.py``/``.js`` to run when a named side-effect file is still missing."""
     if not any(Path(path).suffix.lower() in _SIDE_EFFECT_SUFFIXES for path in missing):
         return []
+    required_set = set(required)
     pairs: list[tuple[str, Path]] = []
+    seen: set[str] = set()
     for raw in named:
+        if raw in seen:
+            continue
+        seen.add(raw)
         path = Path(raw)
         suffix = path.suffix.lower()
         if suffix not in {".py", ".js"}:
@@ -462,9 +503,43 @@ def _named_side_effect_scripts(
             continue
         if not _file_ready(raw):
             continue
+        if (
+            raw not in required_set
+            and not _script_is_written_output(instruction, raw)
+        ):
+            continue
         interp = "python3" if suffix == ".py" else "node"
         pairs.append((f"{interp} {path.name}", path))
     return pairs
+
+
+def _side_effect_is_produced_output(instruction: str, raw: str) -> bool:
+    """True when the instruction explicitly names ``raw`` as a written output."""
+    path = Path(raw)
+    labels = tuple(label for label in (raw, path.name) if label)
+    if not labels:
+        return False
+    for sentence in _INSTRUCTION_SENTENCE.split(instruction or ""):
+        for label in labels:
+            if label not in sentence:
+                continue
+            escaped = re.escape(label)
+            if re.search(
+                rf"(?:"
+                rf"\b(?:written|saved|exported|emitted|outputted)\s+"
+                rf"(?:to|into|at|as)\s+"
+                rf"|\b(?:write|save|output|produce|create|generate|emit)\s+"
+                rf"(?:(?:a|an|the|its|your)\s+)?"
+                rf"(?:(?:output|result|final|new|updated|generated|recovered)\s+)?"
+                rf"(?:file\s+)?(?:(?:to|into|at|as)\s+)?"
+                rf"|\b(?:write|save|output|produce|create|generate|emit)"
+                rf"[^.\n;]{{0,80}}?\b(?:to|into|as)\s+"
+                rf")[`'\"]?{escaped}(?=$|[\s.,;:!?)'\"`\]])",
+                sentence,
+                re.IGNORECASE,
+            ):
+                return True
+    return False
 
 
 def named_side_effect_output_paths(
@@ -476,18 +551,14 @@ def named_side_effect_output_paths(
     This semantic pass covers stale outputs that predate the hook without
     treating a provided input image or dataset as disposable.
     """
-    sentences = tuple(_INSTRUCTION_SENTENCE.split(instruction or ""))
     found: list[str] = []
     for raw in named:
         path = Path(raw)
         if path.suffix.lower() not in _SIDE_EFFECT_SUFFIXES or not _file_ready(raw):
             continue
-        labels = {raw, path.name}
-        if any(
-            _SIDE_EFFECT_OUTPUT_VERB.search(sentence)
-            and any(label and label in sentence for label in labels)
-            for sentence in sentences
-        ):
+        if path.name.lower() in _NON_SIDE_EFFECT_NAMES:
+            continue
+        if _side_effect_is_produced_output(instruction, raw):
             found.append(raw)
     return tuple(dict.fromkeys(found))
 
@@ -510,7 +581,12 @@ def named_entrypoint_pairs(
         pairs.append((command, script))
     if not pairs:
         pairs.extend(
-            _named_side_effect_scripts((*named, *required), side_effects)
+            _named_side_effect_scripts(
+                (*named, *required),
+                side_effects,
+                instruction=instruction,
+                required=required,
+            )
         )
     return pairs
 
