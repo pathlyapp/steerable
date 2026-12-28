@@ -4,6 +4,17 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.44](https://github.com/pathlyapp/steerable/compare/v0.14.43...v0.14.44) - 2026-12-28
+
+### Added
+
+- **engine:** Adopt Keel 1.0.23 sidecar artifacts.
+- **shell,runtime,cli:** Switch default sidecar engine and runtime bundles to native Rust.
+
+### Fixed
+
+- **runtime,sidecar:** Merge streamed reasoning_details deltas and add configurable bash timeout.
+
 ## [0.14.43](https://github.com/pathlyapp/steerable/compare/v0.14.42...v0.14.43) - 2026-12-26
 
 ### Fixed
