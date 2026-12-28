@@ -19,9 +19,10 @@ describe('SidecarSupervisor engine toggle', () => {
     }
   });
 
-  it('defaults to python and respects STEERABLE_SIDECAR_ENGINE and explicit option', () => {
-    expect(resolveSidecarEngine(undefined, {})).toBe('python');
+  it('defaults to rust and respects STEERABLE_SIDECAR_ENGINE and explicit option', () => {
+    expect(resolveSidecarEngine(undefined, {})).toBe('rust');
     expect(resolveSidecarEngine(undefined, { STEERABLE_SIDECAR_ENGINE: 'python' })).toBe('python');
+    expect(resolveSidecarEngine(undefined, { STEERABLE_SIDECAR_ENGINE: ' PYTHON ' })).toBe('python');
     expect(resolveSidecarEngine(undefined, { STEERABLE_SIDECAR_ENGINE: 'rust' })).toBe('rust');
     expect(resolveSidecarEngine(undefined, { STEERABLE_SIDECAR_ENGINE: ' RUST ' })).toBe('rust');
     expect(resolveSidecarEngine('python', { STEERABLE_SIDECAR_ENGINE: 'rust' })).toBe('python');

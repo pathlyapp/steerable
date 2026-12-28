@@ -152,11 +152,20 @@ function runtimeChecks(
   env: NodeJS.ProcessEnv,
   deep: boolean,
 ): DoctorCheck[] {
+  const envBinary = env.STEERABLE_SIDECAR_BINARY?.trim();
   const envPython = env.STEERABLE_SIDECAR_PYTHON?.trim();
   const envRunner = env.STEERABLE_PYTHON?.trim();
-  if (envPython || envRunner) {
+  if (envBinary || envPython || envRunner) {
     const rows: DoctorCheck[] = [];
-    if (envPython) {
+    if (envBinary) {
+      rows.push({
+        id: 'sidecar_python',
+        label: 'sidecar 运行时',
+        status: existsSync(envBinary) ? 'ok' : 'fail',
+        detail: `env ${envBinary}`,
+        ...(existsSync(envBinary) ? {} : { fix: '检查 STEERABLE_SIDECAR_BINARY 指向的文件是否存在' }),
+      });
+    } else if (envPython) {
       rows.push({
         id: 'sidecar_python',
         label: 'sidecar Python',
@@ -173,18 +182,26 @@ function runtimeChecks(
         detail: `env ${envRunner}`,
         ...(existsSync(envRunner) ? {} : { fix: '检查 STEERABLE_PYTHON 指向的文件是否存在' }),
       });
+    } else if (envBinary) {
+      rows.push({
+        id: 'run_code_python',
+        label: 'run_code Python',
+        status: 'skip',
+        detail: '可选（未设 STEERABLE_PYTHON，默认使用内置 run_js）',
+      });
     }
     return rows;
   }
   if (platform.kind === 'ok') {
     const runtime = platform.runtime;
     const deepFailure = deep ? verifyPlatformRuntimeDeep(runtime) : null;
-    const detail = `package ${runtime.packageName} ${runtime.manifest.packageVersion}`.trim();
+    const kindTag = runtime.sidecarBinary ? 'native' : 'python';
+    const detail = `package ${runtime.packageName} ${runtime.manifest.packageVersion} (${kindTag})`.trim();
     if (deepFailure) {
       return [
         {
           id: 'sidecar_python',
-          label: 'sidecar Python',
+          label: 'sidecar 运行时',
           status: 'fail',
           detail: `${detail}；${deepFailure.detail}`,
           fix: cliText('runtime.reinstall'),
@@ -192,15 +209,22 @@ function runtimeChecks(
         {
           id: 'run_code_python',
           label: 'run_code Python',
-          status: 'fail',
-          detail: cliText('doctor.sameFix'),
-          fix: cliText('runtime.reinstall'),
+          status: runtime.runCodePython ? 'fail' : 'skip',
+          detail: runtime.runCodePython ? cliText('doctor.sameFix') : '可选',
+          ...(runtime.runCodePython ? { fix: cliText('runtime.reinstall') } : {}),
         },
       ];
     }
     return [
-      { id: 'sidecar_python', label: 'sidecar Python', status: 'ok', detail },
-      { id: 'run_code_python', label: 'run_code Python', status: 'ok', detail: 'package' },
+      { id: 'sidecar_python', label: 'sidecar 运行时', status: 'ok', detail },
+      runtime.runCodePython
+        ? { id: 'run_code_python', label: 'run_code Python', status: 'ok', detail: 'package' }
+        : {
+            id: 'run_code_python',
+            label: 'run_code Python',
+            status: 'skip',
+            detail: '可选（原生 sidecar 不携带 Python，可设 STEERABLE_PYTHON 或使用 run_js）',
+          },
     ];
   }
   const fix =
@@ -210,7 +234,7 @@ function runtimeChecks(
   return [
     {
       id: 'sidecar_python',
-      label: 'sidecar Python',
+      label: 'sidecar 运行时',
       status: 'fail',
       detail: platform.detail,
       fix,
@@ -218,9 +242,8 @@ function runtimeChecks(
     {
       id: 'run_code_python',
       label: 'run_code Python',
-      status: 'fail',
-      detail: cliText('doctor.sameFix'),
-      fix,
+      status: 'skip',
+      detail: '可选（原生 sidecar 无需 Python）',
     },
   ];
 }

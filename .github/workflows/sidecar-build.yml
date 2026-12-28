@@ -64,22 +64,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Package pure-Python wheels and download the verified native wheel
-        run: |
-          uv build --all-packages --out-dir dist/py
-          rm -f dist/py/steerable_example_*.whl dist/py/steerable_example_*.tar.gz
-          python scripts/fetch_verified_artifacts.py wheel \
-            --artifact-lock \
-            --platform ${{ matrix.wheel_platform }} \
-            --out dist/py
       - name: Confirm the runner architecture matches the target
-        # Labels like `macos-latest` can change architecture over time; a bundle
-        # built for the wrong arch installs and then fails at import. The
-        # target name is the contract, so check it before spending the build.
         run: |
           arch=$(python -c "import platform; print(platform.machine().lower())")
           case "${{ matrix.target }}" in
@@ -92,25 +80,29 @@ jobs:
             exit 1
           fi
           echo "::notice::runner architecture $arch matches ${{ matrix.target }}"
-
-      - name: Build sidecar bundle
-        # 320 MB per-target size budget. The build uses the
-        # `install_only_stripped` python-build-standalone variant (~300 MB
-        # unpacked on Linux x64 vs ~700 MB for `install_only`); strip +
-        # aggressive then removes unused stdlib, __pycache__, dist-info
-        # metadata, pip/setuptools, and third-party tests/examples/docs.
+      - name: Fetch verified native Rust sidecar binary
         run: |
-          python packages/sidecar/build/build_sidecar.py \
-            --from-wheels dist/py \
+          mkdir -p dist/sidecar-raw dist/sidecar-bundle/${{ matrix.target }}
+          bin_path=$(python scripts/fetch_verified_artifacts.py sidecar \
+            --artifact-lock \
             --target ${{ matrix.target }} \
-            --strip-stdlib \
-            --aggressive \
-            --budget-mb 320
+            --out dist/sidecar-raw | tail -n 1)
+          python scripts/fetch_verified_artifacts.py smoke-sidecar \
+            --binary "$bin_path" \
+            --artifact-lock
+          exe_name="steerable-sidecar"
+          if [ "${{ matrix.target }}" = "win32-x64" ]; then
+            exe_name="steerable-sidecar.exe"
+          fi
+          cp "$bin_path" "dist/sidecar-bundle/${{ matrix.target }}/${exe_name}"
+          chmod +x "dist/sidecar-bundle/${{ matrix.target }}/${exe_name}" || true
+
       - name: Report bundle size
         run: |
-          python -c "import json,pathlib; m=json.loads(pathlib.Path('packages/sidecar/dist/python-runtime/${{ matrix.target }}/manifest.json').read_text()); mb=m['totalBytes']/1024/1024; print(f'::notice title=Sidecar bundle size::${{ matrix.target }}: {mb:.1f} MB')"
+          python -c "import pathlib; files=[p for p in pathlib.Path('dist/sidecar-bundle/${{ matrix.target }}').rglob('*') if p.is_file()]; mb=sum(p.stat().st_size for p in files)/1024/1024; print(f'::notice title=Sidecar binary size::${{ matrix.target }}: {mb:.1f} MB')"
+
       - uses: actions/upload-artifact@v5
         with:
           name: steerable-sidecar-${{ matrix.target }}
-          path: packages/sidecar/dist/python-runtime/${{ matrix.target }}
+          path: dist/sidecar-bundle/${{ matrix.target }}
           if-no-files-found: error

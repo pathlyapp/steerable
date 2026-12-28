@@ -140,8 +140,9 @@ jobs:
           problems = []
           for target, path in present.items():
               descriptor = json.loads((path / "runtime.json").read_text())
-              if not (path / descriptor["sidecarPython"]).is_file():
-                  problems.append(f"{target}: interpreter {descriptor['sidecarPython']} is not in the package")
+              sidecar_rel = descriptor.get("sidecarBinary") or descriptor.get("sidecarPython")
+              if not sidecar_rel or not (path / sidecar_rel).is_file():
+                  problems.append(f"{target}: sidecar executable {sidecar_rel!r} is not in the package")
               if not descriptor["files"]:
                   problems.append(f"{target}: runtime.json declares no files to verify")
               if target == "win32-x64" and (

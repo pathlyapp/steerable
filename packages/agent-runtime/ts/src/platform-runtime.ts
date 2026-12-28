@@ -33,8 +33,9 @@ export interface PlatformRuntimeManifest {
   engineVersion: string;
   /** Package version that shipped the bundle. */
   packageVersion: string;
-  sidecarPython: string;
-  runCodePython: string;
+  sidecarBinary: string | null;
+  sidecarPython: string | null;
+  runCodePython: string | null;
   egressProxy: string | null;
   winSpawnHelper: string | null;
   files: RuntimeFile[];
@@ -45,8 +46,9 @@ export interface PlatformRuntime {
   manifest: PlatformRuntimeManifest;
   packageName: string;
   packageDir: string;
-  sidecarPython: string;
-  runCodePython: string;
+  sidecarBinary: string | null;
+  sidecarPython: string | null;
+  runCodePython: string | null;
   egressProxy: string | null;
   winSpawnHelper: string | null;
 }
@@ -133,19 +135,57 @@ function resolveUncached(): PlatformRuntimeResult {
   if (typeof manifest === 'string') {
     return { kind: 'error', reason: 'invalid_manifest', target, detail: manifest };
   }
-  const sidecarPython = resolveDeclaredFile(packageDir, manifest.sidecarPython);
-  const runCodePython = resolveDeclaredFile(packageDir, manifest.runCodePython);
-  if (!sidecarPython || !runCodePython) {
+  const sidecarBinary = manifest.sidecarBinary
+    ? resolveDeclaredFile(packageDir, manifest.sidecarBinary)
+    : null;
+  if (manifest.sidecarBinary && !sidecarBinary) {
     return {
       kind: 'error',
       reason: 'invalid_manifest',
       target,
-      detail: `${packageName}: declared interpreter is missing from the package`,
+      detail: `${packageName}: declared sidecarBinary is missing from the package`,
     };
   }
-  const sidecarDigest = manifest.files.find((file) => file.path === manifest.sidecarPython);
-  const mismatch = sidecarDigest ? verifyFile(packageDir, sidecarDigest) : null;
-  if (mismatch) return { ...mismatch, target };
+  const sidecarPython = manifest.sidecarPython
+    ? resolveDeclaredFile(packageDir, manifest.sidecarPython)
+    : null;
+  if (manifest.sidecarPython && !sidecarPython) {
+    return {
+      kind: 'error',
+      reason: 'invalid_manifest',
+      target,
+      detail: `${packageName}: declared sidecarPython is missing from the package`,
+    };
+  }
+  const runCodePython = manifest.runCodePython
+    ? resolveDeclaredFile(packageDir, manifest.runCodePython)
+    : null;
+  if (manifest.runCodePython && !runCodePython) {
+    return {
+      kind: 'error',
+      reason: 'invalid_manifest',
+      target,
+      detail: `${packageName}: declared runCodePython is missing from the package`,
+    };
+  }
+  if (!sidecarBinary && !sidecarPython) {
+    return {
+      kind: 'error',
+      reason: 'invalid_manifest',
+      target,
+      detail: `${packageName}: declared sidecar executable is missing from the package`,
+    };
+  }
+  if (manifest.sidecarBinary) {
+    const binDigest = manifest.files.find((file) => file.path === manifest.sidecarBinary);
+    const binMismatch = binDigest ? verifyFile(packageDir, binDigest) : null;
+    if (binMismatch) return { ...binMismatch, target };
+  }
+  if (manifest.sidecarPython) {
+    const sidecarDigest = manifest.files.find((file) => file.path === manifest.sidecarPython);
+    const mismatch = sidecarDigest ? verifyFile(packageDir, sidecarDigest) : null;
+    if (mismatch) return { ...mismatch, target };
+  }
   const proxy = manifest.egressProxy ? resolveDeclaredFile(packageDir, manifest.egressProxy) : null;
   const proxyDigest = manifest.files.find((file) => file.path === manifest.egressProxy);
   if (proxy && proxyDigest) {
@@ -158,6 +198,7 @@ function resolveUncached(): PlatformRuntimeResult {
       manifest,
       packageName,
       packageDir,
+      sidecarBinary,
       sidecarPython,
       runCodePython,
       egressProxy: proxy,
@@ -193,11 +234,14 @@ function readManifest(manifestPath: string, target: RuntimeTarget, packageName: 
   const record = raw as Record<string, unknown>;
   if (record.schemaVersion !== 1) return `${packageName}: unknown runtime.json schemaVersion`;
   if (record.target !== target) return `${packageName}: runtime.json targets ${String(record.target)}`;
-  if (typeof record.sidecarPython !== 'string' || !record.sidecarPython) {
-    return `${packageName}: runtime.json has no sidecarPython`;
-  }
-  if (typeof record.runCodePython !== 'string' || !record.runCodePython) {
-    return `${packageName}: runtime.json has no runCodePython`;
+  const sidecarBinary =
+    typeof record.sidecarBinary === 'string' && record.sidecarBinary ? record.sidecarBinary : null;
+  const sidecarPython =
+    typeof record.sidecarPython === 'string' && record.sidecarPython ? record.sidecarPython : null;
+  const runCodePython =
+    typeof record.runCodePython === 'string' && record.runCodePython ? record.runCodePython : null;
+  if (!sidecarBinary && !sidecarPython) {
+    return `${packageName}: runtime.json declares neither sidecarBinary nor sidecarPython`;
   }
   const files: RuntimeFile[] = [];
   if (Array.isArray(record.files)) {
@@ -215,8 +259,9 @@ function readManifest(manifestPath: string, target: RuntimeTarget, packageName: 
     target,
     engineVersion: typeof record.engineVersion === 'string' ? record.engineVersion : '',
     packageVersion: typeof record.packageVersion === 'string' ? record.packageVersion : '',
-    sidecarPython: record.sidecarPython,
-    runCodePython: record.runCodePython,
+    sidecarBinary,
+    sidecarPython,
+    runCodePython,
     egressProxy: typeof record.egressProxy === 'string' && record.egressProxy ? record.egressProxy : null,
     winSpawnHelper:
       typeof record.winSpawnHelper === 'string' && record.winSpawnHelper ? record.winSpawnHelper : null,

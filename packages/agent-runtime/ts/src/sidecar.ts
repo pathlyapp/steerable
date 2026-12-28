@@ -40,10 +40,28 @@ export function resolveRuntimePython(): string {
   const explicit = process.env.STEERABLE_SIDECAR_PYTHON?.trim();
   if (explicit) return explicit;
   const platform = resolvePlatformRuntime();
-  if (platform.kind === 'ok') return platform.runtime.sidecarPython;
+  if (platform.kind === 'ok' && platform.runtime.sidecarPython) {
+    return platform.runtime.sidecarPython;
+  }
   const venv = frameworkVenvPython();
   if (venv) return venv;
   return process.env.STEERABLE_PYTHON?.trim() || 'python3';
+}
+
+/**
+ * Native Rust `steerable-sidecar` binary when configured via env or installed
+ * via `@steerable/runtime-<target>`.
+ */
+export function resolveRuntimeSidecarBinary(
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const explicit = env.STEERABLE_SIDECAR_BINARY?.trim();
+  if (explicit && existsSync(explicit)) return explicit;
+  const platform = resolvePlatformRuntime();
+  if (platform.kind === 'ok' && platform.runtime.sidecarBinary) {
+    return platform.runtime.sidecarBinary;
+  }
+  return null;
 }
 
 /**
@@ -232,18 +250,25 @@ export class SidecarProcess extends EventEmitter {
   }
 
   private async spawnOnce(): Promise<void> {
-    const python = this.options.python ?? resolveRuntimePython();
+    const mergedEnv = { ...process.env, ...this.options.env };
+    const wantPythonEngine =
+      Boolean(this.options.python) ||
+      mergedEnv.STEERABLE_SIDECAR_ENGINE?.trim().toLowerCase() === 'python';
+    const nativeBinary = wantPythonEngine
+      ? null
+      : resolveRuntimeSidecarBinary(mergedEnv);
+    const executable = nativeBinary ?? (this.options.python ?? resolveRuntimePython());
     const entry =
-      this.options.entryModule === null
+      nativeBinary !== null || this.options.entryModule === null
         ? null
         : (this.options.entryModule ?? 'steerable_sidecar');
     const args = [
       ...(entry === null ? [] : ['-m', entry]),
       ...(this.options.args ?? []),
     ];
-    const child = spawn(python, args, {
+    const child = spawn(executable, args, {
       cwd: this.options.cwd,
-      env: { ...process.env, ...this.options.env },
+      env: mergedEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;

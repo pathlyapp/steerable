@@ -299,12 +299,17 @@ struct HostPaths {
     app_root: PathBuf,
     web_dist: PathBuf,
     engine_dir: Option<PathBuf>,
+    sidecar_binary: Option<PathBuf>,
     sidecar_python: Option<PathBuf>,
 }
 
 impl HostPaths {
     fn apply_runtime_env(&self, command: &mut Command, python_runner: Option<PathBuf>) {
-        if let Some(sidecar_python) = &self.sidecar_python {
+        if let Some(sidecar_binary) = &self.sidecar_binary {
+            command.env("STEERABLE_SIDECAR_ENGINE", "rust");
+            command.env("STEERABLE_SIDECAR_BINARY", sidecar_binary);
+        } else if let Some(sidecar_python) = &self.sidecar_python {
+            command.env("STEERABLE_SIDECAR_ENGINE", "python");
             command.env("STEERABLE_SIDECAR_PYTHON", sidecar_python);
         }
         if let Some(engine_dir) = &self.engine_dir {
@@ -364,23 +369,36 @@ impl HostPaths {
             return Ok(None);
         };
         if python_runner_mode == "sidecar" {
-            let runner = self
-                .sidecar_python
-                .clone()
-                .ok_or_else(|| "packaged Python sidecar runtime is missing".to_string())?;
-            python_runner::configure(
-                app,
-                RunnerSetup {
-                    user_data: user_data.to_path_buf(),
-                    node: self.node.clone(),
-                    engine_dir: self.engine_dir.clone(),
-                    lock: None,
-                    target_name: platform_tag().into(),
-                    supported: false,
-                    active_runner: Some(runner.clone()),
-                },
-            );
-            return Ok(Some(runner));
+            if let Some(runner) = self.sidecar_python.clone() {
+                python_runner::configure(
+                    app,
+                    RunnerSetup {
+                        user_data: user_data.to_path_buf(),
+                        node: self.node.clone(),
+                        engine_dir: self.engine_dir.clone(),
+                        lock: None,
+                        target_name: platform_tag().into(),
+                        supported: false,
+                        active_runner: Some(runner.clone()),
+                    },
+                );
+                return Ok(Some(runner));
+            }
+            if !engine_dir.join("python-runner").exists() {
+                python_runner::configure(
+                    app,
+                    RunnerSetup {
+                        user_data: user_data.to_path_buf(),
+                        node: self.node.clone(),
+                        engine_dir: self.engine_dir.clone(),
+                        lock: None,
+                        target_name: platform_tag().into(),
+                        supported: false,
+                        active_runner: None,
+                    },
+                );
+                return Ok(None);
+            }
         }
         let lock: PythonRunnerLock = serde_json::from_str(
             &std::fs::read_to_string(engine_dir.join("python-runner-lock.json"))
@@ -393,7 +411,7 @@ impl HostPaths {
             .get(target_name)
             .ok_or_else(|| format!("Python runner does not support {target_name}"))?;
 
-        let active_runner = if python_runner_mode == "bundle" {
+        let active_runner = if matches!(python_runner_mode, "bundle" | "sidecar") {
             let runner = engine_dir.join("python-runner").join(&target.runner);
             runner
                 .is_file()
@@ -444,6 +462,7 @@ impl HostPaths {
                     }),
                 app_root,
                 engine_dir: None,
+                sidecar_binary: env::var_os("STEERABLE_SIDECAR_BINARY").map(PathBuf::from),
                 sidecar_python: env::var_os("STEERABLE_SIDECAR_PYTHON").map(PathBuf::from),
             });
         }
@@ -455,6 +474,19 @@ impl HostPaths {
         let resource_dir = node_compatible_path(&resource_dir);
         let host_root = resource_dir.join("node-host");
         let app_root = host_root.join("app-dist");
+        let engine_dir = resource_dir.join("engine");
+        let sidecar_exe = platform_binary("steerable-sidecar");
+        let sidecar_binary = [
+            engine_dir.join(&sidecar_exe),
+            engine_dir.join(platform_tag()).join(&sidecar_exe),
+            resource_dir
+                .join("rust-runtime")
+                .join(platform_tag())
+                .join(&sidecar_exe),
+        ]
+        .into_iter()
+        .find(|candidate| candidate.is_file());
+
         let python_name = if cfg!(windows) {
             "python.exe"
         } else {
@@ -468,13 +500,15 @@ impl HostPaths {
             python_root.join("bin").join(python_name),
         ]
         .into_iter()
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| {
-            format!(
-                "packaged Python sidecar runtime is missing under {}",
-                python_root.display()
-            )
-        })?;
+        .find(|candidate| candidate.is_file());
+
+        if sidecar_binary.is_none() && sidecar_python.is_none() {
+            return Err(format!(
+                "packaged sidecar runtime is missing under {} (expected {})",
+                engine_dir.display(),
+                sidecar_exe
+            ));
+        }
         Ok(Self {
             node: env::var_os("DEEPPATH_TAURI_NODE")
                 .map(PathBuf::from)
@@ -485,8 +519,9 @@ impl HostPaths {
                 .join("server.js"),
             web_dist: host_root.join("web-dist"),
             app_root,
-            engine_dir: Some(resource_dir.join("engine")),
-            sidecar_python: Some(sidecar_python),
+            engine_dir: Some(engine_dir),
+            sidecar_binary,
+            sidecar_python,
         })
     }
 }
@@ -502,6 +537,15 @@ fn host_runtime_document(
         "webDist".to_string(),
         serde_json::Value::String(web_dist.display().to_string()),
     );
+    if let Some(engine_dir) = engine_dir {
+        let sidecar_bin = engine_dir.join(platform_binary("steerable-sidecar"));
+        if sidecar_bin.is_file() {
+            doc.insert(
+                "sidecarBinary".to_string(),
+                serde_json::Value::String(sidecar_bin.display().to_string()),
+            );
+        }
+    }
     if let Some(path) = sidecar_python.filter(|path| path.is_file()) {
         doc.insert(
             "sidecarPython".to_string(),

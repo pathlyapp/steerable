@@ -3,6 +3,7 @@ import path from 'node:path';
 
 /** Keys the desktop host records in `<userData>/host-runtime.json`. */
 export const HOST_RUNTIME_KEYS = [
+  ['STEERABLE_SIDECAR_BINARY', 'sidecarBinary'],
   ['STEERABLE_SIDECAR_PYTHON', 'sidecarPython'],
   ['STEERABLE_PYTHON', 'python'],
   ['STEERABLE_EGRESS_PROXY_BIN', 'egressProxyBin'],

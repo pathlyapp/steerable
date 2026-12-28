@@ -125,6 +125,7 @@ export class SidecarSupervisor extends EventEmitter {
   static lastSpawnRefusal: SidecarSandboxPosture | null = null;
 
   private child: ChildProcessWithoutNullStreams | null = null;
+  private activeEngine: SidecarEngineKind | null = null;
   private readyHealth: SidecarHealthSnapshot | null = null;
   private sandboxPosture: SidecarSandboxPosture | null = null;
   private nextRequestId = 1;
@@ -617,10 +618,23 @@ export class SidecarSupervisor extends EventEmitter {
 
   /** Resolved runtime engine (`python` or `rust`) for this supervisor. */
   getEngine(): SidecarEngineKind {
-    return resolveSidecarEngine(this.options.engine, {
+    if (this.activeEngine) return this.activeEngine;
+    return this.resolveConfiguredEngine({
       ...process.env,
       ...this.options.env,
     });
+  }
+
+  private resolveConfiguredEngine(mergedEnv: NodeJS.ProcessEnv): SidecarEngineKind {
+    if (
+      !this.options.engine &&
+      !this.options.sidecarBinary &&
+      this.options.pythonExecutable &&
+      !mergedEnv.STEERABLE_SIDECAR_ENGINE?.trim()
+    ) {
+      return 'python';
+    }
+    return resolveSidecarEngine(this.options.engine, mergedEnv);
   }
 
   /** Query commercial license status from the native engine (`disabled` on public builds). */
@@ -725,11 +739,33 @@ export class SidecarSupervisor extends EventEmitter {
 
   private async boot(): Promise<void> {
     const mergedEnv = { ...process.env, ...this.options.env };
-    const engine = resolveSidecarEngine(this.options.engine, mergedEnv);
-    const command =
-      engine === 'rust'
-        ? resolveRustSidecarBinary(this.options.sidecarBinary, mergedEnv)
-        : this.resolvePythonBinary();
+    let engine = this.resolveConfiguredEngine(mergedEnv);
+    const engineWasImplicit =
+      !this.options.engine &&
+      !this.options.sidecarBinary &&
+      !this.options.pythonExecutable &&
+      !mergedEnv.STEERABLE_SIDECAR_ENGINE?.trim() &&
+      !mergedEnv.STEERABLE_SIDECAR_BINARY?.trim();
+    let command: string;
+    if (engine === 'rust') {
+      try {
+        command = resolveRustSidecarBinary(this.options.sidecarBinary, mergedEnv);
+      } catch (rustErr) {
+        if (engineWasImplicit && rustErr instanceof SidecarRuntimeMissingError) {
+          try {
+            command = this.resolvePythonBinary();
+            engine = 'python';
+          } catch {
+            throw rustErr;
+          }
+        } else {
+          throw rustErr;
+        }
+      }
+    } else {
+      command = this.resolvePythonBinary();
+    }
+    this.activeEngine = engine;
     const entry = this.options.entryModule ?? 'steerable_sidecar';
     const args =
       engine === 'rust'
@@ -1405,10 +1441,12 @@ export function resolveSidecarPython(pythonExecutable?: string): string {
     }
   }
 
-  // Installed CLI: the per-platform npm package carries the same signed
-  // bundle the desktop products vendor.
+  // Installed CLI: the per-platform npm package carries the legacy Python
+  // bundle only when built in Python-runtime mode.
   const platform = resolvePlatformRuntime();
-  if (platform.kind === 'ok') return platform.runtime.sidecarPython;
+  if (platform.kind === 'ok' && platform.runtime.sidecarPython) {
+    return platform.runtime.sidecarPython;
+  }
 
   // Dev-layout convenience: the framework repo root .venv (uv sync). The
   // shell lives inside the framework repo (packages/agent-shell/ts), so the
@@ -1435,11 +1473,18 @@ export function resolveSidecarPython(pythonExecutable?: string): string {
   for (const candidate of devCandidates) {
     if (existsSync(candidate)) return candidate;
   }
-  throw new SidecarRuntimeMissingError(platform);
+  if (platform.kind === 'error') {
+    throw new SidecarRuntimeMissingError(platform);
+  }
+  throw new SidecarRuntimeMissingError({
+    reason: 'not_installed',
+    target: platformTag ?? `${process.platform}-${process.arch}`,
+    detail: 'Python sidecar runtime was not found; set STEERABLE_SIDECAR_PYTHON or use the default Rust sidecar engine',
+  });
 }
 
 /**
- * Resolve the active sidecar engine (`python` default, or `rust`).
+ * Resolve the active sidecar engine (`rust` default, or `python` fallback).
  *
  * Explicit option wins over `STEERABLE_SIDECAR_ENGINE`. Fails loud when
  * `STEERABLE_SIDECAR_ENGINE` is set to an unknown value.
@@ -1452,8 +1497,14 @@ export function resolveSidecarEngine(
     return explicitEngine;
   }
   const raw = env.STEERABLE_SIDECAR_ENGINE?.trim().toLowerCase();
-  if (!raw || raw === 'python') return 'python';
+  if (!raw) {
+    if (!env.STEERABLE_SIDECAR_BINARY?.trim() && env.STEERABLE_SIDECAR_PYTHON?.trim()) {
+      return 'python';
+    }
+    return 'rust';
+  }
   if (raw === 'rust') return 'rust';
+  if (raw === 'python') return 'python';
   throw new SidecarBootError(
     `unknown STEERABLE_SIDECAR_ENGINE '${env.STEERABLE_SIDECAR_ENGINE?.trim()}'; expected 'python' or 'rust'`,
   );
@@ -1463,8 +1514,9 @@ export function resolveSidecarEngine(
  * Resolve the native Rust `steerable-sidecar` executable:
  *  1. explicit `sidecarBinary` option
  *  2. `STEERABLE_SIDECAR_BINARY` environment variable (fails loud if missing)
- *  3. bundled `rust-runtime/<platform>/steerable-sidecar(.exe)` or `python-runtime/<platform>/`
- *  4. `steerable-sidecar(.exe)` on `PATH`
+ *  3. bundled `engine/`, `rust-runtime/<platform>/`, or `python-runtime/<platform>/`
+ *  4. `@steerable/runtime-<target>` platform npm package (`sidecarBinary`)
+ *  5. `steerable-sidecar(.exe)` on `PATH`
  */
 export function resolveRustSidecarBinary(
   explicitBinary?: string,
@@ -1488,8 +1540,11 @@ export function resolveRustSidecarBinary(
   const binaryName =
     process.platform === 'win32' ? 'steerable-sidecar.exe' : 'steerable-sidecar';
 
+  const engineCandidate = join(__dirname, '..', '..', 'engine', binaryName);
+  if (existsSync(engineCandidate)) return engineCandidate;
+
   if (platformTag) {
-    for (const dirName of ['rust-runtime', 'python-runtime']) {
+    for (const dirName of ['rust-runtime', 'engine', 'python-runtime']) {
       const runtimeBase = join(__dirname, '..', '..', dirName, platformTag);
       for (const candidate of [
         join(runtimeBase, binaryName),
@@ -1498,6 +1553,11 @@ export function resolveRustSidecarBinary(
         if (existsSync(candidate)) return candidate;
       }
     }
+  }
+
+  const platform = resolvePlatformRuntime();
+  if (platform.kind === 'ok' && platform.runtime.sidecarBinary) {
+    return platform.runtime.sidecarBinary;
   }
 
   const rawPath = env.PATH ?? '';

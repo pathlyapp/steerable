@@ -47,9 +47,9 @@ PLATFORM_FIELDS: dict[str, tuple[str, str]] = {
 
 # Files worth hashing up front: the executables the boot path runs. Everything
 # under these trees is still listed, so `--deep` can verify the whole bundle.
-HASHED_EXECUTABLES = ("sidecarPython", "runCodePython", "egressProxy", "winSpawnHelper")
+HASHED_EXECUTABLES = ("sidecarBinary", "sidecarPython", "runCodePython", "egressProxy", "winSpawnHelper")
 
-DEFAULT_BUDGET_MB = 320
+DEFAULT_BUDGET_MB = 40
 
 
 def sha256_file(path: Path) -> str:
@@ -128,8 +128,26 @@ def declared_files(package_dir: Path) -> list[dict[str, str]]:
     return rows
 
 
+def sidecar_binary(sidecar_root: Path, version: str, target: str) -> Path | None:
+    """@returns The native Rust sidecar executable for ``target``, when present."""
+    exe_name = "steerable-sidecar.exe" if target == "win32-x64" else "steerable-sidecar"
+    suffix = ".exe" if target == "win32-x64" else ""
+    for candidate in (
+        sidecar_root / f"steerable-sidecar-{target}" / exe_name,
+        sidecar_root / target / exe_name,
+        sidecar_root / f"steerable-sidecar-{target}" / "bin" / exe_name,
+        sidecar_root / f"steerable-sidecar-bin-{version}-{target}{suffix}",
+    ):
+        if candidate.is_file():
+            return candidate
+    for path in sorted(sidecar_root.glob(f"*{target}*")):
+        if path.is_file() and path.name.startswith("steerable-sidecar"):
+            return path
+    return None
+
+
 def sidecar_layout(bundle: Path) -> tuple[str, str]:
-    """Relative interpreter paths inside a built sidecar bundle."""
+    """Relative interpreter paths inside a legacy Python sidecar bundle."""
     for python in ("python/bin/python3", "python/python3", "python/python.exe", "bin/python3"):
         if (bundle / python).is_file():
             return python, python
@@ -139,8 +157,11 @@ def sidecar_layout(bundle: Path) -> tuple[str, str]:
     )
 
 
-def sidecar_bundle(sidecar_root: Path, target: str) -> Path | None:
-    """@returns The built bundle directory for one target, or None."""
+def sidecar_bundle(sidecar_root: Path, target: str, version: str = "") -> Path | None:
+    """@returns The native sidecar binary or legacy bundle directory for ``target``."""
+    native = sidecar_binary(sidecar_root, version, target)
+    if native is not None:
+        return native
     for candidate in (sidecar_root / f"steerable-sidecar-{target}", sidecar_root / target):
         if candidate.is_dir():
             return candidate
@@ -159,16 +180,34 @@ def build_package(
     budget_mb: int,
 ) -> dict:
     os_name, cpu = PLATFORM_FIELDS[target]
-    bundle = sidecar_bundle(sidecar_root, target)
-    if bundle is None:
-        raise SystemExit(f"missing sidecar bundle for {target} (looked in {sidecar_root})")
-    sidecar_python, run_code_python = sidecar_layout(bundle)
 
     package_dir = out / f"runtime-{target}"
     if package_dir.exists():
         shutil.rmtree(package_dir)
     package_dir.mkdir(parents=True)
-    shutil.copytree(bundle, package_dir / "python-runtime")
+
+    native_bin = sidecar_binary(sidecar_root, engine_version, target)
+    sidecar_bin_relative: str | None = None
+    sidecar_py_relative: str | None = None
+    run_code_py_relative: str | None = None
+    package_files: list[str] = ["runtime.json", "bin"]
+
+    if native_bin is not None:
+        bin_dir = package_dir / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        sidecar_name = "steerable-sidecar.exe" if target == "win32-x64" else "steerable-sidecar"
+        shutil.copy2(native_bin, bin_dir / sidecar_name)
+        (bin_dir / sidecar_name).chmod(0o755)
+        sidecar_bin_relative = f"bin/{sidecar_name}"
+    else:
+        bundle = sidecar_bundle(sidecar_root, target, engine_version)
+        if bundle is None or not bundle.is_dir():
+            raise SystemExit(f"missing sidecar binary or bundle for {target} (looked in {sidecar_root})")
+        sidecar_python, run_code_python = sidecar_layout(bundle)
+        shutil.copytree(bundle, package_dir / "python-runtime")
+        sidecar_py_relative = f"python-runtime/{sidecar_python}"
+        run_code_py_relative = f"python-runtime/{run_code_python}"
+        package_files = ["runtime.json", "python-runtime", "bin"]
 
     # The Windows sidecar refuses to start without its spawn helper (it is the
     # only confinement the host has there), so a win32-x64 package without one
@@ -217,8 +256,9 @@ def build_package(
         "target": target,
         "engineVersion": engine_version,
         "packageVersion": version,
-        "sidecarPython": f"python-runtime/{sidecar_python}",
-        "runCodePython": f"python-runtime/{run_code_python}",
+        "sidecarBinary": sidecar_bin_relative,
+        "sidecarPython": sidecar_py_relative,
+        "runCodePython": run_code_py_relative,
         "egressProxy": egress_relative,
         "winSpawnHelper": helper_relative,
         "files": declared_files(package_dir),
@@ -231,7 +271,7 @@ def build_package(
             {
                 "name": f"@steerable/runtime-{target}",
                 "version": version,
-                "description": f"Steerable runtime bundle for {target}: Python sidecar and egress proxy.",
+                "description": f"Steerable runtime bundle for {target}: native Rust sidecar and egress proxy.",
                 "license": "Apache-2.0",
                 "homepage": "https://steerableframework.com/",
                 "repository": {
@@ -241,7 +281,7 @@ def build_package(
                 },
                 "os": [os_name],
                 "cpu": [cpu],
-                "files": ["runtime.json", "python-runtime", "bin"],
+                "files": package_files,
                 "publishConfig": {"access": "public", "provenance": True},
             },
             indent=2,
@@ -285,7 +325,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # Report every missing bundle at once. CI logs are read on failure, and one
     # target per run means one pipeline re-run per missing platform.
-    absent = [target for target in targets if sidecar_bundle(args.sidecar_root, target) is None]
+    absent = [
+        target
+        for target in targets
+        if sidecar_bundle(args.sidecar_root, target, engine_version) is None
+    ]
     if absent:
         print(f"::error::missing sidecar bundles for: {', '.join(absent)}", file=sys.stderr)
         print(f"  looked in {args.sidecar_root}", file=sys.stderr)

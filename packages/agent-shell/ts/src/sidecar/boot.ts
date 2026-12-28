@@ -343,7 +343,9 @@ function resolveRunCodePython(): string | undefined {
   const explicit = process.env.STEERABLE_PYTHON?.trim();
   if (explicit) return explicit;
   const platform = resolvePlatformRuntime();
-  return platform.kind === 'ok' ? platform.runtime.runCodePython : undefined;
+  return platform.kind === 'ok' && platform.runtime.runCodePython
+    ? platform.runtime.runCodePython
+    : undefined;
 }
 
 /**
