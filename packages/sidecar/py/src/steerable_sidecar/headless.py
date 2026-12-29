@@ -38,6 +38,7 @@ from .acp_adapter import _env_provider_params
 from .delivery import DeliveryGatedExecutor, DeliveryHooks
 from .loop_limits import resolve_loop_limits
 from .stream_chunks import RawChunkStdoutHooks
+from .tls_keylog import drop_unusable_tls_keylog
 from .sidecar import (
     _assemble_default_harness,
     _summarizer_for,
@@ -244,6 +245,7 @@ def _eval_hooks(assembled: Any, delivery: DeliveryHooks, max_tool_errors: int) -
 
 
 def main(argv: list[str] | None = None) -> int:
+    drop_unusable_tls_keylog()
     parser = argparse.ArgumentParser(prog="steerable-sidecar-headless")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--cwd", default=os.getcwd())

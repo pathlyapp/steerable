@@ -13,6 +13,7 @@ from .sidecar import Sidecar, SidecarConfig
 from .web_tools import register_web_tools
 from .run_code import register_run_code, run_code_enabled
 from .ptc_js import ptc_js_enabled, register_ptc_js
+from .tls_keylog import drop_unusable_tls_keylog
 from .todo_tools import register_todo_write
 
 
@@ -42,6 +43,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
+    drop_unusable_tls_keylog()
     config = SidecarConfig(
         log_level=args.log_level,
         quiet_stderr=args.quiet_ready,

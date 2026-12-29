@@ -883,6 +883,9 @@ def main() -> None:
     """Serve the ACP agent on stdio (how editors spawn agents)."""
     import asyncio
 
+    from .tls_keylog import drop_unusable_tls_keylog
+
+    drop_unusable_tls_keylog()
     asyncio.run(acp.run_agent(SteerableAcpAgent()))
 
 
