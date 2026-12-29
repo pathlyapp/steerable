@@ -2,6 +2,14 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.47](https://github.com/pathlyapp/steerable/compare/v0.14.46...v0.14.47) - 2026-12-29
+
+### Added
+- **sidecar:** Anchor the wall-clock budget to real elapsed time and guard against premature surrender on long-horizon tasks (e.g. 8h TB 4.1 runs), preventing models from hallucinating budget exhaustion.
+
+### Changed
+- **engine:** Adopt Keel 1.0.26 sidecar artifacts.
+
 ## [0.14.46](https://github.com/pathlyapp/steerable/compare/v0.14.45...v0.14.46) - 2026-12-29
 
 ### Added
