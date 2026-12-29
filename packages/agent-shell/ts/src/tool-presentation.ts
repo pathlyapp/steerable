@@ -347,6 +347,27 @@ const PRESENTERS: Record<string, Presenter> = {
     kind: 'edit',
     title: (args) => clip(str(args, 'content'), 48) || '保存记忆',
   },
+  memory_patch: {
+    card: 'generic',
+    kind: 'edit',
+    title: (args) =>
+      clip(str(args, 'content') || str(args, 'old_text') || str(args, 'topic'), 48) || '更新记忆',
+  },
+  memory_remove: {
+    card: 'generic',
+    kind: 'delete',
+    title: (args) => clip(str(args, 'old_text') || str(args, 'topic'), 48) || '移除记忆',
+  },
+  session_search: {
+    card: 'search',
+    kind: 'search',
+    title: (args) => clip(str(args, 'query'), 48) || '搜索会话',
+  },
+  session_event_read: {
+    card: 'read',
+    kind: 'read',
+    title: (args) => clip(str(args, 'event_id') || str(args, 'session_id'), 48) || '读取会话事件',
+  },
   local_open_path: {
     card: 'generic',
     kind: 'other',

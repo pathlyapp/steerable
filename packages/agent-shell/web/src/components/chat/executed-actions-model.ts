@@ -188,6 +188,7 @@ const KNOWN_TOOL_CARDS: Readonly<Record<string, ActionCardKind>> = {
   lsp_hover: 'read',
   lsp_document_symbols: 'read',
   memory_read: 'read',
+  session_event_read: 'read',
   mcp_list_resources: 'read',
   mcp_read_resource: 'read',
   local_write_file: 'diff',
@@ -200,6 +201,7 @@ const KNOWN_TOOL_CARDS: Readonly<Record<string, ActionCardKind>> = {
   lsp_references: 'search',
   tool_search: 'search',
   memory_search: 'search',
+  session_search: 'search',
   web_search: 'web',
   web_fetch: 'web',
 };
@@ -1463,6 +1465,7 @@ export function parseMemoryAction(action: {
   }
   const content =
     stringField(args, 'content') ??
+    stringField(args, 'old_text') ??
     stringField(args, 'fact') ??
     stringField(args, 'memory') ??
     stringField(args, 'summary') ??
