@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from steerable_agent_protocol.generated import ToolCall, ToolResult
@@ -184,6 +185,47 @@ def _looks_like_dangling_intent(text: str) -> bool:
     return bool(_DANGLING_INTENT_RE.search(stripped))
 
 
+_CLOCK_ANCHOR_INTERVAL_SEC = 600.0
+_MIN_REMAINING_FOR_SURRENDER_RETRY_SEC = 1800.0
+_MAX_PREMATURE_SURRENDER_RETRIES = 2
+_PREMATURE_SURRENDER_RE = re.compile(
+    r"(?:"
+    r"\b(?:could\s+not|couldn't|did\s+not|didn't)\s+(?:close|finish|complete|add|fix|resolve|reach|achieve|meet)\b[^.\n]{0,60}\bin\s+time\b"
+    r"|\b(?:did\s+not|didn't|don't|do\s+not)\s+have\s+(?:enough\s+)?time\s+to\b"
+    r"|\b(?:ran\s+out\s+of|out\s+of|not\s+enough)\s+time\b"
+    r"|\btime\s+is\s+(?:very\s+|too\s+)?tight\b"
+    r"|\bgiven\s+the\s+remaining\s+time\b"
+    r"|\bbelow\s+the\s+[^.\n]{0,40}\b(?:aim|target|threshold|requirement|goal)\b"
+    r"|\b(?:gaps?|issues?)\s+I\s+(?:could\s+not|couldn't)\s+(?:close|fix|resolve)\b"
+    r")",
+    re.IGNORECASE,
+)
+_PREMATURE_SURRENDER_RETRY = (
+    "You still have {remaining} left in the time budget "
+    "(elapsed {elapsed} of {budget}). Do not give up early or summarize "
+    "unfinished work — continue implementing, debugging, and verifying "
+    "with tools until every requirement, correctness test, and performance "
+    "target passes."
+)
+
+
+def _format_duration(seconds: float) -> str:
+    """Format non-negative seconds as a compact human duration (e.g. ``2h45m``)."""
+    total_mins = max(0, int(seconds // 60))
+    hours, mins = divmod(total_mins, 60)
+    if hours > 0:
+        return f"{hours}h{mins:02d}m"
+    return f"{mins}m"
+
+
+def _looks_like_premature_surrender(text: str) -> bool:
+    """Return True when a no-tool reply explicitly gives up due to time or unmet targets."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    return bool(_PREMATURE_SURRENDER_RE.search(stripped))
+
+
 _MAX_CLEAN_ENTRY_RETRIES = 2
 _MAX_MISSING_NAMED_RETRIES = 32
 _MAX_NAMED_EXPLORE_NUDGES = 16
@@ -229,11 +271,22 @@ class DeliveryHooks(NoopHooks):
         max_empty_round_retries: int = 6,
         instruction: str = "",
         named_outputs: Iterable[str] | None = None,
+        soft_timeout_ms: int | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._explore_before_nudge = explore_before_nudge
         self._max_nudges = max_nudges
         self._min_tools_for_completion_retry = min_tools_for_completion_retry
         self._max_empty_round_retries = max_empty_round_retries
+        self._soft_timeout_sec: float | None = (
+            float(soft_timeout_ms) / 1000.0
+            if soft_timeout_ms is not None and soft_timeout_ms > 0
+            else None
+        )
+        self._clock: Callable[[], float] = clock or time.monotonic
+        self._started_at: float = self._clock()
+        self._last_clock_anchor_at: float = self._started_at
+        self._premature_surrender_retries = 0
         raw = (
             tuple(named_outputs)
             if named_outputs is not None
@@ -1046,6 +1099,28 @@ class DeliveryHooks(NoopHooks):
                 message=_DANGLING_INTENT_RETRY,
                 reason="dangling_intent",
             )
+        if (
+            not empty
+            and not draft.had_tool_calls
+            and not self._wrapping
+            and self._soft_timeout_sec is not None
+            and self._premature_surrender_retries < _MAX_PREMATURE_SURRENDER_RETRIES
+            and _looks_like_premature_surrender(draft.content or "")
+        ):
+            elapsed_sec = max(0.0, self._clock() - self._started_at)
+            remaining_sec = self._soft_timeout_sec - elapsed_sec
+            if remaining_sec >= _MIN_REMAINING_FOR_SURRENDER_RETRY_SEC:
+                self._premature_surrender_retries += 1
+                self._force_tool = True
+                return CompletionAction(
+                    kind="retry",
+                    message=_PREMATURE_SURRENDER_RETRY.format(
+                        remaining=_format_duration(remaining_sec),
+                        elapsed=_format_duration(elapsed_sec),
+                        budget=_format_duration(self._soft_timeout_sec),
+                    ),
+                    reason="premature_surrender",
+                )
         unverified = self._unverified_retry()
         if unverified is not None:
             return unverified
@@ -1065,6 +1140,30 @@ class DeliveryHooks(NoopHooks):
         return CompletionAction(kind="accept")
 
 
+    def maybe_append_clock_anchor(self, result: ToolResult) -> ToolResult:
+        """Append a 1-line real wall-clock trailer to tool output at most every 10 minutes.
+
+        Tool results sit at the append-only tail of the transcript, so this
+        prevents models from hallucinating time pressure on multi-hour tasks
+        without invalidating the prompt cache prefix.
+        """
+        if self._soft_timeout_sec is None or self._wrapping:
+            return result
+        now = self._clock()
+        if now - self._last_clock_anchor_at < _CLOCK_ANCHOR_INTERVAL_SEC:
+            return result
+        self._last_clock_anchor_at = now
+        elapsed_sec = max(0.0, now - self._started_at)
+        remaining_sec = max(0.0, self._soft_timeout_sec - elapsed_sec)
+        trailer = (
+            f"[clock: elapsed {_format_duration(elapsed_sec)} / "
+            f"soft-budget {_format_duration(self._soft_timeout_sec)}, "
+            f"remaining {_format_duration(remaining_sec)}]"
+        )
+        new_message = f"{result.message}\n{trailer}" if result.message else trailer
+        return result.model_copy(update={"message": new_message})
+
+
 class DeliveryGatedExecutor:
     """Run inspect-only tools only while named outputs can still wait."""
 
@@ -1079,7 +1178,8 @@ class DeliveryGatedExecutor:
         blocked = self._hooks.inspect_block_result(call)
         if blocked is not None:
             return blocked
-        return await self._inner.execute(call, ctx)  # type: ignore[union-attr]
+        result = await self._inner.execute(call, ctx)  # type: ignore[union-attr]
+        return self._hooks.maybe_append_clock_anchor(result)
 
     def concurrency_safe(self, call: ToolCall) -> bool:
         check = getattr(self._inner, "concurrency_safe", None)

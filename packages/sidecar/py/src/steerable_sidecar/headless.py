@@ -539,7 +539,11 @@ async def _run(
     # host approval rules (approvals.json / config.json) are read — so the
     # flag asserts that construction and discloses it in the run summary.
     eval_confined = _env_flag("STEERABLE_EVAL_CONFINED", default=False)
-    delivery = DeliveryHooks(instruction=instruction)
+    soft_timeout_ms = _soft_timeout_ms()
+    delivery = DeliveryHooks(
+        instruction=instruction,
+        soft_timeout_ms=soft_timeout_ms,
+    )
     executor: Any = DeliveryGatedExecutor(
         RouterToolExecutor(tools, consent_granted=True),
         delivery,
@@ -596,7 +600,7 @@ async def _run(
             tool_dedup=resolved_limits.tool_dedup,
             temperature=_temperature(),
             max_tokens=_max_tokens(),
-            soft_timeout_ms=_soft_timeout_ms(),
+            soft_timeout_ms=soft_timeout_ms,
             tool_timeout_ms=3_600_000,
             wrap_up_keeps_tools=True,
             wrap_up_max_tool_rounds=16,
