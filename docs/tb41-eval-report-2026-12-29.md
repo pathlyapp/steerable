@@ -144,9 +144,6 @@ Token 消耗最高的 5 道题：
 
 ---
 
-## 5. 原始归档位置
+## 5. 原始记录说明
 
-本地统一归档目录（gitignored）：`evals/jobs/steerable-tb41-cpu-unified/2026-12-29__unified/`，包含：
-- `result.json`：Harbor 格式统一汇总
-- `summary.json` / `summary.csv`：63 题结构化明细
-- `<task>__<id>/result.json` 与 `verifier/reward*`：全部 63 个独立 trial 的评测结果
+全部 63 题的 Harbor 结构化评测记录（统一 `result.json`、`summary.json`、`summary.csv` 及 63 个独立 trial 的 `result.json` 与 `verifier/reward*` 文件）已归档至内部私有仓库保存，公开仓库仅保留本汇总报告。
