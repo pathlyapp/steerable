@@ -3,7 +3,11 @@
  * backed by SQLite FTS5 with strict `(tenant_id, user_id, workspace_id, cwd)`
  * isolation (Phase 32 R4).
  */
-import type Database from 'better-sqlite3';
+import type {
+  SessionArchiveEventRow,
+  SessionArchiveSearchRow,
+  SessionArchiveSql,
+} from '../storage/session-archive.js';
 
 export const SESSION_SEARCH_TOOL_NAME = 'session_search';
 export const SESSION_EVENT_READ_TOOL_NAME = 'session_event_read';
@@ -158,47 +162,7 @@ function makeSnippet(content: string, query: string, maxLen = 220): string {
 }
 
 export class SessionArchiveStore {
-  constructor(private readonly db: Database.Database) {
-    this.ensureSchema();
-  }
-
-  ensureSchema(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS session_event_archive (
-        event_id TEXT PRIMARY KEY,
-        tenant_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        chat_id TEXT NOT NULL,
-        workspace_id TEXT NOT NULL DEFAULT '',
-        cwd TEXT NOT NULL DEFAULT '',
-        title TEXT NOT NULL DEFAULT '',
-        seq INTEGER NOT NULL,
-        role TEXT NOT NULL,
-        tool_name TEXT,
-        content TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_sea_chat_seq
-        ON session_event_archive(chat_id, seq);
-
-      CREATE INDEX IF NOT EXISTS idx_sea_scope
-        ON session_event_archive(tenant_id, user_id, workspace_id, cwd);
-
-      CREATE VIRTUAL TABLE IF NOT EXISTS session_event_fts USING fts5(
-        title,
-        content,
-        chat_id UNINDEXED,
-        event_id UNINDEXED,
-        tenant_id UNINDEXED,
-        user_id UNINDEXED,
-        workspace_id UNINDEXED,
-        cwd UNINDEXED,
-        role UNINDEXED,
-        tokenize = 'unicode61 remove_diacritics 2'
-      );
-    `);
-  }
+  constructor(private readonly archive: SessionArchiveSql) {}
 
   recordEvent(event: SessionArchiveEventInput): void {
     this.recordEventsBatch([event]);
@@ -206,46 +170,22 @@ export class SessionArchiveStore {
 
   recordEventsBatch(events: ReadonlyArray<SessionArchiveEventInput>): void {
     if (events.length === 0) return;
-    const insertArchive = this.db.prepare(`
-      INSERT OR REPLACE INTO session_event_archive (
-        event_id, tenant_id, user_id, chat_id, workspace_id, cwd, title,
-        seq, role, tool_name, content, created_at
-      ) VALUES (
-        @eventId, @tenantId, @userId, @chatId, @workspaceId, @cwd, @title,
-        @seq, @role, @toolName, @content, @createdAt
-      )
-    `);
-    const deleteFts = this.db.prepare(`DELETE FROM session_event_fts WHERE event_id = ?`);
-    const insertFts = this.db.prepare(`
-      INSERT INTO session_event_fts (
-        title, content, chat_id, event_id, tenant_id, user_id, workspace_id, cwd, role
-      ) VALUES (
-        @title, @content, @chatId, @eventId, @tenantId, @userId, @workspaceId, @cwd, @role
-      )
-    `);
-
-    const tx = this.db.transaction((batch: ReadonlyArray<SessionArchiveEventInput>) => {
-      for (const item of batch) {
-        const normalized = {
-          eventId: item.eventId,
-          tenantId: item.tenantId,
-          userId: item.userId,
-          chatId: item.chatId,
-          workspaceId: item.workspaceId || '',
-          cwd: item.cwd || '',
-          title: item.title || '',
-          seq: item.seq,
-          role: item.role,
-          toolName: item.toolName ?? null,
-          content: item.content,
-          createdAt: item.createdAt ?? Date.now(),
-        };
-        insertArchive.run(normalized);
-        deleteFts.run(normalized.eventId);
-        insertFts.run(normalized);
-      }
-    });
-    tx(events);
+    this.archive.recordEventsBatch(
+      events.map((item) => ({
+        eventId: item.eventId,
+        tenantId: item.tenantId,
+        userId: item.userId,
+        chatId: item.chatId,
+        workspaceId: item.workspaceId || '',
+        cwd: item.cwd || '',
+        title: item.title || '',
+        seq: item.seq,
+        role: item.role,
+        toolName: item.toolName ?? null,
+        content: item.content,
+        createdAt: item.createdAt ?? Date.now(),
+      })),
+    );
   }
 
   searchSessions(options: {
@@ -270,68 +210,17 @@ export class SessionArchiveStore {
     }
 
     const ftsQuery = buildFtsMatchQuery(rawQuery);
-    type Row = {
-      chat_id: string;
-      title: string;
-      event_id: string;
-      role: string;
-      content: string;
-      created_at: number;
-    };
+    const scopeFilter = { tenantId, userId, workspaceId, cwd };
 
-    let rows: Row[] = [];
+    let rows: SessionArchiveSearchRow[] = [];
     if (ftsQuery) {
-      try {
-        rows = this.db
-          .prepare(
-            `
-            SELECT a.chat_id, a.title, a.event_id, a.role, a.content, a.created_at
-            FROM session_event_fts f
-            JOIN session_event_archive a ON a.event_id = f.event_id
-            WHERE session_event_fts MATCH ?
-              AND a.tenant_id = ?
-              AND a.user_id = ?
-              AND a.workspace_id = ?
-              AND a.cwd = ?
-              AND a.chat_id != ?
-            ORDER BY bm25(session_event_fts), a.created_at DESC
-            LIMIT ?
-          `,
-          )
-          .all(ftsQuery, tenantId, userId, workspaceId, cwd, currentChatId, (limit + 1) * 4) as Row[];
-      } catch {
-        rows = [];
-      }
+      rows = this.archive.searchFts(ftsQuery, scopeFilter, currentChatId, (limit + 1) * 4);
     }
 
     // CJK / unspaced substring fallback inside the exact same isolation boundary
     if (rows.length === 0) {
       const likePattern = `%${rawQuery.replace(/[%_\\]/g, '\\$&')}%`;
-      rows = this.db
-        .prepare(
-          `
-          SELECT chat_id, title, event_id, role, content, created_at
-          FROM session_event_archive
-          WHERE tenant_id = ?
-            AND user_id = ?
-            AND workspace_id = ?
-            AND cwd = ?
-            AND chat_id != ?
-            AND (content LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')
-          ORDER BY created_at DESC
-          LIMIT ?
-        `,
-        )
-        .all(
-          tenantId,
-          userId,
-          workspaceId,
-          cwd,
-          currentChatId,
-          likePattern,
-          likePattern,
-          (limit + 1) * 4,
-        ) as Row[];
+      rows = this.archive.searchLike(likePattern, scopeFilter, currentChatId, (limit + 1) * 4);
     }
 
     // Deduplicate by chat_id keeping the top-ranked hit per session
@@ -385,70 +274,16 @@ export class SessionArchiveStore {
       };
     }
 
-    type ArchiveRow = {
-      event_id: string;
-      chat_id: string;
-      seq: number;
-      role: string;
-      tool_name: string | null;
-      content: string;
-    };
+    const scopeFilter = { tenantId, userId, workspaceId, cwd };
 
-    let target: ArchiveRow | undefined;
+    let target: SessionArchiveEventRow | undefined;
     if (options.eventId) {
-      target = this.db
-        .prepare(
-          `
-          SELECT event_id, chat_id, seq, role, tool_name, content
-          FROM session_event_archive
-          WHERE chat_id = ?
-            AND event_id = ?
-            AND tenant_id = ?
-            AND user_id = ?
-            AND workspace_id = ?
-            AND cwd = ?
-          LIMIT 1
-        `,
-        )
-        .get(options.sessionId, options.eventId, tenantId, userId, workspaceId, cwd) as
-        | ArchiveRow
-        | undefined;
+      target = this.archive.getEvent(options.sessionId, options.eventId, scopeFilter);
     } else if (options.query && options.query.trim()) {
       const likePattern = `%${options.query.trim().replace(/[%_\\]/g, '\\$&')}%`;
-      target = this.db
-        .prepare(
-          `
-          SELECT event_id, chat_id, seq, role, tool_name, content
-          FROM session_event_archive
-          WHERE chat_id = ?
-            AND tenant_id = ?
-            AND user_id = ?
-            AND workspace_id = ?
-            AND cwd = ?
-            AND content LIKE ? ESCAPE '\\'
-          ORDER BY seq ASC
-          LIMIT 1
-        `,
-        )
-        .get(options.sessionId, tenantId, userId, workspaceId, cwd, likePattern) as
-        | ArchiveRow
-        | undefined;
+      target = this.archive.findEventByContent(options.sessionId, likePattern, scopeFilter);
     } else {
-      target = this.db
-        .prepare(
-          `
-          SELECT event_id, chat_id, seq, role, tool_name, content
-          FROM session_event_archive
-          WHERE chat_id = ?
-            AND tenant_id = ?
-            AND user_id = ?
-            AND workspace_id = ?
-            AND cwd = ?
-          ORDER BY seq DESC
-          LIMIT 1
-        `,
-        )
-        .get(options.sessionId, tenantId, userId, workspaceId, cwd) as ArchiveRow | undefined;
+      target = this.archive.latestEvent(options.sessionId, scopeFilter);
     }
 
     if (!target) {
@@ -465,37 +300,13 @@ export class SessionArchiveStore {
     );
     const neighborRows =
       neighborRadius > 0
-        ? (this.db
-            .prepare(
-              `
-              SELECT event_id, seq, role, tool_name, content
-              FROM session_event_archive
-              WHERE chat_id = ?
-                AND tenant_id = ?
-                AND user_id = ?
-                AND workspace_id = ?
-                AND cwd = ?
-                AND seq BETWEEN ? AND ?
-                AND event_id != ?
-              ORDER BY seq ASC
-            `,
-            )
-            .all(
-              options.sessionId,
-              tenantId,
-              userId,
-              workspaceId,
-              cwd,
-              target.seq - neighborRadius,
-              target.seq + neighborRadius,
-              target.event_id,
-            ) as Array<{
-            event_id: string;
-            seq: number;
-            role: string;
-            tool_name: string | null;
-            content: string;
-          }>)
+        ? this.archive.neighborEvents(
+            options.sessionId,
+            scopeFilter,
+            target.seq - neighborRadius,
+            target.seq + neighborRadius,
+            target.event_id,
+          )
         : [];
 
     const bounded = truncateHeadTailBytes(

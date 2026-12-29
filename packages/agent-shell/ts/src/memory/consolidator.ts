@@ -8,10 +8,10 @@
  * up to 10 rollbackable snapshots (`memory_consolidation_snapshots`).
  */
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 
 import { LOCAL_DEFAULT_PRINCIPAL, type Principal } from '../auth/index.js';
 import type { MemoryScopeKind } from '../storage/fde-types.js';
+import type { MemoryConsolidationSql } from '../storage/memory-consolidation.js';
 import { notifyCrossSessionMemoryMutation } from './injector.js';
 import {
   MemoryBaseHashConflictError,
@@ -68,51 +68,13 @@ function makeScopeKey(tenantId: string, scope: MemoryScopeKind, scopeId: string)
 
 export class MemoryConsolidator {
   constructor(
-    private readonly db: Database.Database,
+    private readonly jobs: MemoryConsolidationSql,
     private readonly memoryStore: MemoryStore,
     private readonly nowMs: () => number = () => Date.now(),
-  ) {
-    this.ensureSchema();
-  }
-
-  ensureSchema(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS memory_consolidation_jobs (
-        scope_key TEXT PRIMARY KEY,
-        lease_owner TEXT,
-        lease_expires_at INTEGER NOT NULL DEFAULT 0,
-        dirty_count INTEGER NOT NULL DEFAULT 0,
-        last_run_at INTEGER NOT NULL DEFAULT 0,
-        fail_count INTEGER NOT NULL DEFAULT 0,
-        cooldown_until INTEGER NOT NULL DEFAULT 0
-      );
-
-      CREATE TABLE IF NOT EXISTS memory_consolidation_snapshots (
-        snapshot_id TEXT PRIMARY KEY,
-        scope_key TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        before_index_md TEXT NOT NULL,
-        after_index_md TEXT NOT NULL,
-        moved_topics_json TEXT NOT NULL,
-        summary TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_mcs_scope_time
-        ON memory_consolidation_snapshots(scope_key, created_at DESC);
-    `);
-  }
+  ) {}
 
   markDirty(tenantId: string, scope: MemoryScopeKind, scopeId: string, delta = 1): void {
-    const key = makeScopeKey(tenantId, scope, scopeId);
-    this.db
-      .prepare(
-        `
-        INSERT INTO memory_consolidation_jobs (scope_key, dirty_count)
-        VALUES (?, ?)
-        ON CONFLICT(scope_key) DO UPDATE SET dirty_count = dirty_count + excluded.dirty_count
-      `,
-      )
-      .run(key, Math.max(1, delta));
+    this.jobs.markDirty(makeScopeKey(tenantId, scope, scopeId), delta);
   }
 
   /** Atomically acquire a time-bounded SQLite lease for `scopeKey`. */
@@ -123,36 +85,11 @@ export class MemoryConsolidator {
   ): boolean {
     const now = this.nowMs();
     const expiresAt = now + leaseDurationMs;
-    this.db
-      .prepare(
-        `
-        INSERT OR IGNORE INTO memory_consolidation_jobs (scope_key, lease_expires_at)
-        VALUES (?, 0)
-      `,
-      )
-      .run(scopeKey);
-    const res = this.db
-      .prepare(
-        `
-        UPDATE memory_consolidation_jobs
-        SET lease_owner = ?, lease_expires_at = ?
-        WHERE scope_key = ? AND lease_expires_at <= ?
-      `,
-      )
-      .run(ownerId, expiresAt, scopeKey, now);
-    return res.changes === 1;
+    return this.jobs.acquireLease(scopeKey, ownerId, expiresAt, now);
   }
 
   releaseLease(scopeKey: string, ownerId: string): void {
-    this.db
-      .prepare(
-        `
-        UPDATE memory_consolidation_jobs
-        SET lease_owner = NULL, lease_expires_at = 0
-        WHERE scope_key = ? AND lease_owner = ?
-      `,
-      )
-      .run(scopeKey, ownerId);
+    this.jobs.releaseLease(scopeKey, ownerId);
   }
 
   async consolidate(options: {
@@ -175,11 +112,7 @@ export class MemoryConsolidator {
     const now = this.nowMs();
 
     // Check cooldown and trigger threshold unless forced
-    const jobRow = this.db
-      .prepare(
-        `SELECT dirty_count, cooldown_until FROM memory_consolidation_jobs WHERE scope_key = ?`,
-      )
-      .get(scopeKey) as { dirty_count: number; cooldown_until: number } | undefined;
+    const jobRow = this.jobs.getJob(scopeKey);
 
     if (!options.force) {
       if (jobRow && jobRow.cooldown_until > now) {
@@ -260,50 +193,20 @@ export class MemoryConsolidator {
         summary: plan.summary || 'Consolidated memory entries.',
       };
 
-      this.db
-        .prepare(
-          `
-          INSERT INTO memory_consolidation_snapshots (
-            snapshot_id, scope_key, created_at, before_index_md, after_index_md,
-            moved_topics_json, summary
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        `,
-        )
-        .run(
-          snapshot.snapshotId,
-          snapshot.scopeKey,
-          snapshot.createdAt,
-          snapshot.beforeIndexMd,
-          snapshot.afterIndexMd,
-          JSON.stringify(snapshot.movedTopics),
-          snapshot.summary,
-        );
+      this.jobs.insertSnapshot({
+        snapshotId: snapshot.snapshotId,
+        scopeKey: snapshot.scopeKey,
+        createdAt: snapshot.createdAt,
+        beforeIndexMd: snapshot.beforeIndexMd,
+        afterIndexMd: snapshot.afterIndexMd,
+        movedTopicsJson: JSON.stringify(snapshot.movedTopics),
+        summary: snapshot.summary,
+      });
 
       // Retain only the newest MAX_CONSOLIDATION_SNAPSHOTS snapshots per scope
-      this.db
-        .prepare(
-          `
-          DELETE FROM memory_consolidation_snapshots
-          WHERE scope_key = ?
-            AND snapshot_id NOT IN (
-              SELECT snapshot_id FROM memory_consolidation_snapshots
-              WHERE scope_key = ?
-              ORDER BY created_at DESC
-              LIMIT ?
-            )
-        `,
-        )
-        .run(scopeKey, scopeKey, MAX_CONSOLIDATION_SNAPSHOTS);
+      this.jobs.pruneSnapshots(scopeKey, MAX_CONSOLIDATION_SNAPSHOTS);
 
-      this.db
-        .prepare(
-          `
-          UPDATE memory_consolidation_jobs
-          SET dirty_count = 0, last_run_at = ?, fail_count = 0, cooldown_until = 0
-          WHERE scope_key = ?
-        `,
-        )
-        .run(this.nowMs(), scopeKey);
+      this.jobs.markSucceeded(scopeKey, this.nowMs());
 
       notifyCrossSessionMemoryMutation({
         scope: options.scope,
@@ -313,22 +216,10 @@ export class MemoryConsolidator {
 
       return { status: 'consolidated', snapshot };
     } catch (err) {
-      const fails = (
-        this.db
-          .prepare(`SELECT fail_count FROM memory_consolidation_jobs WHERE scope_key = ?`)
-          .get(scopeKey) as { fail_count: number } | undefined
-      )?.fail_count ?? 0;
+      const fails = this.jobs.getFailCount(scopeKey);
       const nextFails = fails + 1;
       const backoffMs = Math.min(900_000, 60_000 * 3 ** (nextFails - 1));
-      this.db
-        .prepare(
-          `
-          UPDATE memory_consolidation_jobs
-          SET fail_count = ?, cooldown_until = ?
-          WHERE scope_key = ?
-        `,
-        )
-        .run(nextFails, this.nowMs() + backoffMs, scopeKey);
+      this.jobs.markFailed(scopeKey, nextFails, this.nowMs() + backoffMs);
       throw err;
     } finally {
       this.releaseLease(scopeKey, ownerId);
@@ -342,26 +233,7 @@ export class MemoryConsolidator {
   }): ConsolidationSnapshot[] {
     const principal = options.principal ?? LOCAL_DEFAULT_PRINCIPAL;
     const scopeKey = makeScopeKey(principal.tenantId, options.scope, options.scopeId);
-    const rows = this.db
-      .prepare(
-        `
-        SELECT snapshot_id, scope_key, created_at, before_index_md, after_index_md,
-               moved_topics_json, summary
-        FROM memory_consolidation_snapshots
-        WHERE scope_key = ?
-        ORDER BY created_at DESC
-        LIMIT ?
-      `,
-      )
-      .all(scopeKey, MAX_CONSOLIDATION_SNAPSHOTS) as Array<{
-      snapshot_id: string;
-      scope_key: string;
-      created_at: number;
-      before_index_md: string;
-      after_index_md: string;
-      moved_topics_json: string;
-      summary: string;
-    }>;
+    const rows = this.jobs.listSnapshots(scopeKey, MAX_CONSOLIDATION_SNAPSHOTS);
     return rows.map((r) => ({
       snapshotId: r.snapshot_id,
       scopeKey: r.scope_key,
@@ -381,29 +253,21 @@ export class MemoryConsolidator {
   }): Promise<{ readonly restored: boolean; readonly contentMarkdown?: string }> {
     const principal = options.principal ?? LOCAL_DEFAULT_PRINCIPAL;
     const scopeKey = makeScopeKey(principal.tenantId, options.scope, options.scopeId);
-    const row = this.db
-      .prepare(
-        `
-        SELECT before_index_md FROM memory_consolidation_snapshots
-        WHERE snapshot_id = ? AND scope_key = ?
-        LIMIT 1
-      `,
-      )
-      .get(options.snapshotId, scopeKey) as { before_index_md: string } | undefined;
-    if (!row) {
+    const beforeIndexMd = this.jobs.readSnapshotBeforeIndex(options.snapshotId, scopeKey);
+    if (beforeIndexMd === undefined) {
       return { restored: false };
     }
     await this.memoryStore.writeDocument({
       scope: options.scope,
       scopeId: options.scopeId,
       principal,
-      contentMarkdown: row.before_index_md,
+      contentMarkdown: beforeIndexMd,
     });
     notifyCrossSessionMemoryMutation({
       scope: options.scope,
       scopeId: options.scopeId,
-      nextMarkdown: row.before_index_md,
+      nextMarkdown: beforeIndexMd,
     });
-    return { restored: true, contentMarkdown: row.before_index_md };
+    return { restored: true, contentMarkdown: beforeIndexMd };
   }
 }

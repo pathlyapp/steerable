@@ -5,6 +5,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { SqliteScopedStore } from '../../src/storage/index.js';
+import { SqliteMemoryConsolidationStore } from '../../src/storage/memory-consolidation.js';
 import { MemoryStore } from '../../src/memory/store.js';
 import {
   buildMemoryTurnInjection,
@@ -31,7 +32,7 @@ describe('Phase 32 R5: Background Phase-2 Memory Consolidation & Rollbackable Sn
     await store.initialize();
     memoryStore = new MemoryStore(store);
     await memoryStore.setPermissionMode('auto');
-    consolidator = new MemoryConsolidator(db, memoryStore);
+    consolidator = new MemoryConsolidator(new SqliteMemoryConsolidationStore(db), memoryStore);
   });
 
   afterEach(() => {
