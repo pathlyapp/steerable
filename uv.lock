@@ -1784,22 +1784,22 @@ requires-dist = [
     { name = "starlette", marker = "extra == 'fastapi'", specifier = ">=0.37" },
     { name = "steerable-agent-harness", editable = "packages/agent-harness/py" },
     { name = "steerable-agent-protocol", editable = "packages/agent-protocol/py" },
-    { name = "steerable-agent-runtime-native", specifier = "==1.0.23" },
+    { name = "steerable-agent-runtime-native", specifier = "==1.0.24" },
 ]
 provides-extras = ["sqlalchemy", "fastapi", "openai", "anthropic", "all"]
 
 [[package]]
 name = "steerable-agent-runtime-native"
-version = "1.0.23"
+version = "1.0.24"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/56/41/1e2572d05187fd57d6f573d0f9b57f1e38e8bb1863e9a930d7b20722a3b2/steerable_agent_runtime_native-1.0.23-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:e4f6c88b07f1099f9011da2407600b63897b11102bf8ab5403ba5fe0316b866d", size = 1394160, upload-time = "2026-12-28T08:42:28.585Z" },
-    { url = "https://files.pythonhosted.org/packages/ac/ca/0767b25c9135738afa997de807394ab6413e3a5c8ca953cefb9bd00bf969/steerable_agent_runtime_native-1.0.23-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:ca5c5a7e73947202175120e818da9a6f530f10709af5e40a84c37382dd7ef2b6", size = 1358479, upload-time = "2026-12-28T08:42:30.686Z" },
-    { url = "https://files.pythonhosted.org/packages/7b/44/028f9a09e615c7fb0464f620e8fc336b9eca165476f8d452a9b7d290e777/steerable_agent_runtime_native-1.0.23-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a75e8491a8f058b2dd9887ed2ac30b23e847c1b1932cf4a71f8c951f612e71f2", size = 1517536, upload-time = "2026-12-28T08:42:32.166Z" },
-    { url = "https://files.pythonhosted.org/packages/77/0f/dd5162c999039bfa988cdf749d6e39726af77562d345105c4cb0d0e3a6a1/steerable_agent_runtime_native-1.0.23-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:638f5a86ea7ad33157358b37d1e7d0aff8383681b57caf1d0f2a828ae8ad70ef", size = 1531946, upload-time = "2026-12-28T08:42:34.379Z" },
-    { url = "https://files.pythonhosted.org/packages/27/23/9053c55f993b8ab8f1f42c4c1e39c2b52c2558579a0ff7ba111776e7afa3/steerable_agent_runtime_native-1.0.23-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:63305b3b4e14c18b0790b2309a232f5a63f9378f6ce28d642edd0b6398e98e8f", size = 1699421, upload-time = "2026-12-28T08:42:36.171Z" },
-    { url = "https://files.pythonhosted.org/packages/14/5c/ad4c3d266bd66b553337a57a7455b0bc68216b245fcb900f97f0b1e6a678/steerable_agent_runtime_native-1.0.23-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:d03152cde63a4d0d715bf621e750e50c57dd003d89f5575fff926a87e2991bc2", size = 1772231, upload-time = "2026-12-28T08:42:37.616Z" },
-    { url = "https://files.pythonhosted.org/packages/b1/06/44109632ffc9b0d4f442ce72f19583994c3d5704c129e1b2090e00838df4/steerable_agent_runtime_native-1.0.23-cp310-abi3-win_amd64.whl", hash = "sha256:b850e30d1b6cde7511a79c94d4e5f852c170658e29cdcc960a3fe13536d85740", size = 1287088, upload-time = "2026-12-28T08:42:39.133Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/3d/6c742da724769be80250c4c10fb06f3e07a355d6249773a7b49f6e3946a0/steerable_agent_runtime_native-1.0.24-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:3d4422f478a55d9ddd8e9549fe201c918235f1373790c19eb22c30d032d35142", size = 1394030, upload-time = "2026-12-28T23:07:13.795Z" },
+    { url = "https://files.pythonhosted.org/packages/63/9a/3c4f5256fb3cc57ae0966746beec31cca8a63e8877ddadcc239801462287/steerable_agent_runtime_native-1.0.24-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:bee4ea80ee98c03554293ac7bdcd5f2d73969ffd97ab42472cf0dbc92ab340c9", size = 1358429, upload-time = "2026-12-28T23:07:15.41Z" },
+    { url = "https://files.pythonhosted.org/packages/12/77/783beb54ef9284fe78d303399521ab33bf91249ab7ba4d5bbd867d76ae0b/steerable_agent_runtime_native-1.0.24-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:68c9ec942959696d176ea4d3efcbe5d995ef29ac5a5ce109e8addf1291b2bd63", size = 1517855, upload-time = "2026-12-28T23:07:16.561Z" },
+    { url = "https://files.pythonhosted.org/packages/23/70/36fb3ecbb6409044e0999ed0582860ba9360187c4822be116c04c4ca7b30/steerable_agent_runtime_native-1.0.24-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7f93de786e22037740df0a795c2725681c7f7b2e72ba5e91d62d88625f6fa4bd", size = 1531983, upload-time = "2026-12-28T23:07:17.876Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/04/4285593e3fa77035ded2a5f88fdcfa6eb68c720d6f92cd06ee0769823f8a/steerable_agent_runtime_native-1.0.24-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:4524312381454b495578872c950a45ec625fa773c92910f1fe376f7fc152300e", size = 1697880, upload-time = "2026-12-28T23:07:19.455Z" },
+    { url = "https://files.pythonhosted.org/packages/56/0d/91857cd5d50e90a01cd7b1800888ae1eefbc44d11df29ee547788c5cb815/steerable_agent_runtime_native-1.0.24-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:5ec8493e2e0187d770bf21881bb1b45608d8a01888d76ee749ca19e022073e3a", size = 1771323, upload-time = "2026-12-28T23:07:20.629Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/01/07a4db93168d4fed701ff3c73f2bd683b4e3c8da44e4a355048abc8277db/steerable_agent_runtime_native-1.0.24-cp310-abi3-win_amd64.whl", hash = "sha256:73543de3c4f7e322ec41c9df110cb313eb63a13cea8c5dd8fb551a3088caa542", size = 1287035, upload-time = "2026-12-28T23:07:21.953Z" },
 ]
 
 [[package]]
@@ -1862,7 +1862,7 @@ dev = [
     { name = "steerable-agent-harness", editable = "packages/agent-harness/py" },
     { name = "steerable-agent-protocol", editable = "packages/agent-protocol/py" },
     { name = "steerable-agent-runtime", editable = "packages/agent-runtime/py" },
-    { name = "steerable-agent-runtime-native", specifier = "==1.0.23" },
+    { name = "steerable-agent-runtime-native", specifier = "==1.0.24" },
     { name = "steerable-plugin-sdk", editable = "packages/plugin-sdk/py" },
     { name = "steerable-sidecar", editable = "packages/sidecar/py" },
 ]
