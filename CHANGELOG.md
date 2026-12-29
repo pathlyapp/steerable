@@ -4,6 +4,10 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+### Fixed
+
+- **shell:** Keep Memory v2 consolidation and session-archive SQL inside the StorageDriver boundary.
+
 ## [0.14.46](https://github.com/pathlyapp/steerable/compare/v0.14.45...v0.14.46) - 2026-12-29
 
 ### Added
