@@ -4,6 +4,20 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.45](https://github.com/pathlyapp/steerable/compare/v0.14.44...v0.14.45) - 2026-12-29
+
+### Added
+
+- **engine:** Adopt Keel 1.0.24 sidecar artifacts.
+- **memory:** Implement Phase 32 Memory v2 (R1-R6).
+
+### Fixed
+
+- **shell,runtime:** Declare tool presentation cards for Memory v2 and session query tools.
+- **sidecar:** Intercept dangling-intent narration without tool calls.
+- **sidecar:** Align length-truncated empty_round recovery with Claude Code.
+- **sidecar:** Stop named_entrypoint_clean from misclassifying inputs and given scripts.
+
 ## [0.14.44](https://github.com/pathlyapp/steerable/compare/v0.14.43...v0.14.44) - 2026-12-28
 
 ### Added
