@@ -11,6 +11,8 @@ const ALLOWED_STORAGE_PREPARE_REL = new Set([
   'storage/index.ts',
   'storage/sqlite-driver.ts',
   'storage/write-lease.ts',
+  'storage/memory-consolidation.ts',
+  'storage/session-archive.ts',
   'local-backend/task-process.ts',
 ]);
 

@@ -8,6 +8,7 @@ import {
   SESSION_QUERY_NOT_FOUND_OR_UNAUTHORIZED,
   SessionArchiveStore,
 } from '../../src/memory/session-query.js';
+import { SqliteSessionArchiveStore } from '../../src/storage/session-archive.js';
 
 describe('Phase 32 R4: Episodic Session Memory Retrieval (FTS5 + Strict Workspace Isolation)', () => {
   let tempDir: string;
@@ -17,7 +18,7 @@ describe('Phase 32 R4: Episodic Session Memory Retrieval (FTS5 + Strict Workspac
   beforeEach(() => {
     tempDir = mkdtempSync(path.join(tmpdir(), 'steerable-p32-r4-'));
     db = new Database(path.join(tempDir, 'archive.sqlite'));
-    archive = new SessionArchiveStore(db);
+    archive = new SessionArchiveStore(new SqliteSessionArchiveStore(db));
   });
 
   afterEach(() => {

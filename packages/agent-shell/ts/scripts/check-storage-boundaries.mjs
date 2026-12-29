@@ -9,6 +9,8 @@ const allowed = new Set([
   path.join(sourceRoot, 'storage', 'index.ts'),
   path.join(sourceRoot, 'storage', 'sqlite-driver.ts'),
   path.join(sourceRoot, 'storage', 'write-lease.ts'),
+  path.join(sourceRoot, 'storage', 'memory-consolidation.ts'),
+  path.join(sourceRoot, 'storage', 'session-archive.ts'),
   // Reads the separate sidecar sessions database; host StorageDriver does not own it.
   path.join(sourceRoot, 'local-backend', 'task-process.ts'),
 ]);

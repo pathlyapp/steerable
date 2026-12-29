@@ -882,6 +882,101 @@ async def test_dangling_intent_ignores_normal_completion_summary() -> None:
     assert action.kind == "accept"
 
 
+def test_clock_anchor_appends_every_ten_minutes() -> None:
+    now = [1000.0]
+    hooks = DeliveryHooks(
+        instruction="Optimize CUDA kernel.",
+        named_outputs=(),
+        soft_timeout_ms=27_000_000,  # 7h30m
+        clock=lambda: now[0],
+    )
+    base = ToolResult(success=True, message="ok")
+    now[0] = 1599.0
+    assert hooks.maybe_append_clock_anchor(base).message == "ok"
+    now[0] = 1600.0
+    anchored = hooks.maybe_append_clock_anchor(base)
+    assert "[clock: elapsed 10m / soft-budget 7h30m, remaining 7h20m]" in (anchored.message or "")
+    now[0] = 1610.0
+    assert hooks.maybe_append_clock_anchor(base).message == "ok"
+    now[0] = 1000.0 + 9900.0
+    anchored2 = hooks.maybe_append_clock_anchor(base)
+    assert "[clock: elapsed 2h45m / soft-budget 7h30m, remaining 4h45m]" in (anchored2.message or "")
+
+
+def test_clock_anchor_skipped_without_budget_or_during_wrap_up() -> None:
+    now = [0.0]
+    no_budget = DeliveryHooks(instruction="task", named_outputs=(), clock=lambda: now[0])
+    now[0] = 3600.0
+    base = ToolResult(success=True, message="ok")
+    assert no_budget.maybe_append_clock_anchor(base).message == "ok"
+
+    wrapping = DeliveryHooks(
+        instruction="task",
+        named_outputs=(),
+        soft_timeout_ms=27_000_000,
+        clock=lambda: now[0],
+    )
+    wrapping._wrapping = True
+    now[0] = 7200.0
+    assert wrapping.maybe_append_clock_anchor(base).message == "ok"
+
+
+@pytest.mark.asyncio
+async def test_premature_surrender_retries_when_budget_remains_and_caps_at_two() -> None:
+    now = [0.0]
+    hooks = DeliveryHooks(
+        instruction="Write an H100 CUDA kernel.",
+        named_outputs=(),
+        min_tools_for_completion_retry=999,
+        soft_timeout_ms=27_000_000,  # 7h30m
+        clock=lambda: now[0],
+    )
+    now[0] = 9900.0  # 2h45m elapsed -> 4h45m remaining
+    surrender_draft = _draft(
+        tools=100,
+        content="## The two gaps I could not close in time\nThroughput is 1.42x, below the 2.6x aim.",
+        had_tool_calls=False,
+    )
+    r1 = await hooks.before_completion(surrender_draft, LoopContext())
+    assert r1.kind == "retry"
+    assert r1.reason == "premature_surrender"
+    assert "4h45m" in (r1.message or "")
+
+    r2 = await hooks.before_completion(surrender_draft, LoopContext())
+    assert r2.kind == "retry"
+    assert r2.reason == "premature_surrender"
+
+    r3 = await hooks.before_completion(surrender_draft, LoopContext())
+    assert r3.kind == "accept"
+
+
+@pytest.mark.asyncio
+async def test_premature_surrender_does_not_trigger_near_deadline_or_on_success() -> None:
+    now = [0.0]
+    hooks = DeliveryHooks(
+        instruction="Write an H100 CUDA kernel.",
+        named_outputs=(),
+        min_tools_for_completion_retry=999,
+        soft_timeout_ms=27_000_000,  # 7h30m
+        clock=lambda: now[0],
+    )
+    now[0] = 3600.0
+    ok_draft = _draft(
+        tools=50,
+        content="All 11 tests pass and throughput reaches 2.9x. Fixed the previous rounding bug.",
+        had_tool_calls=False,
+    )
+    assert (await hooks.before_completion(ok_draft, LoopContext())).kind == "accept"
+
+    now[0] = 27_000.0 - 1200.0  # 20m remaining
+    surrender_draft = _draft(
+        tools=100,
+        content="The two gaps I could not close in time.",
+        had_tool_calls=False,
+    )
+    assert (await hooks.before_completion(surrender_draft, LoopContext())).kind == "accept"
+
+
 @pytest.mark.asyncio
 async def test_empty_round_forces_tool_choice_on_next_step() -> None:
     hooks = DeliveryHooks()

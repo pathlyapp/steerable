@@ -4,6 +4,20 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.47](https://github.com/pathlyapp/steerable/compare/v0.14.46...v0.14.47) - 2026-12-29
+
+### Added
+- **sidecar:** Anchor the wall-clock budget to real elapsed time and guard against premature surrender on long-horizon tasks (e.g. 8h TB 4.1 runs), preventing models from hallucinating budget exhaustion.
+
+### Changed
+- **engine:** Adopt Keel 1.0.26 sidecar artifacts.
+
+### Fixed
+
+- **sidecar:** List models from the configured gateway instead of returning an empty catalog.
+- **sidecar:** Inject the skill catalog as a user message so templates that require one leading system message accept the chat request.
+- **shell:** Keep Memory v2 consolidation and session-archive SQL inside the StorageDriver boundary.
+
 ## [0.14.46](https://github.com/pathlyapp/steerable/compare/v0.14.45...v0.14.46) - 2026-12-29
 
 ### Added
