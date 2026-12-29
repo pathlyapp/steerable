@@ -4,6 +4,12 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.46](https://github.com/pathlyapp/steerable/compare/v0.14.45...v0.14.46) - 2026-12-29
+
+### Added
+
+- **engine:** Adopt Keel 1.0.25 sidecar artifacts.
+
 ### Fixed
 
 - **sidecar:** Ignore an `SSLKEYLOGFILE` the Python sidecar cannot open instead of failing every model request with `PermissionError`.
