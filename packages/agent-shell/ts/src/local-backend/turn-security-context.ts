@@ -31,6 +31,7 @@ const activeTurns = new Map<string, ActiveTurnSecurityContext>();
 let lastActivityAtMs = Date.now();
 let pendingApprovalsGetter: (() => number) | null = null;
 let pendingQuestionsGetter: (() => number) | null = null;
+let clearPendingForChatHook: ((chatId: string) => void) | null = null;
 
 export function touchHostActivity(): void {
   lastActivityAtMs = Date.now();
@@ -39,9 +40,11 @@ export function touchHostActivity(): void {
 export function bindHostPendingCounters(counters: {
   pendingApprovals: () => number;
   pendingQuestions?: () => number;
+  clearPendingForChat?: (chatId: string) => void;
 }): void {
   pendingApprovalsGetter = counters.pendingApprovals;
   pendingQuestionsGetter = counters.pendingQuestions ?? null;
+  clearPendingForChatHook = counters.clearPendingForChat ?? null;
 }
 
 export function beginTurnSecurityContext(input: {
@@ -88,6 +91,7 @@ export function endTurnSecurityContext(
   if (!current) return;
   if (!expected || current === expected) {
     activeTurns.delete(chatId);
+    clearPendingForChatHook?.(chatId);
   }
 }
 

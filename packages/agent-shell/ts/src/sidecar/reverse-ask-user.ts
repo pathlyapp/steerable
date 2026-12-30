@@ -55,6 +55,8 @@ export interface AskUserBridge {
    * carries a short preview, so the turn stores this instead.
    */
   takeResolved: (chatId: string) => ResolvedAsk | undefined;
+  /** Dismisses all pending question prompts belonging to an ended/cancelled chat turn. */
+  cancelForChat: (chatId: string) => string[];
 }
 
 const EMPTY_REPLY = { answers: {} } as const;
@@ -165,5 +167,21 @@ export function createAskUserBridge(deps: AskUserBridgeDeps): AskUserBridge {
     },
 
     takeResolved: (chatId) => shiftAsk(resolved, chatId) ?? (chatId ? shiftAsk(resolved, '') : undefined),
+
+    cancelForChat: (chatId) => {
+      if (!chatId) return [];
+      const cancelledIds: string[] = [];
+      const cancelledEntries: PendingAskUser[] = [];
+      for (const [reqId, entry] of pending) {
+        if (entry.prompt.chatId !== chatId) continue;
+        pending.delete(reqId);
+        cancelledIds.push(reqId);
+        cancelledEntries.push(entry);
+      }
+      for (const entry of cancelledEntries) {
+        entry.resolve({ ...EMPTY_REPLY });
+      }
+      return cancelledIds;
+    },
   };
 }

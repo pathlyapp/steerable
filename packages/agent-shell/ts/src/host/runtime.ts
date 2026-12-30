@@ -621,6 +621,10 @@ export async function createHostRuntime(options: HostRuntimeOptions): Promise<Ho
   bindHostPendingCounters({
     pendingApprovals: () => approvalBridge.pending().length,
     pendingQuestions: () => askUserBridge.pending().length,
+    clearPendingForChat: (chatId) => {
+      approvalBridge.cancelForChat(chatId);
+      askUserBridge.cancelForChat(chatId);
+    },
   });
 
   let started = false;
