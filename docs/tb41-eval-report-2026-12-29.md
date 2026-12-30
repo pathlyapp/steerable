@@ -1,10 +1,10 @@
-# Steerable Terminal-Bench 4.1（全量 66 题）评测报告
+# Steerable Terminal-Bench 4.1 评测报告
 
 - **报告日期**：2026-12-29
-- **基准与任务集**：`terminal-bench/terminal-bench@4.1.0`，全量 **66 题**（63 道 CPU 题 + 3 道 H100 GPU 题）
+- **基准与任务集**：`terminal-bench/terminal-bench@4.1.0`，全量 **66 题**
 - **评测框架**：Harbor `0.22.0`
 - **模型**：`z-ai/glm-5.3-flash`（OpenAI-compatible 协议，支持流式 `reasoning_details`）
-- **运行版本**：Steerable `develop`（`v0.14.40+`，含流式 `reasoning_details`、`named_entrypoint_clean`、超长输出截断恢复、悬空意图拦截及真实时钟锚点修复）
+- **运行版本**：Steerable `develop`（`v0.14.46`，`79996a32`）
 - **超时与尝试策略**：单题软超时 7.5 小时（wrap-up）、硬超时 7 小时 50 分钟，解除 250 轮上限；单次尝试（1 attempt）。
 
 ---
@@ -13,10 +13,8 @@
 
 | 指标 | 数值 | 说明 |
 | --- | ---: | --- |
-| **通过 / 总题数（全量 66 题）** | **33 / 66** | 33 通过，33 失败，0 报错 |
-| **全量通过率** | **50.00%** | Harbor verifier 严格通过率 |
-| **CPU 子集（63 题）** | **32 / 63（50.79%）** | 32 通过，31 失败，0 报错 |
-| **GPU 子集（3 题，H100）** | **1 / 3（33.33%）** | `fp8-rmsnorm-gemm` 通过；`math-eval-grader`、`jax-speedrun-gpu` 失败 |
+| **通过 / 总题数** | **33 / 66** | 33 通过，33 失败，0 报错 |
+| **通过率** | **50.00%** | Harbor verifier 严格通过率 |
 
 ### 横向定位（对照 [Terminal-Bench 4.1 官方榜](https://www.tbench.ai/)）
 
@@ -32,7 +30,7 @@
 
 ### 口径说明
 
-1. **完整任务集**：本次覆盖 `terminal-bench@4.1.0` 全部 66 题（63 道 CPU 题 + 3 道 H100 GPU 题），较同模型 `GLM-5.3-Flash + Claude Code`（37.0%）高出 **+13.0 个百分点**，也高于 `GLM-5.4 + Claude Code`（44.2%）。
+1. **任务集范围**：本次评测覆盖 `terminal-bench@4.1.0` 全部 66 题，较同模型 `GLM-5.3-Flash + Claude Code`（37.0%）高出 **+13.0 个百分点**，也高于 `GLM-5.4 + Claude Code`（44.2%）。
 2. **尝试次数与方差**：本次为单次尝试（1 attempt），官方榜为 5 次尝试均值（置信区间约 ±3.5%）。
 
 ---
