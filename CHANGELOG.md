@@ -4,6 +4,14 @@ All notable changes to the Steerable framework (lockstep across TypeScript, Pyth
 
 ## [Unreleased]
 
+## [0.14.48](https://github.com/pathlyapp/steerable/compare/v0.14.47...v0.14.48) - 2026-12-30
+
+### Changed
+- **engine:** Sidecar artifacts now use Keel 1.0.27.
+
+### Fixed
+- **shell:** Pending approval and `ask_user` prompts are now dismissed when a chat turn ends, preventing stale prompts from lingering in the UI.
+
 ## [0.14.47](https://github.com/pathlyapp/steerable/compare/v0.14.46...v0.14.47) - 2026-12-29
 
 ### Added

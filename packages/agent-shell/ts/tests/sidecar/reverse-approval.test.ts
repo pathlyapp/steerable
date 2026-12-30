@@ -446,6 +446,49 @@ describe('createApprovalBridge', () => {
     });
   });
 
+  it('cancels and broadcasts resolution for pending prompts when a chat turn ends', async () => {
+    const sent: ApprovalPromptRequest[] = [];
+    const resolvedPayloads: Array<{ requestIds: string[] }> = [];
+    const bridge = createApprovalBridge({
+      hasWindow: () => true,
+      broadcast: (_channel, payload) => {
+        sent.push(payload);
+      },
+      broadcastResolved: (payload) => {
+        resolvedPayloads.push(payload);
+      },
+    });
+    const deadTurnPrompt = bridge.handler({
+      toolName: 'local_exec_shell',
+      arguments: { command: 'gh pr --version' },
+      mode: 'other',
+      category: 'local_exec_shell',
+      chatId: 'chat-cancelled',
+      round: 0,
+    });
+    const otherChatPrompt = bridge.handler({
+      toolName: 'local_exec_shell',
+      arguments: { command: 'gh pr list' },
+      mode: 'other',
+      category: 'local_exec_shell',
+      chatId: 'chat-alive',
+      round: 0,
+    });
+    expect(bridge.pending()).toHaveLength(2);
+
+    const cancelledIds = bridge.cancelForChat('chat-cancelled');
+    expect(cancelledIds).toEqual([sent[0]!.requestId]);
+    expect(resolvedPayloads).toEqual([{ requestIds: [sent[0]!.requestId] }]);
+    expect(bridge.pending().map((p) => p.chatId)).toEqual(['chat-alive']);
+    await expect(deadTurnPrompt).resolves.toEqual({
+      kind: 'deny_once',
+      reason: 'turn ended before approval decision',
+    });
+
+    bridge.decide({ requestId: sent[1]!.requestId, kind: 'deny_once', reason: 'done' });
+    await expect(otherChatPrompt).resolves.toMatchObject({ kind: 'deny_once' });
+  });
+
   it('covers exactly the 7 UI-decidable variants', () => {
     expect(APPROVAL_DECISION_KINDS).toEqual([
       'allow_once',

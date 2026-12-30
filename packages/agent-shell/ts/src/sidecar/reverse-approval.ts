@@ -165,6 +165,8 @@ export interface ApprovalBridge {
    * already-settled prompt).
    */
   decide: (payload: unknown) => { ok: boolean; resolvedIds?: string[] };
+  /** Dismisses and denies all pending prompts belonging to an ended/cancelled chat turn. */
+  cancelForChat: (chatId: string) => string[];
 }
 
 export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
@@ -470,6 +472,25 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
       }
       deps.broadcastResolved?.({ requestIds: [requestId, ...resolvedIds] });
       return resolvedIds.length > 0 ? { ok: true, resolvedIds } : { ok: true };
+    },
+
+    cancelForChat: (chatId) => {
+      if (!chatId) return [];
+      const cancelledIds: string[] = [];
+      const cancelledEntries: PendingApproval[] = [];
+      for (const [reqId, entry] of pending) {
+        if (entry.prompt.chatId !== chatId) continue;
+        pending.delete(reqId);
+        cancelledIds.push(reqId);
+        cancelledEntries.push(entry);
+      }
+      for (const entry of cancelledEntries) {
+        entry.resolve(deny('turn ended before approval decision'));
+      }
+      if (cancelledIds.length > 0) {
+        deps.broadcastResolved?.({ requestIds: cancelledIds });
+      }
+      return cancelledIds;
     },
   };
 }
