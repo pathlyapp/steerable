@@ -2,6 +2,12 @@
 
 All notable changes to the Steerable framework (lockstep across TypeScript, Python, CLI, UI, and desktop host packages) are documented in this file.
 
+## [0.14.49](https://github.com/pathlyapp/steerable/compare/v0.14.48...v0.14.49) - 2026-12-31
+
+### Changed
+
+- **engine:** Updated to Keel 1.0.28 sidecar artifacts.
+
 ## [0.14.48](https://github.com/pathlyapp/steerable/compare/v0.14.47...v0.14.48) - 2026-12-30
 
 ### Changed
